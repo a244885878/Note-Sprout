@@ -1,0 +1,74 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, test } from 'vitest'
+import { eighth, notes, totalSlots } from '../src/piano/demo'
+import { idle, position, type Session } from '../src/piano/session'
+import MusicStand from '../src/score/MusicStand'
+
+function sheet(session: Session, compact = false, speed: 0.5 | 1 = 1) {
+  const controls = { speed, toggle: () => {}, togglePause: () => {}, changeSpeed: () => {} }
+  return renderToStaticMarkup(
+    <MusicStand session={session} compact={compact} controls={controls} browse={() => {}} hints />,
+  )
+}
+
+test.each([false, true])('示范播完后返回首页，不残留末音和起点，紧凑布局 %s', (compact) => {
+  const total = compact ? 4 : 2
+  const last = notes.at(-1)!
+  const seconds = (totalSlots - last.start) * eighth
+  const before = sheet(position('demo', seconds - 0.01, last.start), compact)
+  expect(before).toContain(`${total} / ${total} 页`)
+  expect(before).toContain('class="current-note"')
+  expect(before).not.toContain('aria-label="回到开头"')
+  const after = sheet(position('demo', seconds, last.start), compact)
+  expect(after).toContain('示范结束')
+  expect(after).toContain(`1 / ${total} 页`)
+  expect(after).not.toContain('class="current-note"')
+  expect(after).not.toContain('aria-label="回到开头"')
+})
+
+test('选中任何起点都可还原，演奏期间隐藏操作，练习和演奏结束可回看末页', () => {
+  expect(sheet(idle)).not.toContain('aria-label="回到开头"')
+  for (const index of [0, 2, notes.length - 1]) {
+    expect(sheet({ mode: 'idle', index })).toContain('aria-label="回到开头"')
+    expect(sheet({ mode: 'practice', index })).not.toContain('aria-label="回到开头"')
+    expect(sheet({ mode: 'perform', index, countIn: 4 })).not.toContain('aria-label="回到开头"')
+  }
+  for (const finished of ['practice', 'perform'] as const) {
+    const result = sheet({ mode: 'complete', finished })
+    expect(result).toContain('2 / 2 页')
+    expect(result).toContain('aria-label="回到开头"')
+  }
+})
+
+test('半速下调速按钮、选音说明和谱面提示一致，预备时可暂停、继续或结束', () => {
+  const preview = sheet({ mode: 'idle', index: 2 }, false, 0.5)
+  expect(preview).toContain('47 拍 / 分钟')
+  expect(preview).toContain('速度 0.5 倍')
+  expect(preview).toContain('自然弹 · 约 1.3 秒')
+  expect(preview).toContain('G4，自然弹，约 1.3 秒')
+  const preset = { mode: 'perform', index: 0, countIn: 3 } as const
+  expect(sheet(preset)).toContain('aria-label="暂停演奏"')
+  const paused = sheet({ ...preset, paused: true })
+  expect(paused).toContain('aria-label="继续演奏"')
+  expect(paused).toContain('aria-label="结束演奏"')
+  expect(paused).toContain('演奏已暂停')
+  expect(paused).toContain('class="count-in"')
+  expect(paused).not.toContain('回到开头')
+  expect(sheet({ ...preset, countIn: 0 })).not.toContain('class="count-in"')
+})
+
+test('从选择起点到结束，各状态都只在曲目信息与五线谱之间展示一次提示', () => {
+  const states: Session[] = [
+    idle,
+    { mode: 'idle', index: 1 },
+    { mode: 'practice', index: 1, mistake: 60 },
+    { mode: 'perform', index: 2, countIn: 3 },
+    { mode: 'demo', index: 2, countIn: 0, paused: true },
+    { mode: 'complete', finished: 'demo' },
+  ]
+  for (const state of states) {
+    const view = sheet(state)
+    expect(view.match(/class="cue"/g)).toHaveLength(1)
+    expect(view).toMatch(/id="piece-name".*class="cue".*class="notation"/s)
+  }
+})

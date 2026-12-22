@@ -1,0 +1,130 @@
+import {
+  BookOutlined,
+  CaretRightFilled,
+  CheckOutlined,
+  CustomerServiceOutlined,
+  DownOutlined,
+  PauseOutlined,
+} from '@ant-design/icons'
+import { Button, Dropdown, Flex, Space, Typography } from 'antd'
+import { bpm } from '@/piano/demo'
+import { speeds, type Speed } from '@/piano/playback'
+import type { Mode, Session } from '@/piano/session'
+
+const actions = [
+  { mode: 'demo', name: '播放示范', stop: '停止示范', icon: <CustomerServiceOutlined /> },
+  { mode: 'practice', name: '跟谱练习', stop: '结束练习', icon: <BookOutlined /> },
+  { mode: 'perform', name: '正式演奏', stop: '结束演奏', icon: <CaretRightFilled /> },
+] as const
+const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' }
+
+export interface Controls {
+  speed: Speed
+  changeSpeed: (rate: Speed) => void
+  toggle: (mode: Mode) => void
+  togglePause: () => void
+}
+
+export default function SongControls({
+  session,
+  controls,
+}: {
+  session: Session
+  controls: Controls
+}) {
+  const { speed, changeSpeed, toggle, togglePause } = controls
+  const playing = session.mode !== 'idle' && session.mode !== 'complete'
+  const stopIcon = <span className="stop" aria-hidden="true" />
+  return (
+    <>
+      <div className="song">
+        <Typography.Title level={2} id="piece-name">
+          窗台上的芽
+        </Typography.Title>
+        <div className="metadata">
+          <span>C 大调</span>
+          <span>4/4 拍</span>
+          <span>{bpm * speed} 拍 / 分钟</span>
+          <Dropdown
+            trigger={['click']}
+            placement="bottomLeft"
+            classNames={{ root: 'tempo-menu' }}
+            menu={{
+              selectable: true,
+              selectedKeys: [String(speed)],
+              items: speeds.map((rate) => ({
+                key: String(rate),
+                label: (
+                  <span className="tempo-option">
+                    <span>{tempoNames[rate]}</span>
+                    <span>{rate}×</span>
+                    {rate === speed && <CheckOutlined aria-hidden="true" />}
+                  </span>
+                ),
+                onClick: () => changeSpeed(rate),
+              })),
+            }}
+          >
+            <Button
+              type="text"
+              className="tempo"
+              aria-label={`速度 ${speed} 倍`}
+              aria-haspopup="menu"
+            >
+              速度 {speed}× <DownOutlined />
+            </Button>
+          </Dropdown>
+        </div>
+        <Flex className="actions">
+          {actions.map(({ mode, name, stop, icon }) => {
+            const selected = session.mode === mode
+            if (selected && (session.mode === 'demo' || session.mode === 'perform')) {
+              const label = session.paused ? '继续' : '暂停'
+              return (
+                <Space.Compact key={mode} className="transport">
+                  <Button
+                    type="primary"
+                    icon={session.paused ? <CaretRightFilled /> : <PauseOutlined />}
+                    aria-label={label + (mode === 'demo' ? '示范' : '演奏')}
+                    onClick={togglePause}
+                  >
+                    {label}
+                  </Button>
+                  <Button
+                    icon={stopIcon}
+                    aria-label={stop}
+                    title={stop}
+                    onClick={() => toggle(mode)}
+                  />
+                </Space.Compact>
+              )
+            }
+            return (
+              <Button
+                key={mode}
+                type={(playing ? selected : mode === 'practice') ? 'primary' : 'default'}
+                className={mode}
+                icon={selected ? stopIcon : icon}
+                aria-label={selected ? stop : name}
+                onClick={() => toggle(mode)}
+              >
+                {selected ? stop : name}
+              </Button>
+            )
+          })}
+        </Flex>
+      </div>
+      {session.mode === 'perform' && session.countIn > 0 && (
+        <div className="count-in" aria-hidden="true" data-paused={!!session.paused}>
+          <span>{session.paused ? '已暂停' : '预备'}</span>
+          <strong key={session.countIn}>{session.countIn}</strong>
+          <div>
+            {[4, 3, 2, 1].map((n) => (
+              <i key={n} data-lit={n >= session.countIn} />
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

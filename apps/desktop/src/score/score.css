@@ -1,0 +1,163 @@
+.notation {
+  display: grid;
+  place-items: center;
+  min-height: clamp(8rem, var(--staff), 21rem);
+  padding: 0 1rem 0.55rem;
+}
+.score {
+  display: flex;
+  align-items: center;
+  width: min(100%, calc((var(--staff) - 0.55rem) * 6.78));
+  color: var(--ink);
+}
+.score svg {
+  display: block;
+  min-width: 0;
+  overflow: visible;
+}
+.measure {
+  flex: 248;
+}
+.signature {
+  flex: 94;
+}
+.staff {
+  stroke: #a5a79c;
+  stroke-width: 1;
+}
+.measure text {
+  font:
+    600 15px ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+  fill: #63695e;
+}
+.past-note {
+  color: #92ac9f;
+}
+.current-note {
+  color: var(--apricot);
+}
+.measure .cursor {
+  fill: #ffe5bf;
+}
+.current-note text {
+  fill: var(--apricot);
+  font-weight: bold;
+}
+.note-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+.note-hit:focus {
+  outline: none;
+}
+.note-hit[aria-pressed='false']:focus-visible,
+.measure:has(.current-note .note-hit:focus-visible) .cursor {
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+@media (hover: hover) {
+  .note-hit[aria-pressed='false']:hover {
+    fill: #de9a501e;
+  }
+}
+.reading {
+  position: relative;
+  min-height: clamp(4rem, 7.2dvh, 4.8rem);
+}
+.cue,
+.cue > span,
+.reading nav,
+.hold {
+  display: flex;
+  align-items: center;
+}
+.cue {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  gap: 0.8em;
+  font-size: 1.17rem;
+  color: #575f53;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.cue b,
+.cue > .anticon {
+  color: var(--accent);
+  font-size: 1.06em;
+  font-weight: 600;
+}
+.cue b:not(:last-child)::after {
+  content: '';
+  border-right: 1px solid #dcd9ce;
+  margin-left: 0.72em;
+}
+.cue strong {
+  color: #a33424;
+}
+.cue > span {
+  gap: 0.45rem;
+}
+.reading nav {
+  gap: 0.4rem;
+  flex-shrink: 0;
+  color: #63695e;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.reading nav .ant-btn {
+  height: max(36px, 2.2rem);
+}
+.reading nav .ant-btn-icon-only {
+  width: max(36px, 2.2rem);
+}
+.reading nav .rewind {
+  font-size: inherit;
+  color: var(--accent);
+  padding-inline: 0.62rem;
+  gap: 0.38rem;
+}
+@media (hover: hover) {
+  .reading nav .rewind:hover {
+    background: #edf1e9;
+  }
+}
+@media (pointer: coarse) {
+  .reading nav .ant-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 959px), (max-width: 1100px) and (orientation: portrait) {
+  .score {
+    width: min(100%, calc((var(--staff) - 0.55rem) * 3.68));
+  }
+  .cue {
+    gap: 0.5em;
+    font-size: 1.08rem;
+  }
+}
+@media (max-width: 900px) {
+  .reading nav {
+    gap: 0.12rem;
+  }
+  .reading nav .rewind {
+    position: absolute;
+    left: 0;
+    padding-inline: 0.3rem;
+  }
+}
+@media (max-width: 740px) {
+  .cue {
+    font-size: 1rem;
+  }
+  .reading nav {
+    margin-right: -0.5rem;
+  }
+  .rewind-prefix {
+    display: none;
+  }
+}

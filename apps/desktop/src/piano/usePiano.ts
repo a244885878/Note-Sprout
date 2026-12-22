@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
+import { notes } from './demo'
+import { useSession } from './useSession'
+import type { Mode } from './session'
+import { createSynth, type Tone } from './sound'
+
+type Voice = { midi: number; release: () => void }
+
+export function usePiano() {
+  const synth = useRef<ReturnType<typeof createSynth> | null>(null)
+  const playing = useRef(new Map<string, Voice>())
+  const { session, start, press, stop, browse, speed, changeSpeed, pause, resume } = useSession()
+  const [keys, setKeys] = useState<number[]>([])
+  const [tone, setTone] = useState<Tone>('piano')
+  const [error, setError] = useState(false)
+  const [volume, setVolume] = useState(65)
+  const [freeOctave, setFreeOctave] = useState(0)
+  // 曲谱使用预排的动态指法，退出后恢复自由弹奏的设置。
+  const locked = session.mode !== 'idle' && session.mode !== 'complete'
+  const preview = session.mode === 'idle' ? session.index : undefined
+  const selected = locked ? session.index : preview
+  const octave = selected === undefined ? freeOctave : notes[selected]!.octave
+  const mapping = useMemo(() => keyboardMap(octave), [octave])
+  const shift = useCallback(
+    (direction: number) => {
+      if (locked) return
+      if (preview !== undefined) stop()
+      setFreeOctave((previous) =>
+        direction === 0
+          ? 0
+          : Math.max(
+              minOctave,
+              Math.min(maxOctave, (preview === undefined ? previous : octave) + direction),
+            ),
+      )
+    },
+    [locked, preview, octave, stop],
+  )
+
+  const releaseKeys = useCallback(() => {
+    playing.current.forEach((voice) => voice.release())
+    playing.current.clear()
+    setKeys([])
+  }, [])
+
+  const stopAll = useCallback(
+    (keepPlace = false) => {
+      stop(keepPlace)
+      releaseKeys()
+    },
+    [stop, releaseKeys],
+  )
+
+  function updateVolume(value: number) {
+    setVolume(value)
+    const audio = synth.current
+    if (audio) audio.volume.setTargetAtTime(value / 100, audio.context.currentTime, 0.01)
+  }
+
+  const enable = useCallback(() => {
+    try {
+      if (!synth.current) {
+        const audio = createSynth(tone)
+        audio.volume.value = volume / 100
+        synth.current = audio
+      }
+      const { context } = synth.current
+      if (context.state !== 'running') {
+        void context.resume().catch(() => {
+          if (synth.current?.context === context) {
+            stopAll()
+            setError(true)
+          }
+        })
+      }
+      setError(false)
+      return synth.current
+    } catch {
+      setError(true)
+      return null
+    }
+  }, [stopAll, tone, volume])
+
+  const input = useCallback(
+    (source: string, midi?: number) => {
+      const previous = playing.current.get(source)
+      if (previous?.midi === midi) return
+      if (previous) {
+        previous.release()
+        press(source)
+      }
+      playing.current.delete(source)
+      if (midi !== undefined) {
+        const audio = enable()
+        if (audio) {
+          playing.current.set(source, { midi, release: audio.play(midi) })
+          press(source, midi)
+        }
+      }
+      setKeys(Array.from(playing.current.values(), (voice) => voice.midi))
+    },
+    [enable, press],
+  )
+
+  function toggle(mode: Mode) {
+    if (session.mode === mode) return stopAll()
+    const audio = enable()
+    if (!audio) return
+    releaseKeys()
+    start(mode, audio)
+  }
+
+  function togglePause() {
+    if (session.mode !== 'demo' && session.mode !== 'perform') return
+    if (session.paused && !enable()) return
+    releaseKeys()
+    if (session.paused) resume()
+    else pause()
+  }
+
+  function changeTone(next: Tone) {
+    synth.current?.changeTone(next)
+    setTone(next)
+  }
+
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (
+        event.repeat ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest(
+            'input:not([type=radio]):not([type=range]), textarea, select, [contenteditable="true"], [role="dialog"]',
+          ))
+      )
+        return
+      const direction = { Digit1: -1, Digit4: 0, Digit8: 1 }[event.code]
+      if (direction !== undefined) {
+        event.preventDefault()
+        shift(direction)
+        return
+      }
+      const midi = mapping.find((key) => key.code === event.code)?.midi
+      if (midi !== undefined) {
+        event.preventDefault()
+        input(event.code, midi)
+      }
+    }
+    const up = (event: KeyboardEvent) => input(event.code)
+    const leave = () => stopAll(true)
+    const visibility = () => {
+      if (document.hidden) leave()
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', leave)
+    window.addEventListener('pagehide', leave)
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', leave)
+      window.removeEventListener('pagehide', leave)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [input, mapping, shift, stopAll])
+
+  useEffect(
+    () => () => {
+      stopAll()
+      void synth.current?.context.close()
+      synth.current = null
+    },
+    [stopAll],
+  )
+
+  const target = selected === undefined ? undefined : notes[selected]?.key
+  return {
+    active: session.mode === 'demo' && !session.paused && target ? [...keys, target.midi] : keys,
+    target,
+    mapping,
+    shift,
+    octave,
+    locked,
+    session,
+    browse,
+    controls: { speed, changeSpeed, togglePause, toggle },
+    input,
+    volume,
+    updateVolume,
+    tone,
+    changeTone,
+    error,
+  }
+}
