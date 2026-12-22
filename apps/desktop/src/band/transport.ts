@@ -62,7 +62,10 @@ export function createPracticeBand(
   function update() {
     const slot = position()
     publishTime?.(Math.min(slot, until - 0.001) * eighth)
-    if (slot >= until) return
+    if (slot >= until) {
+      band.cancel(clock.currentTime)
+      return
+    }
     band.schedule(clock.currentTime, slot, eighth / speed, until)
     frame = requestAnimationFrame(update)
   }

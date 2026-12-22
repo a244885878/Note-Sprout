@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>音芽 · 转谱工具</title>
+    <style>
+      /* css */
+    </style>
+  </head>
+  <body data-local="false">
+    <header>
+      <svg viewBox="0 0 40 44" width="32" aria-hidden="true">
+        <path fill="#44735d" d="M20 30V13h4v21c0 11-21 12-20 2 0-6 10-9 16-6" />
+        <path fill="#86a477" d="M22 18Q20 2 40 1 38 16 22 18" />
+        <path fill="#b4c668" d="M20 20Q1 20 1 6 18 7 20 20" />
+      </svg>
+      <strong>音芽 <span>NoteSprout</span></strong>
+      <span class="local">文件仅在本机处理</span>
+    </header>
+    <main>
+      <section id="drop">
+        <div class="file-line">
+          <span class="file-note" aria-hidden="true">♫</span>
+          <p id="fileName"></p>
+        </div>
+        <h1>转谱工具</h1>
+        <p class="intro">拖入曲谱或录音，逐音试听，做一份自己的练习谱。</p>
+        <div class="upload-actions">
+          <input id="file" type="file" hidden />
+          <button class="primary" id="open">选择曲谱或音频</button>
+          <button id="cancel" hidden>取消读取</button>
+          <button id="remove" hidden>移除文件</button>
+          <label class="focus" id="modeLabel"
+            >音频识别
+            <select id="focus">
+              <option value="auto">自动</option>
+              <option value="song">歌曲分轨</option>
+              <option value="solo">独奏 / 哼唱</option>
+            </select>
+          </label>
+        </div>
+        <p id="modeTip" class="sub">
+          自动模式下，清晰的单旋律可跳过分轨。首次分轨需加载约 186 MB。
+        </p>
+      </section>
+      <p id="status" role="status" tabindex="-1"></p>
+      <section id="start">
+        <h2>选择合适的文件</h2>
+        <div class="formats">
+          <div>
+            <strong>已有乐谱</strong>
+            <p>优先选 MIDI、KAR、未压缩的 MusicXML，可指定旋律声部。也能继续修改音芽 JSON。</p>
+          </div>
+          <div>
+            <strong>独奏或哼唱</strong>
+            <p>MP3、WAV、M4A、FLAC、OGG 等，最长 6 分钟、最大 64 MB。支持范围取决于浏览器。</p>
+          </div>
+          <div>
+            <strong>带伴奏的歌曲</strong>
+            <p>在网页版选择歌曲分轨，弹主旋律时播放分离的伴奏。也可以切换到弹唱谱，边弹边唱。</p>
+          </div>
+        </div>
+      </section>
+      <section id="editor" hidden>
+        <div class="heading">
+          <h2>校对练习谱</h2>
+          <span id="summary"></span>
+          <button class="primary" id="play">试听练习谱</button>
+        </div>
+        <div class="recording">
+          <span>原录音</span><audio controls id="original" aria-label="试听原录音" hidden></audio>
+        </div>
+        <p id="help" class="sub"></p>
+        <div class="controls">
+          <label>曲名<input id="title" maxlength="30" /></label>
+          <label>作者<input id="author" maxlength="50" placeholder="选填" /></label>
+          <label>速度（BPM）<input id="tempo" type="number" min="40" max="200" step="1" /></label>
+          <label id="tracks" hidden>旋律声部<select id="track"></select></label>
+        </div>
+        <div class="bar">
+          <button id="prev" aria-label="上一小节">‹</button>
+          <label>第 <input id="bar" type="number" min="1" aria-label="小节号" /> 小节</label>
+          <button id="next" aria-label="下一小节">›</button>
+          <label
+            >前两拍
+            <select id="left"></select
+          ></label>
+          <label
+            >后两拍
+            <select id="right"></select
+          ></label>
+        </div>
+        <div id="notes" aria-label="小节音符"></div>
+        <div class="adjust">
+          <label
+            >音高
+            <select id="pitch"></select
+          ></label>
+          <label>力度 <input id="velocity" type="range" min="1" max="127" /></label>
+          <output id="level"></output>
+          <button id="listen">听这个音</button>
+        </div>
+        <label
+          >本小节歌词<input
+            id="lyric"
+            maxlength="32"
+            placeholder="选填，每小节一句。也可以在音芽里另导入 LRC。"
+        /></label>
+        <div class="save">
+          <p id="destination" class="sub"></p>
+          <button id="export">导出 .notes.json</button>
+          <button id="save" class="primary">加入曲库</button>
+        </div>
+        <p id="result" role="status"></p>
+      </section>
+
+      <footer>请使用有权用于学习的曲目，第三方作品仅供个人练习。</footer>
+    </main>
+    <script>
+      /* js */
+    </script>
+  </body>
+</html>

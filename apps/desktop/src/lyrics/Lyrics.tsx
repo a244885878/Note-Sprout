@@ -3,7 +3,9 @@ import { Button } from 'antd'
 import { EditOutlined } from '@ant-design/icons'
 import type { Session } from '../piano/session'
 import type { Selection } from '../score/SongControls'
-import { cueAt, lyricTimeline } from './timeline'
+import { cueAt, instrumentalLabel, lyricGap, lyricTimeline } from './timeline'
+import { hasWords, useCollection } from '../collection/context'
+import { sectionLabel } from './source'
 import LyricEditor from './LyricEditor'
 import './lyrics.css'
 
@@ -17,22 +19,11 @@ export default function Lyrics({
   index: number
 }) {
   const { song, score, clock } = selection
-  const key = JSON.stringify([
-    'notesprout.lyrics',
-    song.title,
-    song.author,
-    song.solo.bpm,
-    song.solo.totalSlots,
-  ])
-  const [raw, setRaw] = useState(() => {
-    try {
-      const saved = localStorage.getItem(key) ?? ''
-      if (saved) lyricTimeline(song, saved)
-      return saved
-    } catch {
-      return ''
-    }
-  })
+  const { entries, saveWords, ready } = useCollection()
+  const row = entries.find((item) => (song.localId ? item.id === song.localId : item.song === song))
+  const raw = row?.raw ?? ''
+  const hasLyrics = row && hasWords(row)
+  const action = hasLyrics ? '编辑歌词' : '添加歌词'
   const [edit, setEdit] = useState(false)
   const cues = useMemo(() => lyricTimeline(song, raw), [song, raw])
   const followsClock =
@@ -43,30 +34,22 @@ export default function Lyrics({
   const read = () =>
     cueAt(cues, followsClock ? clock.read() : score.notes[index]!.start * score.eighth)
   const cue = useSyncExternalStore(clock.subscribe, read, read)
+  const gap = hasLyrics && cue ? lyricGap(cues, cue) : undefined
+  const paused = (session.mode === 'demo' || session.mode === 'perform') && session.paused
   const words = cue?.words ?? []
   const preview = !playing || (session.mode === 'perform' && session.countIn > 0)
-  function save(value: string) {
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
-    setRaw(value)
-    setEdit(false)
-  }
   return (
     <div className="lyrics">
-      <span>
-        {cue?.solfege
-          ? '唱名'
-          : raw && raw === song.practiceText
-            ? '原创练唱词'
-            : raw
-              ? '歌词'
-              : '歌词示例'}
-      </span>
-      <p
-        aria-label={words.join(cue?.solfege ? ' ' : '')}
-        className={cue?.solfege ? 'solfege' : 'words'}
-      >
-        {words.length ? (
+      <span>{raw && raw === song.practiceText ? '原创练唱词' : '歌词'}</span>
+      <p aria-label={words.length ? words.join('') : undefined}>
+        {gap ? (
+          <span className="lyric-gap">
+            {gap.previous && <span>上句「{gap.previous}」</span>}
+            <small>第 {gap.measure} 小节待补词</small>
+          </span>
+        ) : cue?.missing ? (
+          <span className="missing">暂未上传歌词</span>
+        ) : words.length ? (
           words.map((word, i) => (
             <span
               aria-hidden="true"
@@ -80,25 +63,29 @@ export default function Lyrics({
           ))
         ) : (
           <span>
-            {!cue
-              ? '前奏'
-              : !cues.some((item) => item.line > cue.line && item.words.length)
-                ? '尾奏'
-                : '间奏'}
+            {sectionLabel(song, score.notes[index]!.measure) ?? instrumentalLabel(cues, cue)}
           </span>
         )}
       </p>
-      {!playing && (
+      {(!playing || paused) && row && (
         <Button
           type="text"
+          disabled={!ready}
           icon={<EditOutlined aria-hidden="true" />}
-          aria-label={raw ? '编辑歌词' : '添加歌词'}
           onClick={() => setEdit(true)}
         >
-          {raw ? '编辑歌词' : '添加歌词'}
+          {action}
         </Button>
       )}
-      {edit && <LyricEditor raw={raw} song={song} save={save} close={() => setEdit(false)} />}
+      {edit && row && (
+        <LyricEditor
+          raw={raw}
+          measure={gap?.measure}
+          song={song}
+          save={(text) => saveWords(row, text)}
+          close={() => setEdit(false)}
+        />
+      )}
     </div>
   )
 }

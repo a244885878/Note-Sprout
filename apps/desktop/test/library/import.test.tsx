@@ -1,0 +1,137 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, test } from 'vitest'
+import { buildSong, prepare, type Definition } from '../../src/importer/definition'
+import { fromMelody } from '../../src/importer/melody'
+import { readMusic, readWords, sample } from '../../src/importer/read'
+import { lyricLabel } from '../../src/collection/context'
+import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
+import ImportProgress from '../../src/collection/ImportProgress'
+import Guide from '../../src/score/Guide'
+import Score from '../../src/score/Score'
+
+const melody = fromMelody({
+  bpm: 120,
+  duration: 3,
+  notes: [
+    { midi: 49, start: 1, end: 1.5 },
+    { midi: 61, start: 1, end: 1.5, velocity: 59 },
+    { midi: 60, start: 1.5, end: 2, velocity: 60 },
+    { midi: 67, start: 2, end: 3, velocity: 85 },
+  ],
+})
+const tune: Definition = { title: '练习曲', author: '', format: 'MIDI', melody }
+const song = buildSong(tune)
+const read = (name: string, text: string) =>
+  readMusic(new File([text], name), new AbortController().signal)
+
+test('简化谱保留高声部、黑键、力度和歌词起点，独奏和弹唱等长', () => {
+  const { solo, vocal } = song
+  expect(solo.notes.map((n) => [n.key.midi, n.duration, n.touch])).toEqual([
+    [61, 2, '轻弹'],
+    [60, 2, '自然弹'],
+    [67, 4, '稍用力'],
+  ])
+  expect(solo.notes[0]!.key.label).toBe('2')
+  expect(vocal?.totalSlots).toBe(solo.totalSlots)
+  expect(song.leadIn).toBe(1)
+  const lyrics = lyricTimeline(song, '[00:01.00]出发\n[00:02.00]到达')
+  expect(cueAt(lyrics, 0)?.words.join('')).toBe('出发')
+  expect(cueAt(lyrics, 1)?.words.join('')).toBe('到达')
+  for (const { touch, index } of solo.notes) {
+    const guide = renderToStaticMarkup(
+      <Guide
+        score={solo}
+        arrangement="solo"
+        session={{ mode: 'demo', index, countIn: 0 }}
+        speed={1}
+        hints
+      />,
+    )
+    expect(guide).toContain('data-touch="' + touch + '"')
+  }
+})
+
+test('同一小节标出升记号和还原记号，单小节与不满页的末页都对称留白', () => {
+  const score = buildSong({
+    ...tune,
+    melody: { ...melody, bars: Array(5).fill(melody.bars[0]) },
+  }).solo
+  for (const [data, first, perPage] of [
+    [song.solo, 0, 2],
+    [song.solo, 0, 4],
+    [score, 4, 4],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <Score title={tune.title} score={data} hints first={first} perPage={perPage} speed={1} />,
+    )
+    expect(html).toContain('♯')
+    expect(html).toContain('♮')
+    expect(html.match(/class="measure"/g)).toHaveLength(1)
+    const gutter = 'style="flex:' + (perPage - 1) * 124 + '"'
+    expect(html.indexOf(gutter)).toBeGreaterThan(-1)
+    expect(html.indexOf(gutter)).toBeLessThan(html.indexOf('class="signature"'))
+    expect(html.lastIndexOf(gutter)).toBeGreaterThan(html.lastIndexOf('</svg>'))
+  }
+})
+
+test('示例曲谱可导入，歌词可以同传，拒绝重复曲目和错误时间标记', async () => {
+  const json = await read('sample.notes.json', decodeURIComponent(sample.split(',')[1]!))
+  const words = await readWords(new File(['[00:00.00]早安'], '晨光.LRC'))
+  expect(prepare(json, words, [])).toBe('晨间音阶')
+  expect(() => prepare(json, '', ['《晨间 音阶》'])).toThrow('已有')
+  expect(() => prepare(json, '[00:61.00]越界', [])).toThrow('时间标记')
+  expect(() => prepare(json, '[10:00.00]越界', [])).toThrow('超出')
+  const row = { id: 'local', song: buildSong(json), revision: 1, raw: '' }
+  expect(lyricLabel(row)).toBe('无歌词')
+  expect(lyricLabel({ ...row, raw: words })).toBe('有歌词')
+})
+
+test('拒绝空白、乱码、损坏、超限和超出琴键范围的导入', async () => {
+  await expect(read('a.mp3', '')).rejects.toThrow('空')
+  await expect(read('a.json', '{')).rejects.toThrow('JSON')
+  await expect(read('a.json', 'x'.repeat(262145))).rejects.toThrow('256')
+  await expect(read('a.exe', 'abc')).rejects.toThrow('识别')
+  for (const text of ['   ', '\u0000', '\uFFFD', '字'.repeat(24000)]) {
+    await expect(readWords(new File([text], 'a.txt'))).rejects.toThrow()
+  }
+  for (const midi of [20, 109, NaN]) {
+    expect(() =>
+      fromMelody({ bpm: 120, duration: 1, notes: [{ start: 0, end: 1, midi }] }),
+    ).toThrow('音域')
+  }
+})
+
+test('跨八度转换保留钢琴两端的真实音高', () => {
+  const score = buildSong({
+    ...tune,
+    melody: fromMelody({
+      bpm: 90,
+      duration: 2,
+      notes: [
+        { start: 0, end: 1, midi: 21 },
+        { start: 1, end: 2, midi: 108 },
+      ],
+    }),
+  }).solo
+  expect(score.notes.map((n) => n.key.midi)).toEqual([21, 108])
+  expect(score.notes.map((n) => Math.sign(n.shift))).toEqual([-1, 1])
+})
+
+test.each([
+  [undefined, '正在本机读取文件'],
+  [0, '正在加载分轨模型'],
+  [27, '正在分离人声与伴奏'],
+  [97, '正在识别音符与和弦'],
+] as const)('导入阶段 %s 显示真实进度并保留取消入口', (progress, stage) => {
+  const file = new File(['test'], '合奏.wav')
+  const html = renderToStaticMarkup(
+    <ImportProgress progress={progress} file={file} cancel={() => undefined} />,
+  )
+  expect(html).toContain(stage)
+  expect(html).toContain('取消读取')
+  expect(html).toContain(file.name)
+  const bar = html.match(/<progress [^>]*>/)?.[0]
+  expect(bar).toContain('max="100"')
+  if (progress === undefined) expect(bar).not.toContain('value=')
+  else expect(bar).toContain('value="' + progress + '"')
+})

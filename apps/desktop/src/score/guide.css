@@ -19,6 +19,19 @@
 .instruction {
   justify-content: flex-end;
 }
+.touch-level {
+  display: inline-block;
+  font-weight: 650;
+  color: #875418;
+}
+.touch-level[data-touch='轻弹'] {
+  font-weight: 500;
+  color: #39725f;
+}
+.touch-level[data-touch='稍用力'] {
+  font-weight: 800;
+  color: #ad401d;
+}
 .instruction em,
 .target {
   font-style: normal;

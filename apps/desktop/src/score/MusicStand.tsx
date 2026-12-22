@@ -104,9 +104,8 @@ export default function MusicStand({
           browse={playing ? undefined : browse}
         />
       </div>
-      {song.source === 'personal' && (
-        <Lyrics key={song.title} selection={selection} session={session} index={index} />
-      )}
+
+      <Lyrics key={song.title} selection={selection} session={session} index={index} />
     </section>
   )
 }

@@ -15,6 +15,17 @@
   min-width: 0;
   overflow: visible;
 }
+.measure text.sharp-sign {
+  font-size: 17px;
+  fill: currentColor;
+  stroke: var(--paper);
+  stroke-width: 1.2;
+  paint-order: stroke;
+}
+.measure text.octave-mark {
+  font-size: 12px;
+  fill: var(--accent);
+}
 .measure {
   flex: 248;
 }

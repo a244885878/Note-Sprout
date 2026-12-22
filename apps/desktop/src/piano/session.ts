@@ -26,7 +26,7 @@ export function scoreVelocity(session: Session, midi: number, { notes }: ScoreDa
   if (session.mode === 'perform' && (session.paused || session.countIn > 0)) return
   if (session.mode === 'practice' && session.heldBy) return
   const note = notes[session.index]
-  if (note?.key.midi === midi) return note.velocity
+  if (note && !note.rest && note.key.midi === midi) return note.velocity
 }
 
 export function playNote(
@@ -39,7 +39,8 @@ export function playNote(
   if (session.heldBy) {
     // 其他手指松开不应使当前音提前结束。持键时间只引导，不作为通关门槛。
     if (session.heldBy !== source || midi !== undefined) return session
-    const index = session.index + 1
+    let index = session.index + 1
+    while (notes[index]?.rest) index++
     return index < notes.length
       ? { mode: 'practice', index }
       : { mode: 'complete', finished: 'practice' }

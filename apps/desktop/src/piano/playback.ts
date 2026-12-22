@@ -25,6 +25,7 @@ export function createPlayback(
   score: ScoreData = original,
   band?: ReturnType<typeof createBand>,
   publishTime?: (seconds: number) => void,
+  initiallyPaused = false,
 ) {
   const { notes, eighth } = score
   const firstSlot = notes[from]!.start
@@ -32,7 +33,7 @@ export function createPlayback(
   let pending = from
   let anchor = audio.context.currentTime + 0.03
   let elapsed = 0
-  let paused = false
+  let paused = initiallyPaused
   let stopped = false
   let frame = 0
   let previous: Extract<Snapshot, { mode: TimedMode }> | undefined
@@ -68,7 +69,7 @@ export function createPlayback(
       const offset = Math.max(0, now - start)
       const duration = note.seconds / speed
       const remaining = duration - offset
-      if (remaining > 0.01) {
+      if (!note.rest && remaining > 0.01) {
         const attack = Math.max(now, start)
         const length = remaining + 0.9
         const velocity = note.velocity * (remaining / duration)

@@ -3,6 +3,11 @@ import { arrange, type Harmony } from './arrangement'
 import type { ScoreData } from './score'
 
 export interface Song {
+  localId?: string
+  backing?: boolean
+  format?: string
+  draft?: boolean
+  leadIn?: number
   source: 'original' | 'personal'
   title: string
   author: string
@@ -40,7 +45,12 @@ export function catalog(data: unknown) {
   return { songs, invalid }
 }
 
-export const library = catalog(import.meta.env.NS_PERSONAL_SCORES)
+// 开发时每次刷新读取最新的本机曲库，公开构建不会读取私人目录。
+const local =
+  import.meta.env.DEV && typeof document !== 'undefined'
+    ? document.getElementById('personal-scores')?.textContent
+    : undefined
+export const library = catalog(local ? JSON.parse(local) : import.meta.env.NS_PERSONAL_SCORES)
 export function matches(song: Song, text: string) {
   const normalize = (value: string) => value.toLowerCase().replace(/[\s《》]/g, '')
   return normalize(

@@ -160,3 +160,5 @@ vite.config.ts.timestamp-*
 /local-resources/
 .DS_Store
 .pnpm-store/
+
+/apps/desktop/public/engine/

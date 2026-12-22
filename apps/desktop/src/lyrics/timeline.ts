@@ -1,8 +1,9 @@
 import type { Song } from '../library/catalog'
 import { slotsPerBar } from '../library/score'
+import { embedded, measureWords, isInstrumental } from './source'
 
-type Line = { at: number; text: string }
-export type Cue = { at: number; words: string[]; active: number; line: number; solfege: boolean }
+type Line = { at: number; text: string; missing?: boolean }
+export type Cue = { at: number; words: string[]; active: number; line: number; missing: boolean }
 const maxSize = 65536
 
 function splitText(text: string) {
@@ -25,7 +26,7 @@ export function parseLines(raw: string, song: Song): Line[] {
     .map((s) => s.trim())
     .filter(Boolean)
   const tags = /\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g
-  const offset = Number(raw.match(/\[offset:([+-]?\d+)\]/i)?.[1] ?? 0) / 1000
+  const offset = (song.leadIn ?? 0) + Number(raw.match(/\[offset:([+-]?\d+)\]/i)?.[1] ?? 0) / 1000
   const seconds = song.solo.totalSlots * song.solo.eighth
   const timed = lines.flatMap((line) => {
     const text = line.replace(tags, '').trim()
@@ -42,6 +43,16 @@ export function parseLines(raw: string, song: Song): Line[] {
   if (timed.length && plain.some((line) => !line.match(tags)))
     throw new Error('部分歌词没有时间标记，请补齐时间或改用纯文本。')
   const bars = song.solo.measures.length
+  const aligned = measureWords(song, raw)
+  if (aligned) {
+    if (aligned.some((text) => Array.from(text).length > 42))
+      throw new Error('每小节最多 42 个字，请缩短歌词。')
+    return aligned.map((text, i) => ({
+      at: i * slotsPerBar * song.solo.eighth,
+      text: text.trim(),
+      missing: !text.trim() && !isInstrumental(song, i),
+    }))
+  }
   if (!timed.length && song.phraseSizes) {
     const syllables = Array.from(plain.join('').replace(/[\s\p{P}]/gu, ''))
     const expected = song.phraseSizes.reduce((sum, n) => sum + n, 0)
@@ -71,44 +82,54 @@ export function parseLines(raw: string, song: Song): Line[] {
   return result
 }
 
-const names = ['Do', '', 'Re', '', 'Mi', 'Fa', '', 'Sol', '', 'La', '', 'Si']
-
 // 不同谱版共用旋律的落字位置。歌词字数和音符数不一致时，按当前句分配。
 export function lyricTimeline(song: Song, raw: string) {
   const { eighth, totalSlots, measures, notes } = song.solo
-  const lines = raw
+  const partial = !raw && embedded(song)
+  const lines: Line[] = raw
     ? parseLines(raw, song)
     : measures.map((measure, i) => ({
         at: measure[0]!.start * eighth,
         text: song.harmony?.[i]?.lyric ?? '',
+        missing: !(song.harmony?.[i]?.lyric?.trim() || (partial && isInstrumental(song, i))),
       }))
   const cues: Cue[] = []
   let index = 0
-  lines.forEach(({ at, text }, line) => {
+  lines.forEach(({ at, text, missing = false }, line) => {
     const end = lines[line + 1]?.at ?? totalSlots * eighth
-    const solfege = !raw && !text
-    const words = solfege
-      ? measures[line]!.map((note) => names[note.key.midi % 12]!)
-      : splitText(text)
+    const words = missing ? [] : splitText(text)
     if (!words.length) {
-      cues.push({ at, words, active: -1, line, solfege })
+      cues.push({ at, words, active: -1, line, missing })
       return
     }
     while (index < notes.length && notes[index]!.start * eighth < at - 0.0001) index++
     const starts: number[] = []
-    while (index < notes.length && notes[index]!.start * eighth < end - 0.0001)
-      starts.push(notes[index++]!.start * eighth)
+    while (index < notes.length && notes[index]!.start * eighth < end - 0.0001) {
+      const note = notes[index++]!
+      if (!note.rest) starts.push(note.start * eighth)
+    }
     words.forEach((_, i) => {
       const when =
         starts.length >= words.length
           ? starts[Math.floor((i * starts.length) / words.length)]!
           : at + ((end - at) * i) / words.length
-      cues.push({ at: i === 0 ? at : when, words, active: i, line, solfege })
+      cues.push({ at: i === 0 ? at : when, words, active: i, line, missing })
     })
   })
   return cues
 }
 
+// 部分歌词的空小节只保留紧邻的上句作提示，避免把已唱完的字当成当前歌词。
+export function lyricGap(cues: Cue[], cue: Cue) {
+  if (!cue.missing) return
+  const previous = cues[cues.indexOf(cue) - 1]
+  return { measure: cue.line + 1, previous: previous?.words.join('') ?? '' }
+}
+
+export function instrumentalLabel(cues: Cue[], cue?: Cue) {
+  if (!cue || !cues.some((item) => item.line < cue.line && item.words.length)) return '前奏'
+  return cues.some((item) => item.line > cue.line && item.words.length) ? '间奏' : '尾奏'
+}
 export function cueAt(cues: Cue[], seconds: number) {
   let lo = 0,
     hi = cues.length

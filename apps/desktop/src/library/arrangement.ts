@@ -8,6 +8,24 @@ export const voicings = {
   Am: [45, 60, 64, 69],
   Dm: [38, 62, 65, 69],
   Em: [40, 59, 64, 67],
+  Cm: [36, 60, 63, 67],
+  'C#': [37, 61, 65, 68],
+  'C#m': [37, 61, 64, 68],
+  D: [38, 62, 66, 69],
+  'D#': [39, 63, 67, 70],
+  'D#m': [39, 63, 66, 70],
+  E: [40, 59, 64, 68],
+  Fm: [41, 60, 65, 68],
+  'F#': [42, 61, 66, 70],
+  'F#m': [42, 61, 66, 69],
+  Gm: [43, 62, 67, 70],
+  'G#': [44, 60, 63, 68],
+  'G#m': [44, 59, 63, 68],
+  A: [45, 61, 64, 69],
+  'A#': [46, 62, 65, 70],
+  'A#m': [46, 61, 65, 70],
+  B: [47, 59, 63, 66],
+  Bm: [47, 59, 62, 66],
 } as const
 export type Chord = keyof typeof voicings
 export type Harmony = { section: string; chorus: boolean; chords: [Chord, Chord]; lyric?: string }
@@ -30,6 +48,34 @@ const scale: Record<string, number> = {
 function chord(name: string): Chord {
   if (!Object.hasOwn(voicings, name)) throw new Error('无法识别和弦')
   return name as Chord
+}
+
+// 转谱工具用八个时间格保存真实 MIDI 音高、延音及每次起音的力度。
+function readBar(row: unknown): {
+  symbol: string
+  pitches: (number | null)[]
+  strengths?: number[]
+} {
+  if (typeof row === 'string') {
+    const [symbol, line, extra] = row.trim().split(/\s+/)
+    if (!symbol || !line || extra || !/^[slt1-7irm][slt1-7irm-]{7}$/.test(line))
+      throw new Error('请检查小节的和弦和旋律')
+    return { symbol, pitches: Array.from(line, (digit) => scale[digit] ?? null) }
+  }
+  if (!row || typeof row !== 'object') throw new Error('请检查小节格式')
+  const { symbol, pitches, strengths } = row as Record<string, unknown>
+  if (
+    typeof symbol !== 'string' ||
+    !Array.isArray(pitches) ||
+    pitches.length !== 8 ||
+    pitches[0] == null ||
+    !pitches.every((n) => n === null || n === 0 || (Number.isInteger(n) && n >= 21 && n <= 108)) ||
+    !Array.isArray(strengths) ||
+    strengths.length !== pitches.filter((n) => n !== null).length ||
+    !strengths.every((n) => Number.isInteger(n) && n >= 1 && n <= 127)
+  )
+    throw new Error('请检查音域与力度标记')
+  return { symbol, pitches, strengths }
 }
 
 // 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
@@ -55,7 +101,6 @@ export function arrange(input: unknown) {
     throw new Error('请检查曲目信息')
   const harmony: Harmony[] = []
   const melody: Bar[] = []
-  const picking: Bar[] = []
   for (const part of sections) {
     if (
       typeof part?.name !== 'string' ||
@@ -72,16 +117,8 @@ export function arrange(input: unknown) {
     )
       throw new Error('每小节对应一行歌词')
     for (const [index, row] of part.bars.entries()) {
-      if (typeof row !== 'string') throw new Error('请检查小节格式')
-      const [symbol, line, extra] = row.trim().split(/\s+/)
-      if (
-        !symbol ||
-        !line ||
-        extra ||
-        !/^[slt1-7irm][slt1-7irm-]{7}$/.test(line) ||
-        symbol.split('/').length > 2
-      )
-        throw new Error('请检查小节的和弦和旋律')
+      const { symbol, pitches, strengths } = readBar(row)
+      if (symbol.split('/').length > 2) throw new Error('请检查小节的和弦和旋律')
       const [left, right] = symbol.split('/')
       const a = chord(left!),
         b = chord(right ?? left!)
@@ -89,27 +126,15 @@ export function arrange(input: unknown) {
       if (lyric !== undefined && (typeof lyric !== 'string' || lyric.length > 32))
         throw new Error('请检查歌词')
       harmony.push({ section: part.name, chorus, chords: [a, b], lyric })
-      const pitches = Array.from(line, (digit) => scale[digit] ?? null)
-      const velocities = pitches.flatMap((midi, i) =>
-        midi === null ? [] : [[78, 60, 72, 65, 81, 67, 71, 57][i]! + (chorus ? 9 : 0)],
-      )
+      const velocities =
+        strengths ??
+        pitches.flatMap((midi, i) =>
+          midi === null ? [] : [[78, 60, 72, 65, 81, 67, 71, 57][i]! + (chorus ? 9 : 0)],
+        )
       melody.push([pitches, velocities])
-      const first = voicings[a],
-        second = voicings[b]
-      picking.push(
-        chorus
-          ? [
-              [first[1], first[2], first[3], null, second[1], second[3], second[2], null],
-              [78, 59, 72, 74, 65, 58],
-            ]
-          : [
-              [first[1], null, first[3], first[2], second[1], null, second[2], second[3]],
-              [69, 57, 52, 66, 54, 61],
-            ],
-      )
     }
   }
-  const { lyricPage, phraseSizes, practiceText } = input as Record<string, unknown>
+  const { lyricPage, phraseSizes, practiceText, leadIn } = input as Record<string, unknown>
   if (
     phraseSizes !== undefined &&
     (!Array.isArray(phraseSizes) ||
@@ -117,13 +142,9 @@ export function arrange(input: unknown) {
       !phraseSizes.every((size) => Number.isInteger(size) && size >= 0 && size <= 24))
   )
     throw new Error('请检查歌词节拍')
-  const last = voicings[harmony.at(-1)!.chords[1]]
-  picking[picking.length - 1] = [
-    [...picking.at(-1)![0].slice(0, 4), last[1], null, null, null],
-    [70, 57, 52, 60],
-  ]
   return {
     source: 'personal' as const,
+    leadIn: typeof leadIn === 'number' && leadIn >= 0 && leadIn <= 900 ? leadIn : undefined,
     phraseSizes: phraseSizes as number[] | undefined,
     practiceText: typeof practiceText === 'string' ? practiceText : undefined,
     lyricPage:
@@ -134,8 +155,34 @@ export function arrange(input: unknown) {
     title,
     author,
     search,
-    harmony,
-    solo: compileScore(melody, bpm),
-    vocal: compileScore(picking, bpm),
+    ...makeScores(melody, harmony, bpm),
   }
+}
+
+export function makeScores(melody: Bar[], harmony: Harmony[], bpm: number) {
+  const picking: Bar[] = []
+  for (const {
+    chords: [a, b],
+    chorus,
+  } of harmony) {
+    const first = voicings[a],
+      second = voicings[b]
+    picking.push(
+      chorus
+        ? [
+            [first[1], first[2], first[3], null, second[1], second[3], second[2], null],
+            [78, 59, 72, 74, 65, 58],
+          ]
+        : [
+            [first[1], null, first[3], first[2], second[1], null, second[2], second[3]],
+            [69, 57, 52, 66, 54, 61],
+          ],
+    )
+  }
+  const last = voicings[harmony.at(-1)!.chords[1]]
+  picking[picking.length - 1] = [
+    [...picking.at(-1)![0].slice(0, 4), last[1], null, null, null],
+    [70, 57, 52, 60],
+  ]
+  return { harmony, solo: compileScore(melody, bpm), vocal: compileScore(picking, bpm) }
 }

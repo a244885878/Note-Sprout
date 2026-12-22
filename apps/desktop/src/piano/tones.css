@@ -1,0 +1,48 @@
+.tone-menu.tempo-menu .ant-dropdown-menu {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.66rem 0.78rem;
+  padding: 0.65rem;
+  width: min(32rem, 95vw);
+  max-height: 60dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.24rem 0.6rem 0.4rem;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+.tone-menu .ant-dropdown-menu-item-group-title::after {
+  content: '';
+  height: 1px;
+  background: var(--line);
+  flex: 1;
+}
+.tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-list .ant-dropdown-menu-item {
+  min-height: max(2.5rem, 38px);
+  padding: 0.19rem 0.6rem;
+  border-radius: 0.55rem;
+}
+.tone-menu .instrument-choice {
+  width: auto;
+  grid-template-columns: 1.35rem auto 1rem;
+  gap: 0.49rem;
+}
+.tone-menu .instrument-choice .anticon {
+  font-size: 0.81rem;
+}
+@media (pointer: coarse) {
+  .tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-list .ant-dropdown-menu-item {
+    min-height: 44px;
+  }
+}
+@media (max-width: 490px) {
+  .tone-menu.tempo-menu .ant-dropdown-menu {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

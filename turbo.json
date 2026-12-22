@@ -1,8 +1,12 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalDependencies": ["tsconfig*.json", "pnpm-workspace.yaml"],
+  "globalDependencies": ["tsconfig*.json", "pnpm-workspace.yaml", "tools/converter/**"],
   "tasks": {
-    "build": { "dependsOn": ["^build", "typecheck"], "outputs": ["dist/**"] },
+    "build": {
+      "dependsOn": ["^build", "typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "public/engine/**"],
+      "outputs": ["dist/**"]
+    },
     "typecheck": { "dependsOn": ["^typecheck"] },
     "test": { "dependsOn": ["^build"] }
   }

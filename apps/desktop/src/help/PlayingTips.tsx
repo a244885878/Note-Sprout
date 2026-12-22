@@ -1,6 +1,10 @@
+import { useState } from 'react'
+import { Button, Popover } from 'antd'
 import {
   ArrowRightOutlined,
   CheckCircleFilled,
+  CustomerServiceOutlined,
+  QuestionCircleOutlined,
   ReadOutlined,
   SlidersOutlined,
   SoundOutlined,
@@ -11,6 +15,64 @@ const examples = [
   { label: '依次按', keys: ['Q', 'W', 'E'], result: 'Do Re Mi', together: false },
   { label: '同时按', keys: ['Q', '3', 'T'], result: 'C 小三和弦', together: true },
 ]
+
+type BandProps = { enabled: boolean; recorded: boolean }
+
+export function BandTip({ enabled, recorded }: BandProps) {
+  return (
+    <div className="band-help">
+      <h2>
+        <CustomerServiceOutlined aria-hidden="true" />
+        乐队伴奏
+      </h2>
+      <div className="band-options">
+        {[true, false].map((on) => (
+          <div key={String(on)} aria-current={enabled === on}>
+            <strong>{on ? '开启' : '关闭'}</strong>
+            <div>
+              <b>{on ? '主旋律' : '弹唱伴奏'}</b>
+              <p>
+                {on
+                  ? recorded
+                    ? '你弹人声旋律，伴奏来自原曲分轨。'
+                    : '你弹旋律，乐队负责节奏与和声。'
+                  : '乐队停止伴奏，你弹和弦、自己唱。'}
+              </p>
+            </div>
+            {enabled === on && <CheckCircleFilled aria-label="当前设置" />}
+          </div>
+        ))}
+      </div>
+      <p className="tip-footnote">切换后回到新谱的第一小节，正式演奏会重新倒数四拍。</p>
+    </div>
+  )
+}
+
+export function BandHelp({ enabled, recorded }: BandProps) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover
+      placement="top"
+      trigger={['hover', 'click']}
+      classNames={{ root: 'playing-tip', container: 'tip-panel' }}
+      open={open}
+      onOpenChange={setOpen}
+      content={<BandTip enabled={enabled} recorded={recorded} />}
+    >
+      <Button
+        type="text"
+        className="band-info"
+        icon={<QuestionCircleOutlined aria-hidden="true" />}
+        aria-label="乐队伴奏说明"
+        aria-expanded={open}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }}
+      />
+    </Popover>
+  )
+}
 
 export function PlayingTip({ pressedKeys }: { pressedKeys: string[] }) {
   return (

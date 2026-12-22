@@ -1,0 +1,354 @@
+.library-search em {
+  margin-left: 0.52rem;
+  font-style: normal;
+  font-size: 0.8rem;
+  color: #90501e;
+}
+.library-search .shelf-links {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.46rem;
+  border-top: 1px solid var(--line);
+  margin: 0.55rem 0 -0.12rem;
+  padding-top: 0.52rem;
+}
+.library-search .shelf-links .ant-btn {
+  height: 2.52rem;
+  padding-inline: 0.5rem;
+  gap: 0.56rem;
+  font-size: 0.93rem;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 550;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+.library-search .shelf-links .anticon {
+  font-size: 1.05em;
+}
+@media (hover: hover) and (pointer: fine) {
+  .library-search .shelf-links .ant-btn:hover {
+    color: #255940;
+    background: #e8f1e5;
+  }
+}
+.library-search .shelf-links .ant-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: #eef4e9;
+}
+.library-search .shelf-links .ant-btn:active {
+  background: #dbe9d6;
+}
+.music-dialog.ant-modal .ant-modal-container {
+  background: var(--paper);
+  padding: 0;
+  border-radius: 1.25rem;
+  overflow: hidden;
+}
+.music-dialog.ant-modal .ant-modal-header {
+  margin: 0;
+  background: #f9f7ef;
+}
+.collection-heading {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 1.42rem;
+  padding: 1rem 4.6rem 1rem 1.65rem;
+  min-height: 4.9rem;
+  letter-spacing: 0.03em;
+}
+.collection-heading:before {
+  content: '';
+  z-index: -1;
+  position: absolute;
+  inset: 0 0 0 38%;
+  background: url('../assets/windowsill.jpg') 64% 66% / cover;
+  mask-image: linear-gradient(90deg, transparent, #000 58%, #0008);
+  opacity: 0.82;
+}
+.music-dialog .ant-modal-close {
+  top: 2.45rem;
+  transform: translateY(-50%);
+  inset-inline-end: 1.3rem;
+  color: #32433b;
+  background: #fffefaee;
+}
+.music-dialog small,
+.collection-foot,
+.instructions {
+  font-size: 0.86rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+.collection-heading > .anticon {
+  color: var(--accent);
+  font-size: 1.24rem;
+}
+.collection .collection-body {
+  max-height: calc(92dvh - 9.5rem);
+  overflow-y: auto;
+  padding: 1.25rem 1.7rem;
+  overscroll-behavior: contain;
+}
+.collection .ant-alert {
+  margin-bottom: 1rem;
+}
+.shelf-tools,
+.collection-foot,
+.original-audio {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+}
+.shelf-tools {
+  padding-bottom: 1rem;
+  position: sticky;
+  inset-block-start: -1.25rem;
+  background: var(--paper);
+  padding-top: 1.25rem;
+  margin-top: -1.25rem;
+  z-index: 2;
+  border-bottom: 1px solid var(--line);
+}
+.shelf-tools .ant-input-affix-wrapper {
+  padding-inline: 0.9rem;
+}
+.shelf-tools .ant-input-prefix {
+  color: var(--muted);
+  margin-inline-end: 0.5rem;
+}
+.shelf-tools .ant-segmented,
+.shelf-tools .ant-btn {
+  flex-shrink: 0;
+}
+.shelf-tools .ant-btn,
+.collection .ant-input-affix-wrapper {
+  min-height: 2.66rem;
+}
+.shelf-tools .ant-segmented-item-label {
+  line-height: 2.32rem;
+  min-height: 2.32rem;
+}
+.collection .ant-btn,
+.collection .ant-input,
+.collection .ant-segmented {
+  font-size: 0.94rem;
+}
+.shelf-list {
+  padding-top: 0.68rem;
+}
+.song-entry {
+  border-radius: 0.86rem;
+  padding: 0.88rem 0.8rem;
+  margin: 0;
+  border: 1px solid transparent;
+  scroll-margin-top: 5.4rem;
+}
+.song-entry[data-current='true'] {
+  background: #edf4e9;
+  border-color: #dde9d9;
+}
+.song-entry + .song-entry {
+  margin-top: 0.4rem;
+}
+.song-entry[data-current='true'] .select-entry {
+  color: var(--accent);
+  font-weight: 600;
+}
+.shelf-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem 7.6rem 5.6rem;
+  gap: 0.7rem;
+  align-items: center;
+}
+.row-title {
+  border: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  cursor: pointer;
+  color: var(--ink);
+  background: none;
+  text-align: left;
+  font: inherit;
+}
+.shelf-list:has(.delete-song) .shelf-row {
+  grid-template-columns: minmax(0, 1fr) 6rem 7.6rem 5.6rem 2.5rem;
+}
+@media (hover: hover) and (pointer: fine) {
+  .song-entry[data-current='false']:has(.row-title:hover, .select-entry:hover) {
+    background: #f8f6ee;
+  }
+  .row-title:hover strong {
+    color: var(--accent);
+  }
+  .shelf-row .word-status.ant-btn:not(:disabled):hover {
+    background: #e3eddd;
+    color: #22523a;
+  }
+  .shelf-row .word-status.ant-btn[data-empty='true']:not(:disabled):hover {
+    color: #764113;
+    background: #faecd4;
+  }
+  .shelf-row .delete-song.ant-btn:not(:disabled):hover {
+    background: #fcefe9;
+    color: #a23f23;
+  }
+}
+.row-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 0.68rem;
+}
+.score-stamp {
+  display: grid;
+  place-items: center;
+  background: #f5e6cf;
+  color: #9c5a2f;
+  font-size: 1.6rem;
+  min-width: 3.16rem;
+  height: 3.16rem;
+  border-radius: 0.78rem;
+}
+.score-stamp[data-source='original'] {
+  color: #387455;
+  background: #dceada;
+}
+.row-main {
+  min-width: 0;
+}
+.row-main > span {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.row-main strong {
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.row-main .ant-tag {
+  flex-shrink: 0;
+}
+.row-main small,
+.row-stats small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 0.2rem;
+}
+.row-stats {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+}
+.word-status.ant-btn {
+  color: var(--accent);
+  gap: 0.4rem;
+  padding-inline: 0.28rem;
+}
+.word-status.ant-btn[data-empty='true'] {
+  color: #8b592e;
+}
+.shelf-row .select-entry {
+  font-weight: 550;
+  color: var(--accent);
+}
+.shelf-row .delete-song.ant-btn {
+  color: #746d62;
+}
+.original-audio {
+  padding: 0.3rem 0 0 4rem;
+}
+.original-audio audio {
+  min-width: 0;
+  height: 2.4rem;
+}
+.collection-foot {
+  padding: 1rem 1.75rem;
+  gap: 0.48rem;
+  border-top: 1px solid var(--line);
+}
+
+.collection [role='alert']:not(.ant-alert) {
+  color: #a33623;
+  margin-top: 0.8rem;
+  font-size: 0.93rem;
+}
+@media (max-width: 850px) {
+  .collection .collection-body {
+    padding: 1.12rem;
+  }
+  .shelf-tools {
+    inset-block-start: -1.12rem;
+  }
+  .shelf-list:has(.delete-song) .shelf-row,
+  .shelf-row {
+    grid-template-columns: minmax(0, 1fr) 5rem 6rem 4.75rem 2.5rem;
+    gap: 0.4rem;
+  }
+  .score-stamp {
+    font-size: 1.25rem;
+    min-width: 2.68rem;
+    height: 2.68rem;
+  }
+  .row-title {
+    gap: 0.65rem;
+  }
+  .shelf-tools {
+    gap: 0.45rem;
+  }
+  .shelf-tools .ant-segmented-item-label {
+    padding-inline: 0.46rem;
+  }
+  .original-audio {
+    padding-left: 3rem;
+  }
+}
+@media (max-width: 695px) {
+  .shelf-list:has(.delete-song) .shelf-row,
+  .shelf-row {
+    grid-template-columns: minmax(0, 1fr) 6rem 5rem 2.5rem;
+  }
+  .row-stats {
+    display: none;
+  }
+}
+@media (max-width: 555px) {
+  .shelf-tools {
+    flex-wrap: wrap;
+    position: static;
+  }
+  .shelf-tools .ant-input-affix-wrapper {
+    flex-basis: 100%;
+  }
+  .shelf-tools .ant-btn {
+    margin-inline-start: auto;
+    padding-inline: 0.5rem;
+  }
+  .shelf-list:has(.delete-song) .shelf-row,
+  .shelf-row {
+    grid-template-columns: 1fr 5rem 2.5rem;
+  }
+  .row-title {
+    grid-column: 1 / -1;
+  }
+  .word-status {
+    justify-self: start;
+  }
+}
+@media (pointer: coarse) {
+  .music-dialog .ant-btn,
+  .shelf-links .ant-btn {
+    min-height: 42px;
+  }
+}

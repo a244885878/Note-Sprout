@@ -1,16 +1,16 @@
 import { useCallback, useRef, useState } from 'react'
 import { lyricClock } from '../lyrics/timeline'
 import type { ScoreData } from '../library/score'
+import { recordedBand } from '../band/recorded'
 import { createBand, createPracticeBand } from '../band/transport'
 import type { BandTrack } from '../band/parts'
 import { createPlayback, type Speed } from './playback'
 import { idle, interrupt, playNote, scoreVelocity, type Mode, type Session } from './session'
 import type { createSynth } from './sound'
 
-export function useSession(score: ScoreData, track?: BandTrack) {
+export function useSession(score: ScoreData, track?: BandTrack, recording?: HTMLAudioElement) {
   const { notes } = score
   const [clock] = useState(lyricClock)
-  const [bandEnabled, setBandEnabled] = useState(true)
   const practice = useRef<ReturnType<typeof createPracticeBand> | null>(null)
   const [session, renderSession] = useState<Session>(idle)
   const sessionRef = useRef<Session>(idle)
@@ -63,15 +63,19 @@ export function useSession(score: ScoreData, track?: BandTrack) {
     setSession(index === undefined ? idle : { mode: 'idle', index })
   }
 
-  function start(mode: Mode, audio: ReturnType<typeof createSynth>) {
+  function start(mode: Mode, audio: ReturnType<typeof createSynth>, paused = false) {
     const from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
-    const band = track && createBand(track, audio.playBand, bandEnabled)
+    const band = recording
+      ? recordedBand(recording, score.eighth)
+      : track && createBand(track, audio.playBand, true)
     if (mode === 'practice') {
+      const index = notes.findIndex((n, i) => i >= from && !n.rest)
+      if (index < 0) return setSession({ mode: 'complete', finished: 'practice' })
       practice.current = band
         ? createPracticeBand(band, audio.context, score.eighth, speed, clock.publish)
         : null
-      setSession({ mode, index: from })
+      setSession({ mode, index })
       return
     }
     playback.current = createPlayback(
@@ -86,13 +90,8 @@ export function useSession(score: ScoreData, track?: BandTrack) {
       score,
       band,
       clock.publish,
+      paused,
     )
-  }
-
-  function changeBand(value: boolean) {
-    playback.current?.switchBand(value)
-    practice.current?.switchBand(value)
-    setBandEnabled(value)
   }
 
   function changeSpeed(next: Speed) {
@@ -117,8 +116,6 @@ export function useSession(score: ScoreData, track?: BandTrack) {
     changeSpeed,
     pause,
     resume,
-    bandEnabled,
-    changeBand,
     clock,
   }
 }

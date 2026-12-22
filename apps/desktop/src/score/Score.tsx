@@ -53,11 +53,16 @@ export default function Score({
 }: Props) {
   const { notes, measures } = score
   const barCount = measures.length
+  const visible = measures.slice(first, first + perPage)
+  // 每小节的 viewBox 宽 248。将空缺小节均分到两侧，翻页时保持谱号和音符大小不变。
+  const margin = ((perPage - visible.length) * 248) / 2
+  const spacer = margin > 0 && <div style={{ flex: margin }} aria-hidden="true" />
   const cursor = current === undefined ? undefined : notes[current]
   return (
     <div className="score" aria-label={`《${title}》五线谱`}>
+      {spacer}
       <Clef />
-      {measures.slice(first, first + perPage).map((measure) => (
+      {visible.map((measure) => (
         <svg
           className="measure"
           key={measure[0]!.measure}
@@ -86,14 +91,54 @@ export default function Score({
           {measure[0]!.measure === barCount - 1 && (
             <path d="M241 36v56m5 0V36" stroke="currentColor" strokeWidth="2.5" />
           )}
-          {measure.map(({ key, degree, duration, offset, index }) => {
+          {measure.map(({ key, degree, duration, offset, index, shift, rest }) => {
             const x = xAt(offset)
             const y = yAt(degree)
             const selected = index === current
+            if (rest)
+              return (
+                <g key={index} className={selected ? 'current-note' : undefined} aria-label="休止">
+                  {duration >= 4 ? (
+                    <rect
+                      x={x - 7}
+                      y={duration === 8 ? 50 : 57}
+                      width="14"
+                      height="7"
+                      fill="currentColor"
+                    />
+                  ) : duration === 1 ? (
+                    <path
+                      transform={`translate(${x} 64)`}
+                      d="M-4 -8a3 3 0 1 0 3 3L6 -9L-1 11"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      fill="none"
+                    />
+                  ) : (
+                    <path
+                      transform={`translate(${x} 64)`}
+                      d="M-3 -16L5 -6L0 2L5 8Q-7 4 -2 15"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="3.5"
+                    />
+                  )}
+                  <text x={x} y="146" fontSize="12" textAnchor="middle" fill="currentColor">
+                    休
+                  </text>
+                </g>
+              )
+            const previous = measure
+              .filter((n) => !n.rest && n.index < index && n.degree === degree)
+              .at(-1)
+            const accidental = key.black ? '♯' : previous?.key.black ? '♮' : undefined
             const firstOfPair = offset % 2 === 0
             const neighbor = notes[firstOfPair ? index + 1 : index - 1]
             const paired =
-              duration === 1 && neighbor?.duration === 1 && neighbor.measure === measure[0]!.measure
+              duration === 1 &&
+              !neighbor?.rest &&
+              neighbor?.duration === 1 &&
+              neighbor.measure === measure[0]!.measure
             const dy = paired && neighbor ? (yAt(neighbor.degree) - y) * 0.32 : 0
             const down = paired && neighbor ? degree + neighbor.degree >= 26 : degree >= 13
             const dx = down ? -7 : 7
@@ -106,8 +151,8 @@ export default function Score({
                   selected ? 'current-note' : index < (current ?? 0) ? 'past-note' : undefined
                 }
               >
-                {[106, 120, 134]
-                  .filter((line) => y >= line)
+                {[22, 106, 120]
+                  .filter((line) => (line < 36 ? y <= line : y >= line))
                   .map((line) => (
                     <path
                       key={line}
@@ -116,6 +161,17 @@ export default function Score({
                       strokeWidth="1.6"
                     />
                   ))}
+                {accidental && (
+                  <text className="sharp-sign" x="-16" y="6">
+                    {accidental}
+                  </text>
+                )}
+                {shift !== 0 && (
+                  <text className="octave-mark" textAnchor="middle" y={15 - y}>
+                    {shift > 0 ? '↑' : '↓'}
+                    {Math.abs(shift) * 7 + 1}
+                  </text>
+                )}
                 <ellipse rx="8.2" ry="5.6" transform="rotate(-22)" fill="currentColor" />
                 {duration >= 4 && (
                   <ellipse rx="3.6" ry="5.2" transform="rotate(-40)" fill="var(--paper)" />
@@ -170,6 +226,7 @@ export default function Score({
           })}
         </svg>
       ))}
+      {spacer}
     </div>
   )
 }

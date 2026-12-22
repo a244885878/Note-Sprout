@@ -3,9 +3,11 @@ import { Alert, Flex, Switch, Button } from 'antd'
 import Octaves from '@/piano/Octaves'
 import TonePicker from '@/piano/TonePicker'
 import Header from '@/Header'
+import { BandHelp } from './help/PlayingTips'
 import Keyboard from '@/piano/Keyboard'
 import { usePiano } from '@/piano/usePiano'
 import MusicStand from '@/score/MusicStand'
+import { PreviewVolume } from './collection/context'
 
 const compactScreen = window.matchMedia('(max-width: 1100px)')
 const narrowScore = window.matchMedia(
@@ -40,14 +42,17 @@ export default function App() {
         setAutoDynamics={piano.setAutoDynamics}
       />
       <main className="workspace">
-        <MusicStand
-          selection={piano.selection}
-          session={piano.session}
-          controls={piano.controls}
-          hints={hints}
-          browse={piano.browse}
-          compact={shortPage}
-        />
+        <PreviewVolume.Provider value={piano.volume / 100}>
+          <MusicStand
+            selection={piano.selection}
+            session={piano.session}
+            controls={piano.controls}
+            hints={hints}
+            browse={piano.browse}
+            compact={shortPage}
+          />
+        </PreviewVolume.Provider>
+        {piano.backingStatus && <Alert type="info" showIcon title={piano.backingStatus} />}
         {piano.error && (
           <Alert
             type="error"
@@ -60,11 +65,12 @@ export default function App() {
             <div className="instruments">
               <TonePicker tone={piano.tone} onChange={piano.changeTone} />
               {piano.selection.song.harmony && (
-                <div
-                  className="band-switch"
-                  title="鼓、贝斯与和声一起伴奏。跟谱练习时，乐队会等你弹对再继续。"
-                >
+                <div className="band-switch">
                   <label htmlFor="band">乐队伴奏</label>
+                  <BandHelp
+                    enabled={piano.selection.bandEnabled}
+                    recorded={!!piano.selection.song.backing}
+                  />
                   <Switch
                     id="band"
                     checked={piano.selection.bandEnabled}

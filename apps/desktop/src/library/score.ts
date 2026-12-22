@@ -7,19 +7,35 @@ const middleC = whiteKeys.findIndex((key) => key.midi === 60)
 
 export function compileScore(bars: readonly Bar[], bpm: number) {
   const eighth = 30 / bpm
-  const octaves = planOctaves(bars.map(([pitches]) => pitches.filter((midi) => midi !== null)))
-  let cursor = 0
+  const octaves = planOctaves(
+    bars.map(([pitches]) => pitches.flatMap((midi) => (midi ? [midi] : []))),
+  )
+  let cursor = 0,
+    played = 0
   const measures = bars.map(([pitches, strengths], measure) => {
     if (pitches.length !== slotsPerBar || pitches[0] == null) throw new Error('小节时值不完整')
     let onset = 0
     return pitches.flatMap((midi, offset) => {
       if (midi === null) return []
-      const degree = whiteKeys.findIndex((key) => key.midi === midi) - middleC + 7
+      // 谱面跨出高音谱表时用八度记号，琴键、声音和提示保留实际音高。
+      const rest = midi === 0
+      const pitch = rest ? 60 : midi
+      let display = pitch
+      while (display < 55) display += 12
+      while (display > 81) display -= 12
+      const natural = display - Number(pianoKeys[pitch - 21]?.black)
+      const degree = whiteKeys.findIndex((key) => key.midi === natural) - middleC + 7
       const index = cursor++
-      const octave = octaves[index]!
-      const key = keyboardMap(octave).find((key) => key.midi === midi)
+      const octave = rest ? 0 : octaves[played++]!
+      const key = keyboardMap(octave).find((key) => key.midi === pitch)
       const velocity = strengths[onset++]
-      if (!key || key.black || velocity === undefined || velocity < 1 || velocity > 127)
+      if (
+        !key ||
+        velocity === undefined ||
+        !Number.isInteger(velocity) ||
+        velocity < 1 ||
+        velocity > 127
+      )
         throw new Error('请检查音域与力度标记')
       const next = pitches.findIndex((value, i) => i > offset && value !== null)
       const duration = (next < 0 ? pitches.length : next) - offset
@@ -29,6 +45,8 @@ export function compileScore(bars: readonly Bar[], bpm: number) {
           key,
           octave,
           degree,
+          rest,
+          shift: (pitch - display) / 12,
           measure,
           offset,
           velocity,
@@ -41,6 +59,7 @@ export function compileScore(bars: readonly Bar[], bpm: number) {
     })
   })
   const notes = measures.flat()
+  if (!played) throw new Error('曲谱里没有可以弹奏的音符。')
   const slotIndex = notes.flatMap((note) => Array<number>(note.duration).fill(note.index))
   function pageFor(index: number, perPage: number) {
     const page = Math.floor(notes[index]!.measure / perPage)

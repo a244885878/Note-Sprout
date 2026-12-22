@@ -1,9 +1,24 @@
 import { useRef, type ComponentRef } from 'react'
 import { CheckOutlined, DownOutlined } from '@ant-design/icons'
 import { Button, Dropdown } from 'antd'
-import { toneLabels, type Tone } from './sound'
+import { toneFamilies, toneLabels, type Tone } from './timbres'
+import './tones.css'
 
-const paths = {
+const paths: Record<Tone, string> = {
+  epiano: 'M2 6h20v10H2zM2 9h20M6 10v3m4-3v3m5-3v3m3-3v3M7 16l-2 4m12-4 2 4',
+  organ: 'M2 20V8h4v12zm4 0V5h4v15zm4 0V2h4v18zm4 0V5h4v15zm4 0V8h4v12zM3 16h18',
+  bass: 'M9 10c-5 6-7 3-7 7a5 5 0 0 0 9 3c1-2 2-3 5-4-4 0-3-3-2-4l8-8-2-2-9 9q-2 1-2-1ZM6 15l3 3m0-5 2 2M17 3l1 1m-3 1 1 1',
+  harp: 'M4 3c8 0 8 7 16 3l-5 15h-3L4 3ZM9 5v9m4-7v13m3-13v10m-6 4h8',
+  flute: 'M3 18 18 3l3 3L6 21l-3-3ZM16 5l3 3M7 16l.2.2M9 14l.2.2M11 12l.2.2M13 10l.2.2',
+  clarinet: 'M6 14 16 4l4 4L10 18l-2 4-6-6 4-2ZM17 5l4-3 1 1-3 4M6 14l4 4m-1-7 2 2m1-5 2 2',
+  saxophone:
+    'M5 2h4c3 0 4 2 4 5v9a2 2 0 0 0 4 0l-2-6h7l-1 6a6 6 0 1 1-12 0V7a3 3 0 0 0-3-3H3M8 9h3m-3 3h3m-3 3h3',
+  trumpet: 'M2 10h12q4 0 7-4v12q-3-4-7-4H7a2 2 0 1 1 0-4M3 8v4m4-5v10m3-10v10m3-10v10m-6 0h6',
+  horn: 'M4 3c-1 4 1 6 5 6h5c8 0 8 12 0 12H9C1 21 1 9 9 9m1-4c5 4 7 1 10-2l2 9c-4-2-6-2-8-2M9 12a3 3 0 1 0 0 6h4a3 3 0 1 0 0-6H9Zm2 0v6',
+  trombone: 'M2 8h11c4 0 7-1 9-4v11c-2-3-5-4-9-4H5a3 3 0 0 0 0 6h10a2 2 0 0 0 0-4H8m0-5v9m-6-11v4',
+  marimba: 'M2 7v13h4V7zM10 9v9h4V9zM18 11v5h4v-5zM6 13h4m4 0h4M9 2l7 5m2-5-6 4',
+  vibraphone: 'M2 5h20v5H2zM7 5v5m5-5v5m5-5v5M4 10v10h3V10m3 0v8h3v-8m3 0v6h3v-6M3 2l3 2m14-2-3 2',
+
   piano: 'M3 4h18v16H3zM9 4v16m6-16v16M8 5v8h2V5m4 0v8h2V5',
   box: 'M2 12h20v8H2zM3 12V7l18-4v5l-18 4m3 8v1m12-1v1m-7-5h2',
   acoustic:
@@ -45,21 +60,28 @@ export default function TonePicker({
       <Dropdown
         classNames={{ root: 'tempo-menu tone-menu' }}
         trigger={['click']}
-        placement="bottomLeft"
+        placement="topLeft"
+        autoFocus
         menu={{
           selectable: true,
           selectedKeys: [tone],
           onClick: () => trigger.current?.focus({ preventScroll: true }),
-          items: (Object.keys(toneLabels) as Tone[]).map((value) => ({
-            key: value,
-            onClick: () => onChange(value),
-            label: (
-              <span className="instrument-choice">
-                <InstrumentIcon tone={value} />
-                {toneLabels[value]}
-                {value === tone && <CheckOutlined />}
-              </span>
-            ),
+          'aria-label': '乐器音色',
+          items: toneFamilies.map(({ label, tones }) => ({
+            type: 'group' as const,
+            key: label,
+            label,
+            children: tones.map((value) => ({
+              key: value,
+              onClick: () => onChange(value),
+              label: (
+                <span className="instrument-choice">
+                  <InstrumentIcon tone={value} />
+                  {toneLabels[value]}
+                  {value === tone && <CheckOutlined aria-hidden="true" />}
+                </span>
+              ),
+            })),
           })),
         }}
       >

@@ -61,7 +61,7 @@ test('半速下调速按钮、选音说明和谱面提示一致，预备时可�
   const preview = sheet({ mode: 'idle', index: 2 }, false, 0.5)
   expect(preview).toContain('47 拍 / 分钟')
   expect(preview).toContain('速度 0.5 倍')
-  expect(preview).toContain('自然弹 · 约 1.3 秒')
+  expect(preview).toContain('data-touch="自然弹">自然弹</span> · 约 1.3 秒')
   expect(preview).toContain('G4，自然弹，约 1.3 秒')
   const preset = { mode: 'perform', index: 0, countIn: 3 } as const
   expect(sheet(preset)).toContain('aria-label="暂停演奏"')

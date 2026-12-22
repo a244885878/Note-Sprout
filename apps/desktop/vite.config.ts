@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { converter } from './converter.ts'
 
 // 只在本机开发和显式的个人构建中读取指定曲谱。不要向浏览器开放整个私人目录。
 function readScores() {
@@ -27,11 +28,9 @@ function readScores() {
 
 export default defineConfig(({ command, mode }) => ({
   define: {
-    'import.meta.env.NS_PERSONAL_SCORES': JSON.stringify(
-      mode === 'personal' || (command === 'serve' && mode === 'development') ? readScores() : [],
-    ),
+    'import.meta.env.NS_PERSONAL_SCORES': JSON.stringify(mode === 'personal' ? readScores() : []),
   },
-  plugins: [react()],
+  plugins: [react(), converter(readScores, command === 'serve' && mode === 'development')],
   // 保留相对资源路径，桌面壳可以直接复用 dist。
   base: './',
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },

@@ -55,7 +55,9 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
       </>
     )
   const note = notes[session.index]!
-  const next = notes[session.index + 1]
+  let nextIndex = session.index + 1
+  while (notes[nextIndex]?.rest) nextIndex++
+  const next = notes[nextIndex]
   const mistake =
     session.mode === 'practice' && pianoKeys.find((key) => key.midi === session.mistake)
   const countIn = session.mode === 'perform' && session.countIn
@@ -69,6 +71,13 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
     perform: paused ? '演奏已暂停' : '正式演奏',
   }[session.mode]
 
+  if (note.rest)
+    return (
+      <>
+        <b>{countIn && !paused ? '预备 · ' + countIn : mode}</b>
+        <span>休止，不用按键{next && <> · 下一音 {hints ? next.key.label : next.key.note}</>}</span>
+      </>
+    )
   return (
     <div className="playing-guide">
       <div className="instruction">
@@ -78,7 +87,10 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
           <b>{countIn && !paused ? '预备 · ' + countIn : mode}</b>
         )}
         <span>
-          {note.touch} · 约 {seconds.toFixed(1)} 秒
+          <span className="touch-level" data-touch={note.touch}>
+            {note.touch}
+          </span>{' '}
+          · 约 {seconds.toFixed(1)} 秒
         </span>
         {countIn ? <em>首音</em> : session.mode === 'practice' && !holding ? <em>请按</em> : null}
       </div>

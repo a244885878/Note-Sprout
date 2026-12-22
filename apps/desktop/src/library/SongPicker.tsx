@@ -1,7 +1,16 @@
-import { useId, useState } from 'react'
-import { CheckOutlined, DownOutlined, InfoCircleOutlined, SearchOutlined } from '@ant-design/icons'
+import { useEffect, useId, useState } from 'react'
+import {
+  ExpandOutlined,
+  PlusOutlined,
+  CheckOutlined,
+  DownOutlined,
+  InfoCircleOutlined,
+  SearchOutlined,
+} from '@ant-design/icons'
 import { Button, Input, Popover, Tag, Typography } from 'antd'
-import { library, matches, type Song } from './catalog'
+import { lyricLabel, useCollection } from '../collection/context'
+import LibraryDialog, { type View } from '../collection/LibraryDialog'
+import { library, matches, sprout, type Song } from './catalog'
 import './picker.css'
 
 function Source({ song }: { song: Song }) {
@@ -12,15 +21,30 @@ function Source({ song }: { song: Song }) {
   )
 }
 
-function Search({ current, select }: { current: Song; select: (song?: Song) => void }) {
+function Search({
+  current,
+  select,
+  manage,
+}: {
+  current: Song
+  select: (song?: Song) => void
+  manage: (view: View) => void
+}) {
+  const { entries, issue } = useCollection()
   const [query, setQuery] = useState('')
-  const [cursor, setCursor] = useState(() => Math.max(0, library.songs.indexOf(current)))
-  const results = library.songs.filter((song) => matches(song, query))
+  const [cursor, setCursor] = useState(() =>
+    Math.max(
+      0,
+      entries.findIndex((row) => row.song.title === current.title),
+    ),
+  )
+  const results = entries.filter(({ song }) => matches(song, query))
+  const active = Math.min(cursor, results.length - 1)
   const id = useId()
   return (
     <div className="library-search">
       <Input
-        prefix={<SearchOutlined />}
+        prefix={<SearchOutlined aria-hidden="true" />}
         autoFocus
         allowClear
         placeholder="搜索曲名、作者或拼音"
@@ -29,7 +53,7 @@ function Search({ current, select }: { current: Song; select: (song?: Song) => v
         aria-expanded
         aria-controls={id}
         aria-autocomplete="list"
-        aria-activedescendant={results.length ? id + '-' + cursor : undefined}
+        aria-activedescendant={results.length ? id + '-' + active : undefined}
         value={query}
         onChange={(event) => {
           setQuery(event.target.value)
@@ -41,40 +65,61 @@ function Search({ current, select }: { current: Song; select: (song?: Song) => v
           if (!results.length) return
           if (event.key === 'Enter') {
             event.preventDefault()
-            select(results[cursor])
+            select(results[active]?.song)
           }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
             const next =
-              (cursor + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length
+              (active + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length
             setCursor(next)
             document.getElementById(id + '-' + next)?.scrollIntoView({ block: 'nearest' })
           }
         }}
       />
       <div role="listbox" id={id} aria-label="曲库">
-        {results.map((song, i) => (
-          <button
-            id={id + '-' + i}
-            type="button"
-            key={song.title}
-            role="option"
-            aria-selected={current === song}
-            data-cursor={i === cursor}
-            onMouseMove={() => setCursor(i)}
-            onClick={() => select(song)}
-          >
-            <span>
-              <strong>{song.title}</strong>
-              <small>
-                {song.source === 'personal' ? song.author + ' · 个人学习用谱' : song.author} ·{' '}
-                {song.solo.bpm} BPM
-              </small>
-            </span>
-            <Source song={song} />
-            {song === current && <CheckOutlined />}
-          </button>
-        ))}
+        {results.map((entry, i) => {
+          const { song } = entry
+          const words = lyricLabel(entry)
+          return (
+            <button
+              id={id + '-' + i}
+              type="button"
+              key={entry.id}
+              role="option"
+              aria-selected={current.title === song.title}
+              data-cursor={i === active}
+              onMouseMove={() => setCursor(i)}
+              onClick={() => select(song)}
+            >
+              <span>
+                <strong>{song.title}</strong>
+                <small>
+                  {song.author || '作者未知'} · {song.solo.bpm} BPM
+                  {words !== '有歌词' && <em>{words}</em>}
+                </small>
+              </span>
+              <Source song={song} />
+              {song.title === current.title && <CheckOutlined aria-hidden="true" />}
+            </button>
+          )
+        })}
+      </div>
+      {issue && <p role="alert">{issue}</p>}
+      <div className="shelf-links">
+        <Button
+          type="text"
+          icon={<ExpandOutlined aria-hidden="true" />}
+          onClick={() => manage('list')}
+        >
+          大窗口查看
+        </Button>
+        <Button
+          type="text"
+          icon={<PlusOutlined aria-hidden="true" />}
+          onClick={() => manage('add')}
+        >
+          添加曲子
+        </Button>
       </div>
       {!results.length && <p role="status">没有找到曲目，试试输入部分曲名。</p>}
       {library.invalid > 0 && (
@@ -84,7 +129,24 @@ function Search({ current, select }: { current: Song; select: (song?: Song) => v
   )
 }
 
-export default function SongPicker({ song, choose }: { song: Song; choose: (song: Song) => void }) {
+export default function SongPicker({
+  song,
+  choose,
+  suspend,
+}: {
+  song: Song
+  choose: (song: Song) => void
+  suspend?: () => void
+}) {
+  const [view, setView] = useState<View>()
+  const { entries, ready } = useCollection()
+  useEffect(() => {
+    if (
+      ready &&
+      !entries.some((row) => (song.localId ? row.id === song.localId : row.song === song))
+    )
+      choose(sprout)
+  }, [entries, ready, song, choose])
   const [open, setOpen] = useState(false)
   const [rights, setRights] = useState(false)
   const trigger = useId()
@@ -105,6 +167,11 @@ export default function SongPicker({ song, choose }: { song: Song; choose: (song
           content={
             <Search
               current={song}
+              manage={(next) => {
+                setOpen(false)
+                suspend?.()
+                setView(next)
+              }}
               select={(next) => {
                 setOpen(false)
                 if (next && next !== song) choose(next)
@@ -122,7 +189,7 @@ export default function SongPicker({ song, choose }: { song: Song; choose: (song
             aria-haspopup="listbox"
           >
             <span>{song.title}</span>
-            <DownOutlined />
+            <DownOutlined aria-hidden="true" />
           </Button>
         </Popover>
       </Typography.Title>
@@ -140,7 +207,7 @@ export default function SongPicker({ song, choose }: { song: Song; choose: (song
           content={
             <div className="rights-copy">
               <strong>
-                《{song.title}》 · {song.author} 词曲
+                《{song.title}》{song.author && ' · ' + song.author}
               </strong>
               <p>本练习谱仅供个人学习与练习，请勿商用或公开传播。</p>
               <p>作品版权归原权利人所有，项目的开源许可不涵盖本作品。</p>
@@ -148,9 +215,20 @@ export default function SongPicker({ song, choose }: { song: Song; choose: (song
           }
         >
           <Button className="rights" type="text" aria-expanded={rights}>
-            学习用谱 · 非商用 <InfoCircleOutlined />
+            学习用谱 · 非商用 <InfoCircleOutlined aria-hidden="true" />
           </Button>
         </Popover>
+      )}
+      {view && (
+        <LibraryDialog
+          initial={view}
+          current={song}
+          close={() => {
+            setView(undefined)
+            document.getElementById(trigger)?.focus({ preventScroll: true })
+          }}
+          choose={choose}
+        />
       )}
     </div>
   )

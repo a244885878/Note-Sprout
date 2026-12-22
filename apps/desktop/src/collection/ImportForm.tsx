@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, Input, Tag, Segmented } from 'antd'
+import {
+  DownloadOutlined,
+  CloseOutlined,
+  ExportOutlined,
+  FolderOpenOutlined,
+  SoundOutlined,
+} from '@ant-design/icons'
+import { musicFiles, lyricFiles, isLyric, readMusic, readWords, sample } from '../importer/read'
+import { buildSong, type Definition } from '../importer/definition'
+import type { Song } from '../library/catalog'
+import { useCollection } from './context'
+import Preview from './Preview'
+import ImportProgress from './ImportProgress'
+import ImportLyrics from '../lyrics/ImportLyrics'
+import { embeddedText, savedText } from '../lyrics/source'
+import './import.css'
+
+type Props = {
+  back: () => void
+  select: (song: Song) => void
+  busy: boolean
+  setBusy: (busy: boolean) => void
+}
+export default function ImportForm({ back, select, busy, setBusy }: Props) {
+  const { add, ready } = useCollection()
+  const music = useRef<HTMLInputElement>(null)
+  const lyrics = useRef<HTMLInputElement>(null)
+  const attempt = useRef<AbortController | null>(null)
+  const [item, setItem] = useState<{
+    data: Definition
+    file: File
+    preview: Song
+    backing?: Blob
+  }>()
+  const [progress, setProgress] = useState<number>()
+  const [mode, setMode] = useState<'auto' | 'solo' | 'song'>('auto')
+  const [title, setTitle] = useState('')
+  const [author, setAuthor] = useState('')
+  const [raw, setRaw] = useState<string>()
+  const [error, setError] = useState('')
+  const [reading, setReading] = useState<File>()
+  const loading = !!reading
+  const [drag, setDrag] = useState(false)
+  const preview = item?.preview
+  const words = raw ?? (preview && embeddedText(preview)) ?? ''
+  useEffect(() => () => attempt.current?.abort(), [])
+  function clearFile() {
+    setRaw(undefined)
+    setItem(undefined)
+    setTitle('')
+    setAuthor('')
+    setError('')
+  }
+  async function read(files: File[]) {
+    if (!files.length || busy || loading) return
+    const tunes = files.filter((file) => !isLyric(file))
+    const words = files.filter(isLyric)
+    if (tunes.length > 1 || words.length > 1) {
+      setError('每次选择一首曲子，可同时选择一份歌词。')
+      return
+    }
+    attempt.current?.abort()
+    const request = new AbortController()
+    attempt.current = request
+    setError('')
+    setReading(tunes[0] ?? words[0])
+    setProgress(undefined)
+    const file = tunes[0]
+    if (file) {
+      if (item) clearFile()
+    }
+    try {
+      if (file) {
+        let backing: Blob | undefined
+        const data = await readMusic(file, request.signal, {
+          mode,
+          progress: (value) => {
+            if (!request.signal.aborted) setProgress(value)
+          },
+          store: (blob) => {
+            backing = blob
+          },
+        })
+        if (request.signal.aborted) return
+        const preview = buildSong({ ...data, author: data.author || '作者未知' })
+        setItem({ data, file, preview, backing })
+        setTitle(data.title)
+        setAuthor(data.author)
+      }
+      if (words[0]) {
+        const content = await readWords(words[0])
+        if (!request.signal.aborted) setRaw(content)
+      }
+    } catch (reason) {
+      if (!request.signal.aborted)
+        setError(
+          reason instanceof Error && !(reason instanceof DOMException)
+            ? reason.message
+            : '无法读取文件，请检查文件后重试。',
+        )
+    } finally {
+      if (!request.signal.aborted) setReading(undefined)
+    }
+  }
+  async function submit() {
+    if (!item || loading || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const data = { ...item.data, title: title.trim(), author: author.trim() || '作者未知' }
+      select(
+        await add(
+          data,
+          savedText(item.preview, words),
+          data.format === '音频' || item.backing ? item.file : undefined,
+          item.backing,
+        ),
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '未能保存，请重试。')
+      setBusy(false)
+    }
+  }
+  const disabled = busy || loading
+  return (
+    <div className="import-form">
+      <input
+        type="file"
+        ref={music}
+        hidden
+        aria-label="选择曲谱或音频"
+        multiple
+        accept={musicFiles + ',' + lyricFiles}
+        onChange={(e) => {
+          void read(Array.from(e.target.files ?? []))
+          e.target.value = ''
+        }}
+      />
+      <input
+        type="file"
+        ref={lyrics}
+        hidden
+        aria-label="选择歌词文件"
+        accept={lyricFiles}
+        onChange={(e) => {
+          void read(Array.from(e.target.files ?? []))
+          e.target.value = ''
+        }}
+      />
+      <div
+        className="file-block"
+        data-drag={drag}
+        onDragOver={(e) => {
+          e.preventDefault()
+          if (!disabled) setDrag(true)
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDrag(false)
+          void read(Array.from(e.dataTransfer.files))
+        }}
+      >
+        {reading ? (
+          <ImportProgress
+            file={reading}
+            progress={progress}
+            cancel={() => {
+              attempt.current?.abort()
+              setReading(undefined)
+            }}
+          />
+        ) : item && preview ? (
+          <div className="parsed-file">
+            <SoundOutlined aria-hidden="true" />
+            <div>
+              <strong>{item.file.name}</strong>
+              <small>
+                {preview.format} · {preview.solo.measures.length} 小节 · {preview.solo.bpm} BPM
+              </small>
+            </div>
+            <Preview song={preview} />
+            <Button disabled={busy} onClick={() => music.current?.click()}>
+              更换
+            </Button>
+            <Button
+              type="text"
+              icon={<CloseOutlined aria-hidden="true" />}
+              disabled={busy}
+              aria-label="移除文件"
+              onClick={clearFile}
+            >
+              移除
+            </Button>
+          </div>
+        ) : (
+          <button className="pick-music" type="button" onClick={() => music.current?.click()}>
+            <FolderOpenOutlined aria-hidden="true" />
+            <span>
+              <strong>选择曲谱或音频</strong>
+              <small>也可以把曲子和歌词一起拖到这里</small>
+            </span>
+          </button>
+        )}
+      </div>
+      {!item && !loading && (
+        <div className="audio-mode">
+          <span>音频识别</span>
+          <Segmented<'auto' | 'song' | 'solo'>
+            aria-label="音频识别"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { label: '自动', value: 'auto' },
+              { label: '歌曲分轨', value: 'song' },
+              { label: '独奏 / 哼唱', value: 'solo' },
+            ]}
+          />
+          <small>
+            {mode === 'solo'
+              ? '快速识别单旋律，不分轨。'
+              : (mode === 'auto' ? '清晰的单旋律可跳过分轨。' : '分离人声与伴奏。') +
+                '首次分轨需加载约 186 MB。'}
+          </small>
+        </div>
+      )}
+      {!item && !loading && (
+        <div className="instructions" aria-label="格式建议">
+          <p>
+            <Tag variant="filled">首选</Tag>
+            <b>音芽曲谱（.notes.json）</b>
+            <span>
+              保留旋律、和弦与歌词。
+              <a href={sample} download="scale.notes.json">
+                下载示例
+              </a>
+            </span>
+          </p>
+          <p>
+            <Tag variant="filled">推荐</Tag>
+            <b>MIDI、KAR、MusicXML</b>
+            <span>优先选单旋律谱，MusicXML 请先解压。</span>
+          </p>
+          <p>
+            <Tag variant="filled">音频</Tag>
+            <b>MP3、WAV、M4A、FLAC 等</b>
+            <span>最长 6 分钟，最大 64 MB。</span>
+          </p>
+        </div>
+      )}
+      {item && (
+        <>
+          {item.backing && (
+            <p className="draft-note">
+              已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。
+            </p>
+          )}
+          {item.data.format !== 'JSON' && (
+            <p className="draft-note">
+              已生成 4/4 拍单旋律草稿，和声为估算。
+              {item.data.format === '音频'
+                ? '混音可能识别不准，原音频会一并保留。'
+                : '多声部、休止和节奏会简化。'}
+              请先试听。
+            </p>
+          )}
+          <div className="meta-fields">
+            <label>
+              曲名
+              <Input
+                aria-label="曲名"
+                disabled={disabled}
+                maxLength={30}
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value)
+                  setError('')
+                }}
+              />
+            </label>
+            <label>
+              作者 <small>选填</small>
+              <Input
+                aria-label="作者"
+                disabled={disabled}
+                maxLength={50}
+                placeholder="作者未知"
+                value={author}
+                onChange={(e) => setAuthor(e.target.value)}
+              />
+            </label>
+          </div>
+        </>
+      )}
+      {!item && (
+        <div className="converter-link">
+          <span>识别有误时，可以试听并逐音校正。</span>
+          <Button
+            type="link"
+            icon={<ExportOutlined aria-hidden="true" />}
+            target="_blank"
+            rel="noopener"
+            href="./downloads/NoteSprout-Converter.html"
+          >
+            打开转谱工具
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            download="NoteSprout-Converter.html"
+            href="./downloads/NoteSprout-Converter.html"
+          >
+            下载离线版
+          </Button>
+        </div>
+      )}
+      <div className="word-tools">
+        <label htmlFor="new-lyrics">
+          歌词 <small>选填 · 推荐带时间标记的 LRC</small>
+        </label>
+        <ImportLyrics disabled={disabled} onClick={() => lyrics.current?.click()} />
+      </div>
+      <Input.TextArea
+        id="new-lyrics"
+        disabled={disabled}
+        value={words}
+        onChange={(e) => {
+          setRaw(e.target.value)
+          setError('')
+        }}
+        rows={item ? 8 : 5}
+        placeholder="每行一句，或粘贴带时间标记的 LRC 歌词"
+      />
+      {error && <p role="alert">{error}</p>}
+      <div className="import-actions">
+        <small>文件仅保存在本机，请使用有权用于学习的曲目。</small>
+        <Button disabled={busy} onClick={back}>
+          取消
+        </Button>
+        <Button
+          type="primary"
+          loading={busy}
+          disabled={!ready || !item || loading || !title.trim()}
+          onClick={submit}
+        >
+          添加并选用
+        </Button>
+      </div>
+    </div>
+  )
+}

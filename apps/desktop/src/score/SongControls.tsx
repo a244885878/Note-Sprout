@@ -24,6 +24,7 @@ const actions = [
 const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' }
 
 export interface Controls {
+  openLibrary?: () => void
   speed: Speed
   changeSpeed: (rate: Speed) => void
   toggle: (mode: Mode) => void
@@ -52,9 +53,9 @@ export default function SongControls({
   return (
     <>
       <div className="song">
-        <SongPicker song={song} choose={choose} />
+        <SongPicker song={song} choose={choose} suspend={controls.openLibrary} />
         <div className="metadata">
-          <span>C 大调</span>
+          <span>{song.draft ? '简化练习谱' : song.backing ? '人声分轨' : 'C 大调'}</span>
           <span>4/4 拍</span>
           <span>{bpm * speed} 拍 / 分钟</span>
           <Dropdown
@@ -95,7 +96,7 @@ export default function SongControls({
               value={arrangement}
               onChange={(value) => choose(song, value)}
               options={[
-                { label: '器乐独奏', value: 'solo' },
+                { label: '主旋律', value: 'solo' },
                 { label: '弹唱伴奏', value: 'vocal' },
               ]}
             />

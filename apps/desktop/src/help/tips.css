@@ -14,6 +14,7 @@
   --antd-arrow-background-color: var(--paper);
 }
 .playing-help,
+.band-help,
 .dynamics-help {
   inline-size: min(27em, calc(100vw - 2rem));
   max-block-size: calc(100dvh - 6rem);
@@ -152,11 +153,13 @@
 .dynamics-help {
   inline-size: min(24em, calc(100vw - 2rem));
 }
+.band-options,
 .dynamics-options {
   margin: 0.85em -0.45em 0;
   display: grid;
   gap: 0.2em;
 }
+.band-options > div,
 .dynamics-options > div {
   display: grid;
   grid-template-columns: 1.7em 2em 1fr 1em;
@@ -166,10 +169,21 @@
   border-radius: 0.6em;
   font-size: 0.95em;
 }
+.band-options > div {
+  grid-template-columns: auto 1fr 1em;
+  align-items: baseline;
+  column-gap: 0.95em;
+  padding-inline: 0.85em;
+}
+.band-options p {
+  margin-block-start: 0.16em;
+}
+.band-options [aria-current='true'],
 .dynamics-options [aria-current='true'] {
   background: #eaf2e9;
   color: #305940;
 }
+.band-options .anticon,
 .dynamics-options .anticon {
   color: var(--accent);
 }

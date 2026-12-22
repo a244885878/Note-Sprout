@@ -9,6 +9,7 @@ export default defineConfig(
   {
     ignores: [
       '**/dist/**',
+      '**/public/engine/**',
       '**/.turbo/**',
       '**/coverage/**',
       'local-resources/**',
