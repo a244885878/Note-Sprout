@@ -1,7 +1,8 @@
-import { barCount, measures, notes } from '@/piano/demo'
+import type { ScoreData } from '../library/score'
+import type { Harmony } from '../library/arrangement'
 import './score.css'
 
-// 这首 C 大调短曲的专用排版。五线谱的下加一线是 C4，相邻自然音相差半个线距。
+// C 大调练习谱。五线谱的下加一线是 C4，相邻自然音相差半个线距。
 const staff = [36, 50, 64, 78, 92]
 const yAt = (degree: number) => 106 - (degree - 7) * 7
 const xAt = (offset: number) => 22 + offset * 29
@@ -28,6 +29,9 @@ function Clef() {
 }
 
 interface Props {
+  score: ScoreData
+  title: string
+  chords?: Harmony[]
   current?: number
   hints: boolean
   speed: number
@@ -36,10 +40,22 @@ interface Props {
   browse?: (index: number) => void
 }
 
-export default function Score({ current, hints, speed, first, perPage, browse }: Props) {
+export default function Score({
+  current,
+  hints,
+  speed,
+  first,
+  perPage,
+  browse,
+  score,
+  title,
+  chords,
+}: Props) {
+  const { notes, measures } = score
+  const barCount = measures.length
   const cursor = current === undefined ? undefined : notes[current]
   return (
-    <div className="score" aria-label="《窗台上的芽》五线谱">
+    <div className="score" aria-label={`《${title}》五线谱`}>
       <Clef />
       {measures.slice(first, first + perPage).map((measure) => (
         <svg
@@ -58,6 +74,13 @@ export default function Score({ current, hints, speed, first, perPage, browse }:
               rx="6"
             />
           )}
+          {chords?.[measure[0]!.measure]?.chords.map((name, i, all) =>
+            i === 0 || name !== all[0] ? (
+              <text key={i} className="chord-symbol" x={xAt(i * 4)} y="22" textAnchor="middle">
+                {name}
+              </text>
+            ) : null,
+          )}
           <path className="staff" d={staff.map((y) => `M0 ${y}h248`).join(' ')} />
           <path d="M247 36V92" stroke="currentColor" />
           {measure[0]!.measure === barCount - 1 && (
@@ -67,9 +90,10 @@ export default function Score({ current, hints, speed, first, perPage, browse }:
             const x = xAt(offset)
             const y = yAt(degree)
             const selected = index === current
-            const paired = duration === 1
-            const firstOfPair = paired && offset % 2 === 0
+            const firstOfPair = offset % 2 === 0
             const neighbor = notes[firstOfPair ? index + 1 : index - 1]
+            const paired =
+              duration === 1 && neighbor?.duration === 1 && neighbor.measure === measure[0]!.measure
             const dy = paired && neighbor ? (yAt(neighbor.degree) - y) * 0.32 : 0
             const down = paired && neighbor ? degree + neighbor.degree >= 26 : degree >= 13
             const dx = down ? -7 : 7
@@ -82,15 +106,34 @@ export default function Score({ current, hints, speed, first, perPage, browse }:
                   selected ? 'current-note' : index < (current ?? 0) ? 'past-note' : undefined
                 }
               >
-                {y >= 106 && (
-                  <path d={`M-12 ${106 - y}h24`} stroke="currentColor" strokeWidth="1.6" />
-                )}
+                {[106, 120, 134]
+                  .filter((line) => y >= line)
+                  .map((line) => (
+                    <path
+                      key={line}
+                      d={`M-12 ${line - y}h24`}
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                    />
+                  ))}
                 <ellipse rx="8.2" ry="5.6" transform="rotate(-22)" fill="currentColor" />
-                {duration === 4 && (
+                {duration >= 4 && (
                   <ellipse rx="3.6" ry="5.2" transform="rotate(-40)" fill="var(--paper)" />
                 )}
-                <path d={`M${dx} 0V${end}`} stroke="currentColor" strokeWidth="1.8" />
-                {firstOfPair && neighbor && (
+                {duration < 8 && (
+                  <path d={`M${dx} 0V${end}`} stroke="currentColor" strokeWidth="1.8" />
+                )}
+                {(duration === 3 || duration === 6) && (
+                  <circle cx="12" cy={y % 14 === 8 ? -6 : 0} r="2.2" fill="currentColor" />
+                )}
+                {duration === 1 && !paired && (
+                  <path
+                    transform={`translate(${dx},${end}) scale(1,${down ? -1 : 1})`}
+                    d="M0 0Q1 5 8 12T9 28Q13 15 0 10Z"
+                    fill="currentColor"
+                  />
+                )}
+                {paired && firstOfPair && neighbor && (
                   <path
                     d={`M${dx - 0.8} ${end}l30.6 ${yAt(neighbor.degree) - y - 2 * dy}v${down ? -5 : 5}l-30.6 ${y - yAt(neighbor.degree) + 2 * dy}Z`}
                     fill="currentColor"

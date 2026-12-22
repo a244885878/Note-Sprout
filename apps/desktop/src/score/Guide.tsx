@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightOutlined, SoundOutlined } from '@ant-design/icons'
 import { pianoKeys } from '@notesprout/music-theory'
-import { notes } from '@/piano/demo'
+import type { ScoreData } from '../library/score'
+import type { Arrangement } from '../library/arrangement'
 import type { Session } from '@/piano/session'
 import './guide.css'
 
@@ -22,12 +23,14 @@ function Hold({ seconds }: { seconds: number }) {
 }
 
 interface Props {
+  score: ScoreData
+  arrangement: Arrangement
   session: Session
   hints: boolean
   speed: number
 }
 
-export default function Guide({ session, hints, speed }: Props) {
+export default function Guide({ session, hints, speed, score: { notes }, arrangement }: Props) {
   if (session.mode === 'complete') {
     const label = { practice: '练习完成', perform: '演奏结束', demo: '示范结束' }
     return (
@@ -46,7 +49,9 @@ export default function Guide({ session, hints, speed }: Props) {
       <>
         <SoundOutlined />
         <b>自由弹奏</b>
-        <span>点一下谱上的音符，看看怎么弹</span>
+        <span>
+          {arrangement === 'vocal' ? '跟着和弦弹，主旋律由你唱' : '点一下谱上的音符，看看怎么弹'}
+        </span>
       </>
     )
   const note = notes[session.index]!

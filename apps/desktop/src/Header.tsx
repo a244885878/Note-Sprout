@@ -1,15 +1,41 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { MutedOutlined, QuestionCircleOutlined, SoundOutlined } from '@ant-design/icons'
-import { Button, Popover, Slider } from 'antd'
+import { Button, Popover, Slider, Switch } from 'antd'
+import { DynamicsTip, PlayingTip } from './help/PlayingTips'
 import logo from '@/assets/sprout.svg'
 
+type Tip = 'dynamics' | 'playing'
+
 interface Props {
+  pressedKeys: string[]
+  autoDynamics: boolean
+  setAutoDynamics: (enabled: boolean) => void
   volume: number
   updateVolume: (volume: number) => void
 }
 
-export default function Header({ volume, updateVolume }: Props) {
+export default function Header({
+  pressedKeys,
+  volume,
+  updateVolume,
+  autoDynamics,
+  setAutoDynamics,
+}: Props) {
   const lastVolume = useRef(65)
+  const [tip, setTip] = useState<Tip | null>(null)
+
+  function tipProps(name: Tip) {
+    return {
+      classNames: { root: 'playing-tip', container: 'tip-panel' },
+      open: tip === name,
+      onOpenChange: (open: boolean) => {
+        // 从一个提示移到另一个时，前者延迟触发的关闭不能收起后者。
+        if (open) setTip(name)
+        else setTip((current) => (current === name ? null : current))
+      },
+    }
+  }
+
   return (
     <header>
       <div className="workspace masthead">
@@ -18,6 +44,28 @@ export default function Header({ volume, updateVolume }: Props) {
           音芽 <span>NoteSprout</span>
         </h1>
         <div className="controls">
+          <div className="dynamics">
+            <label htmlFor="auto-dynamics">自动力度</label>
+            <Popover
+              placement="bottom"
+              trigger={['hover', 'click']}
+              {...tipProps('dynamics')}
+              content={<DynamicsTip enabled={autoDynamics} />}
+            >
+              <Button
+                type="text"
+                icon={<QuestionCircleOutlined />}
+                aria-label="自动力度说明"
+                aria-expanded={tip === 'dynamics'}
+              />
+            </Popover>
+            <Switch
+              id="auto-dynamics"
+              aria-label="自动力度"
+              checked={autoDynamics}
+              onChange={setAutoDynamics}
+            />
+          </div>
           <div className="volume">
             <Button
               type="text"
@@ -39,41 +87,15 @@ export default function Header({ volume, updateVolume }: Props) {
           <Popover
             trigger="click"
             placement="bottomRight"
-            title="试试这几个键"
-            content={
-              <div className="help">
-                <p>
-                  依次按 Q、W、E 弹出 Do、Re、Mi。
-                  <br />
-                  同时按 Q、3、T 弹出 C 小三和弦。
-                  <br />
-                  鼠标和触屏可以弹全部 88 键。
-                </p>
-                <p>
-                  自由弹奏时按 1 降八度、8 升八度，
-                  <br />按 4 恢复默认音区。演奏时自动换区和翻页。
-                </p>
-                <p>
-                  点谱上的音可查看弹法，从该音开始练。
-                  <br />
-                  点页码旁的「回到开头」可取消选点。
-                  <br />
-                  按住亮起的键，进度条走满时松手。
-                  <br />
-                  力度是建议，普通键盘无法测量按压深度。
-                  <br />
-                  点曲名下的「速度」，可以先用半速练习。
-                  <br />
-                  示范和演奏可暂停，点「继续」从原处接上。
-                  <br />
-                  正式演奏时，预备四拍后跟随谱面弹奏，
-                  <br />
-                  漏弹或弹错都不会中断。
-                </p>
-              </div>
-            }
+            {...tipProps('playing')}
+            content={<PlayingTip pressedKeys={pressedKeys} />}
           >
-            <Button type="text" icon={<QuestionCircleOutlined />} aria-label="弹奏说明">
+            <Button
+              type="text"
+              icon={<QuestionCircleOutlined />}
+              aria-label="弹奏说明"
+              aria-expanded={tip === 'playing'}
+            >
               弹奏说明
             </Button>
           </Popover>

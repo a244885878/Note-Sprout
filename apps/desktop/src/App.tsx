@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react'
-import { Alert, Flex, Segmented, Switch, Button } from 'antd'
+import { Alert, Flex, Switch, Button } from 'antd'
 import Octaves from '@/piano/Octaves'
+import TonePicker from '@/piano/TonePicker'
 import Header from '@/Header'
 import Keyboard from '@/piano/Keyboard'
 import { usePiano } from '@/piano/usePiano'
@@ -25,9 +26,22 @@ export default function App() {
   const [hints, setHints] = useState(true)
   return (
     <>
-      <Header volume={piano.volume} updateVolume={piano.updateVolume} />
+      <Header
+        pressedKeys={
+          piano.session.mode === 'demo'
+            ? []
+            : piano.mapping
+                .filter(({ midi }) => piano.active.includes(midi))
+                .map(({ label }) => label)
+        }
+        volume={piano.volume}
+        updateVolume={piano.updateVolume}
+        autoDynamics={piano.autoDynamics}
+        setAutoDynamics={piano.setAutoDynamics}
+      />
       <main className="workspace">
         <MusicStand
+          selection={piano.selection}
           session={piano.session}
           controls={piano.controls}
           hints={hints}
@@ -43,58 +57,21 @@ export default function App() {
         )}
         <section className="instrument" aria-label="演奏键盘">
           <Flex align="center" justify="space-between" className="rail">
-            <div className="tone">
-              <span>音色</span>
-              <Segmented<typeof piano.tone>
-                aria-label="音色"
-                value={piano.tone}
-                options={[
-                  {
-                    label: '钢琴',
-                    value: 'piano',
-                    icon: (
-                      <svg
-                        viewBox="0 0 18 16"
-                        width="18"
-                        height="16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <rect
-                          x="1"
-                          y="1"
-                          width="16"
-                          height="14"
-                          rx="1.4"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <path d="M6.4 1v14m5.2 0V1" stroke="currentColor" />
-                        <path d="M6.4 1v8m5.2 0V1" stroke="currentColor" strokeWidth="3" />
-                      </svg>
-                    ),
-                  },
-                  {
-                    label: '八音盒',
-                    value: 'box',
-                    icon: (
-                      <svg
-                        viewBox="0 0 18 16"
-                        width="18"
-                        height="16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.4"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M1.5 8.5h15V14h-15zM2 8.2V4l13-2.7v4.5zM5 14v1m8-1v1M8 11h2" />
-                      </svg>
-                    ),
-                  },
-                ]}
-                onChange={piano.changeTone}
-              />
+            <div className="instruments">
+              <TonePicker tone={piano.tone} onChange={piano.changeTone} />
+              {piano.selection.song.harmony && (
+                <div
+                  className="band-switch"
+                  title="鼓、贝斯与和声一起伴奏。跟谱练习时，乐队会等你弹对再继续。"
+                >
+                  <label htmlFor="band">乐队伴奏</label>
+                  <Switch
+                    id="band"
+                    checked={piano.selection.bandEnabled}
+                    onChange={piano.selection.changeBand}
+                  />
+                </div>
+              )}
             </div>
             <Octaves
               mapping={piano.mapping}

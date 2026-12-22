@@ -1,0 +1,146 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { arrange } from '../src/library/arrangement'
+import { arrangeBand } from '../src/band/parts'
+import { createBand, createPracticeBand, type PlayBand } from '../src/band/transport'
+import { createPlayback } from '../src/piano/playback'
+
+const song = arrange({
+  title: '测试',
+  author: '示例',
+  bpm: 100,
+  sections: [
+    { name: '主歌', bars: ['C 1-3-5-3-', 'F/G 4-6-572-'] },
+    { name: '副歌', chorus: true, bars: ['G 54321234', 'C 1-------'] },
+  ],
+})
+const track = arrangeBand(song.harmony, 'solo')
+afterEach(() => vi.unstubAllGlobals())
+
+function setup() {
+  const play = vi.fn<PlayBand>(() => vi.fn())
+  const band = createBand(track, play, true)
+  const clock = { currentTime: 0 }
+  let callback: (() => void) | undefined
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+    callback = cb
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    callback = undefined
+  })
+  function tick(now: number) {
+    clock.currentTime = now
+    const draw = callback
+    callback = undefined
+    draw?.()
+  }
+  return { play, band, clock, tick }
+}
+test('鼓、贝斯、和声同拍进入，副歌有加花，弹唱保留节奏组并给分解和弦留空间', () => {
+  const vocal = arrangeBand(song.harmony, 'vocal')
+  expect(track).toHaveLength(song.solo.totalSlots)
+  expect(track[0]?.map((hit) => hit.part)).toEqual([
+    'kick',
+    'hat',
+    'bass',
+    'chord',
+    'chord',
+    'chord',
+  ])
+  expect(track[2]?.some((hit) => hit.part === 'snare')).toBe(true)
+  expect(track[21]?.some((hit) => hit.part === 'kick')).toBe(true)
+  expect(vocal[2]?.some((hit) => hit.part === 'chord')).toBe(false)
+  expect(vocal.flat().filter((hit) => hit.part !== 'chord')).toEqual(
+    track.flat().filter((hit) => hit.part !== 'chord'),
+  )
+})
+test('跟练只排当前音，提前松开撤销后续拍子，长按到时停住，重开伴奏不回放前一音', () => {
+  const { band, clock, play, tick } = setup()
+  const practice = createPracticeBand(band, clock, 0.3, 1)
+  expect(play).not.toHaveBeenCalled()
+  practice.follow(0, 2)
+  tick(0.15)
+  expect(play).toHaveBeenCalledTimes(7)
+  practice.release()
+  expect(play.mock.results[6]!.value).toHaveBeenCalledOnce()
+  tick(10)
+  expect(play).toHaveBeenCalledTimes(7)
+  practice.follow(2, 2)
+  tick(10.12)
+  const count = play.mock.calls.length
+  tick(19)
+  expect(play).toHaveBeenCalledTimes(count)
+  practice.switchBand(false)
+  practice.follow(4, 4)
+  tick(19.15)
+  expect(play).toHaveBeenCalledTimes(count)
+  practice.switchBand(true)
+  tick(19.2)
+  expect(play.mock.calls[count]?.[1]).toBeCloseTo(19.3)
+  practice.setSpeed(0.5)
+  tick(19.21)
+  expect(play.mock.calls.at(-1)?.[1]).toBeCloseTo(19.4)
+  practice.stop()
+  expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
+})
+test('正式演奏从中间开始，预备四拍不提前发声，静音、暂停、变速不代弹', () => {
+  const { band, clock, play, tick } = setup()
+  const main = vi.fn(() => vi.fn())
+  const states = vi.fn()
+  const from = song.solo.measures[1]![0]!.index
+  const run = createPlayback(
+    'perform',
+    from,
+    1,
+    { context: clock, play: main },
+    states,
+    song.solo,
+    band,
+  )
+  tick(2)
+  expect(play).not.toHaveBeenCalled()
+  tick(2.32)
+  expect(play.mock.calls[0]?.[1]).toBeCloseTo(2.43)
+  expect(play.mock.calls.find(([hit]) => hit.part === 'bass')?.[0].midi).toBe(41)
+  tick(2.45)
+  run.switchBand(false)
+  expect(play.mock.results[0]!.value).toHaveBeenCalledOnce()
+  const count = play.mock.calls.length
+  tick(3.1)
+  expect(play).toHaveBeenCalledTimes(count)
+  expect(states).toHaveBeenLastCalledWith({ mode: 'perform', index: from + 1, countIn: 0 })
+  run.pause()
+  run.switchBand(true)
+  run.setSpeed(0.5)
+  tick(12)
+  expect(play).toHaveBeenCalledTimes(count)
+  run.resume()
+  tick(12.4)
+  expect(play.mock.calls.at(-1)?.[1]).toBeCloseTo(12.46)
+  run.stop()
+  expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
+  expect(main).not.toHaveBeenCalled()
+})
+test('示范按原谱和鼓点同步变速，暂停时所有已排声部同时停下', () => {
+  const { band, clock, play, tick } = setup()
+  const main = vi.fn(() => vi.fn())
+  const run = createPlayback(
+    'demo',
+    0,
+    1,
+    { context: clock, play: main },
+    () => {},
+    song.solo,
+    band,
+  )
+  expect(play.mock.calls[0]?.[1]).toBeCloseTo(0.03)
+  expect(main).toHaveBeenCalledWith(60, 0.03, 1.5, 78, 0.6)
+  tick(0.15)
+  run.setSpeed(0.5)
+  expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
+  tick(0.38)
+  expect(play.mock.calls.at(-1)?.[1]).toBeCloseTo(0.51)
+  run.pause()
+  expect(main.mock.results[0]?.value).toHaveBeenCalledOnce()
+  expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
+})

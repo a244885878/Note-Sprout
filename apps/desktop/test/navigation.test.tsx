@@ -1,13 +1,30 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import { eighth, notes, totalSlots } from '../src/piano/demo'
+import { lyricClock } from '../src/lyrics/timeline'
+import { sprout } from '../src/library/catalog'
 import { idle, position, type Session } from '../src/piano/session'
 import MusicStand from '../src/score/MusicStand'
 
 function sheet(session: Session, compact = false, speed: 0.5 | 1 = 1) {
   const controls = { speed, toggle: () => {}, togglePause: () => {}, changeSpeed: () => {} }
   return renderToStaticMarkup(
-    <MusicStand session={session} compact={compact} controls={controls} browse={() => {}} hints />,
+    <MusicStand
+      selection={{
+        song: sprout,
+        score: sprout.solo,
+        arrangement: 'solo',
+        choose: () => {},
+        bandEnabled: true,
+        changeBand: () => {},
+        clock: lyricClock(),
+      }}
+      session={session}
+      compact={compact}
+      controls={controls}
+      browse={() => {}}
+      hints
+    />,
   )
 }
 

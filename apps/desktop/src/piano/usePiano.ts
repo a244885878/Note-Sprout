@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
-import { notes } from './demo'
+import { sprout, type Song } from '../library/catalog'
+import type { Arrangement } from '../library/arrangement'
+import { arrangeBand } from '../band/parts'
 import { useSession } from './useSession'
 import type { Mode } from './session'
 import { createSynth, type Tone } from './sound'
@@ -10,10 +12,32 @@ type Voice = { midi: number; release: () => void }
 export function usePiano() {
   const synth = useRef<ReturnType<typeof createSynth> | null>(null)
   const playing = useRef(new Map<string, Voice>())
-  const { session, start, press, stop, browse, speed, changeSpeed, pause, resume } = useSession()
+  const [song, setSong] = useState(sprout)
+  const [arrangement, setArrangement] = useState<Arrangement>('solo')
+  const score = song[arrangement] ?? song.solo
+  const { notes } = score
+  const track = useMemo(
+    () => song.harmony && arrangeBand(song.harmony, arrangement),
+    [song, arrangement],
+  )
+  const {
+    session,
+    start,
+    press,
+    stop,
+    browse,
+    speed,
+    changeSpeed,
+    pause,
+    resume,
+    bandEnabled,
+    changeBand,
+    clock,
+  } = useSession(score, track)
   const [keys, setKeys] = useState<number[]>([])
   const [tone, setTone] = useState<Tone>('piano')
   const [error, setError] = useState(false)
+  const [autoDynamics, setAutoDynamics] = useState(true)
   const [volume, setVolume] = useState(65)
   const [freeOctave, setFreeOctave] = useState(0)
   // 曲谱使用预排的动态指法，退出后恢复自由弹奏的设置。
@@ -51,6 +75,13 @@ export function usePiano() {
     },
     [stop, releaseKeys],
   )
+
+  function choose(next: Song, version: Arrangement = 'solo') {
+    if (next === song && version === arrangement) return
+    stopAll()
+    setSong(next)
+    setArrangement(version)
+  }
 
   function updateVolume(value: number) {
     setVolume(value)
@@ -94,13 +125,14 @@ export function usePiano() {
       if (midi !== undefined) {
         const audio = enable()
         if (audio) {
-          playing.current.set(source, { midi, release: audio.play(midi) })
-          press(source, midi)
+          const velocity = press(source, midi)
+          const release = audio.playKey(midi, autoDynamics ? velocity : undefined)
+          playing.current.set(source, { midi, release })
         }
       }
       setKeys(Array.from(playing.current.values(), (voice) => voice.midi))
     },
-    [enable, press],
+    [autoDynamics, enable, press],
   )
 
   function toggle(mode: Mode) {
@@ -127,6 +159,7 @@ export function usePiano() {
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (
+        event.defaultPrevented ||
         event.repeat ||
         event.isComposing ||
         event.metaKey ||
@@ -134,7 +167,7 @@ export function usePiano() {
         event.altKey ||
         (event.target instanceof HTMLElement &&
           event.target.closest(
-            'input:not([type=radio]):not([type=range]), textarea, select, [contenteditable="true"], [role="dialog"]',
+            'input:not([type=radio]):not([type=range]), textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]',
           ))
       )
         return
@@ -189,9 +222,12 @@ export function usePiano() {
     session,
     browse,
     controls: { speed, changeSpeed, togglePause, toggle },
+    selection: { song, arrangement, score, choose, bandEnabled, changeBand, clock },
     input,
     volume,
     updateVolume,
+    autoDynamics,
+    setAutoDynamics,
     tone,
     changeTone,
     error,

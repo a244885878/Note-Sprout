@@ -11,6 +11,7 @@
     "dev": "pnpm --filter @notesprout/desktop dev",
     "preview": "pnpm --filter @notesprout/desktop preview",
     "build": "turbo run build",
+    "build:personal": "pnpm typecheck && pnpm --filter @notesprout/desktop exec vite build --mode personal --outDir ../../local-resources/web",
     "build:web": "turbo run build --filter=@notesprout/desktop",
     "typecheck": "turbo run typecheck",
     "lint": "eslint . --max-warnings 0",

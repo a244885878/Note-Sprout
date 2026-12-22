@@ -1,4 +1,5 @@
-import { eighth, notes, slotIndex, slotsPerBar, totalSlots } from './demo'
+import { original } from './demo'
+import { slotsPerBar, type ScoreData } from '../library/score'
 
 export type Mode = 'demo' | 'practice' | 'perform'
 export type TimedMode = 'perform' | 'demo'
@@ -19,7 +20,21 @@ export function interrupt(session: Session): Session {
   return { mode: 'idle', index: session.index }
 }
 
-export function playNote(session: Session, source: string, midi?: number): Session {
+// 同一音高在不同小节可能有不同力度。只跟随当前谱位，不替错音或额外声部改力度。
+export function scoreVelocity(session: Session, midi: number, { notes }: ScoreData = original) {
+  if (session.mode === 'complete' || session.mode === 'demo' || session.index === undefined) return
+  if (session.mode === 'perform' && (session.paused || session.countIn > 0)) return
+  if (session.mode === 'practice' && session.heldBy) return
+  const note = notes[session.index]
+  if (note?.key.midi === midi) return note.velocity
+}
+
+export function playNote(
+  session: Session,
+  source: string,
+  midi?: number,
+  { notes }: ScoreData = original,
+): Session {
   if (session.mode !== 'practice') return session
   if (session.heldBy) {
     // 其他手指松开不应使当前音提前结束。持键时间只引导，不作为通关门槛。
@@ -35,7 +50,12 @@ export function playNote(session: Session, source: string, midi?: number): Sessi
     : { ...session, mistake: midi }
 }
 
-export function position(mode: TimedMode, elapsed: number, firstSlot = 0): Timed | Complete {
+export function position(
+  mode: TimedMode,
+  elapsed: number,
+  firstSlot = 0,
+  { eighth, slotIndex, totalSlots }: ScoreData = original,
+): Timed | Complete {
   const local = Math.floor(Math.max(0, elapsed) / eighth) - (mode === 'perform' ? slotsPerBar : 0)
   const slot = firstSlot + Math.max(0, local)
   if (slot >= totalSlots) return { mode: 'complete', finished: mode }

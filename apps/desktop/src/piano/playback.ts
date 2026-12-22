@@ -1,4 +1,6 @@
-import { eighth, notes } from './demo'
+import { original } from './demo'
+import { slotsPerBar, type ScoreData } from '../library/score'
+import type { createBand } from '../band/transport'
 import { position, type TimedMode } from './session'
 import type { createSynth } from './sound'
 
@@ -20,7 +22,11 @@ export function createPlayback(
   speed: Speed,
   audio: Audio,
   notify: (state: Snapshot) => void,
+  score: ScoreData = original,
+  band?: ReturnType<typeof createBand>,
+  publishTime?: (seconds: number) => void,
 ) {
+  const { notes, eighth } = score
   const firstSlot = notes[from]!.start
   const voices = new Map<number, Voice>()
   let pending = from
@@ -39,6 +45,7 @@ export function createPlayback(
     cancelAnimationFrame(frame)
     voices.forEach(({ release }) => release())
     voices.clear()
+    band?.reset(firstSlot)
   }
 
   function stop() {
@@ -65,7 +72,7 @@ export function createPlayback(
         const attack = Math.max(now, start)
         const length = remaining + 0.9
         const velocity = note.velocity * (remaining / duration)
-        const release = audio.play(note.key.midi, attack, length, velocity)
+        const release = audio.play(note.key.midi, attack, length, velocity, remaining)
         voices.set(pending, { start: attack, end: attack + length, release })
       }
       pending++
@@ -75,7 +82,10 @@ export function createPlayback(
   function update() {
     if (stopped) return
     const now = audio.context.currentTime
-    const state = position(mode, progress(now), firstSlot)
+    const played = progress(now)
+    const state = position(mode, played, firstSlot, score)
+    const countIn = mode === 'perform' ? slotsPerBar * eighth : 0
+    publishTime?.(firstSlot * eighth + Math.max(0, played - countIn))
     if (state.mode === 'complete') {
       stop()
       notify(state)
@@ -93,6 +103,13 @@ export function createPlayback(
     }
     if (paused) return
     if (mode === 'demo') schedule(now, state.index)
+    if (band) {
+      const slot =
+        firstSlot +
+        (elapsed + (now - anchor) * speed) / eighth -
+        (mode === 'perform' ? slotsPerBar : 0)
+      band.schedule(now, slot, eighth / speed)
+    }
     frame = requestAnimationFrame(update)
   }
 
@@ -119,6 +136,7 @@ export function createPlayback(
     speed = next
     if (paused) return
     anchor = Math.max(anchor, now)
+    band?.cancel(now)
     // 保留已经发声的音，只撤销旧速度下预排、还未响起的音。
     voices.forEach((voice, index) => {
       if (voice.start > now) {
@@ -131,6 +149,16 @@ export function createPlayback(
     update()
   }
 
+  band?.reset(firstSlot)
   update()
-  return { stop, pause, resume, setSpeed }
+  return {
+    stop,
+    pause,
+    resume,
+    setSpeed,
+    switchBand(enabled: boolean) {
+      band?.switchBand(enabled)
+      if (!enabled) band?.reset(firstSlot)
+    },
+  }
 }

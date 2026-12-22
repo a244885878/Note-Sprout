@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest'
 import { eighth, notes, totalSlots } from '../src/piano/demo'
-import { idle, interrupt, playNote, position, type Session } from '../src/piano/session'
+import {
+  idle,
+  interrupt,
+  playNote,
+  position,
+  scoreVelocity,
+  type Session,
+} from '../src/piano/session'
 
 test('后台中断时保留位置，重复失焦不丢选点，也不会把持键算作练习完成', () => {
   const preview: Session = { mode: 'idle', index: 23 }
@@ -71,4 +78,31 @@ test('示范无倒数，结束时不再标出琴键，空闲时不会判错', ()
   expect(playNote(first, 'KeyQ', 63)).toBe(first)
   expect(position('demo', totalSlots * eighth)).toEqual({ mode: 'complete', finished: 'demo' })
   expect(playNote(idle, 'KeyQ', 60)).toBe(idle)
+})
+
+test('跟谱练习、正式演奏和选音试弹按谱位取力度，同一个键也有轻重变化', () => {
+  for (const [index, { key, velocity }] of notes.entries()) {
+    expect(scoreVelocity({ mode: 'idle', index }, key.midi)).toBe(velocity)
+    expect(scoreVelocity({ mode: 'practice', index }, key.midi)).toBe(velocity)
+    expect(scoreVelocity({ mode: 'perform', index, countIn: 0 }, key.midi)).toBe(velocity)
+  }
+  expect(scoreVelocity({ mode: 'practice', index: 2 }, 67)).toBe(76)
+  expect(scoreVelocity({ mode: 'practice', index: 4 }, 67)).toBe(70)
+})
+
+test('自由弹奏、非目标键、暂停和预备拍不套用当前音的力度', () => {
+  const practice = { mode: 'practice', index: 0 } as const
+  const performing = { mode: 'perform', index: 0, countIn: 0 } as const
+  expect(scoreVelocity(practice, 61)).toBeUndefined()
+  expect(scoreVelocity(performing, 61)).toBeUndefined()
+  expect(scoreVelocity(playNote(practice, 'KeyW', 62), 60)).toBe(52)
+  const extra: Session[] = [
+    idle,
+    { ...practice, heldBy: 'KeyQ' },
+    { ...performing, countIn: 1 },
+    { ...performing, paused: true },
+    { mode: 'demo', index: 0, countIn: 0 },
+    { mode: 'complete', finished: 'practice' },
+  ]
+  for (const session of extra) expect(scoreVelocity(session, 60)).toBeUndefined()
 })

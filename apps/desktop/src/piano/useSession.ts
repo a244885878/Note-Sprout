@@ -1,51 +1,103 @@
 import { useCallback, useRef, useState } from 'react'
-import { notes } from './demo'
+import { lyricClock } from '../lyrics/timeline'
+import type { ScoreData } from '../library/score'
+import { createBand, createPracticeBand } from '../band/transport'
+import type { BandTrack } from '../band/parts'
 import { createPlayback, type Speed } from './playback'
-import { idle, interrupt, playNote, type Mode, type Session } from './session'
+import { idle, interrupt, playNote, scoreVelocity, type Mode, type Session } from './session'
 import type { createSynth } from './sound'
 
-export function useSession() {
-  const [session, setSession] = useState<Session>(idle)
+export function useSession(score: ScoreData, track?: BandTrack) {
+  const { notes } = score
+  const [clock] = useState(lyricClock)
+  const [bandEnabled, setBandEnabled] = useState(true)
+  const practice = useRef<ReturnType<typeof createPracticeBand> | null>(null)
+  const [session, renderSession] = useState<Session>(idle)
+  const sessionRef = useRef<Session>(idle)
   const [speed, setSpeed] = useState<Speed>(1)
   const playback = useRef<ReturnType<typeof createPlayback> | null>(null)
 
-  const stop = useCallback((keepPlace = false) => {
-    if (keepPlace && playback.current) {
-      playback.current.pause()
-      return
-    }
-    playback.current?.stop()
-    playback.current = null
-    setSession(keepPlace ? interrupt : idle)
+  // 滑奏可能在同一个指针事件中先松开再按下。发声要立即读到松键后的谱位。
+  const setSession = useCallback((next: Session) => {
+    if (sessionRef.current === next) return
+    sessionRef.current = next
+    renderSession(next)
   }, [])
 
-  const press = useCallback((source: string, midi?: number) => {
-    setSession((previous) => playNote(previous, source, midi))
-  }, [])
+  const stop = useCallback(
+    (keepPlace = false) => {
+      if (keepPlace && playback.current) {
+        playback.current.pause()
+        return
+      }
+      practice.current?.stop()
+      practice.current = null
+      playback.current?.stop()
+      playback.current = null
+      setSession(keepPlace ? interrupt(sessionRef.current) : idle)
+    },
+    [setSession],
+  )
+
+  const press = useCallback(
+    (source: string, midi?: number) => {
+      const before = sessionRef.current
+      const next = playNote(before, source, midi, score)
+      if (practice.current && next !== before && before.mode === 'practice') {
+        if (next.mode === 'practice' && next.heldBy) {
+          const note = notes[next.index]!
+          practice.current.follow(note.start, note.duration)
+        } else if (next.mode === 'complete') practice.current.stop()
+        else if (before.heldBy) practice.current.release()
+      }
+      setSession(next)
+      if (midi !== undefined) return scoreVelocity(before, midi, score)
+    },
+    [setSession, score, notes],
+  )
 
   function browse(index?: number) {
     if (index !== undefined && !notes[index]) return
-    setSession((previous) => {
-      if (previous.mode !== 'idle' && previous.mode !== 'complete') return previous
-      return index === undefined ? idle : { mode: 'idle', index }
-    })
+    const { mode } = sessionRef.current
+    if (mode !== 'idle' && mode !== 'complete') return
+    setSession(index === undefined ? idle : { mode: 'idle', index })
   }
 
   function start(mode: Mode, audio: ReturnType<typeof createSynth>) {
-    const from = session.mode === 'idle' ? (session.index ?? 0) : 0
+    const from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
+    const band = track && createBand(track, audio.playBand, bandEnabled)
     if (mode === 'practice') {
+      practice.current = band
+        ? createPracticeBand(band, audio.context, score.eighth, speed, clock.publish)
+        : null
       setSession({ mode, index: from })
       return
     }
-    playback.current = createPlayback(mode, from, speed, audio, (next) => {
-      if (next.mode === 'complete') playback.current = null
-      setSession(next)
-    })
+    playback.current = createPlayback(
+      mode,
+      from,
+      speed,
+      audio,
+      (next) => {
+        if (next.mode === 'complete') playback.current = null
+        setSession(next)
+      },
+      score,
+      band,
+      clock.publish,
+    )
+  }
+
+  function changeBand(value: boolean) {
+    playback.current?.switchBand(value)
+    practice.current?.switchBand(value)
+    setBandEnabled(value)
   }
 
   function changeSpeed(next: Speed) {
     playback.current?.setSpeed(next)
+    practice.current?.setSpeed(next)
     setSpeed(next)
   }
 
@@ -55,5 +107,18 @@ export function useSession() {
   function resume() {
     playback.current?.resume()
   }
-  return { session, start, press, stop, browse, speed, changeSpeed, pause, resume }
+  return {
+    session,
+    start,
+    press,
+    stop,
+    browse,
+    speed,
+    changeSpeed,
+    pause,
+    resume,
+    bandEnabled,
+    changeBand,
+    clock,
+  }
 }

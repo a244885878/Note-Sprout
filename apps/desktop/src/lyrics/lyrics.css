@@ -1,0 +1,85 @@
+.lyrics {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 7rem 1fr 7rem;
+  gap: 0.6rem;
+  color: var(--accent);
+  padding-inline: 0.68rem;
+  min-height: 2.65rem;
+  margin-bottom: 0.4rem;
+}
+.lyrics > span {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.lyrics p {
+  text-align: center;
+  color: #555e55;
+  line-height: 1.6;
+  font-size: 1.22rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.lyrics p span {
+  white-space: pre-wrap;
+  letter-spacing: 0.08em;
+}
+.lyrics .solfege span {
+  letter-spacing: 0;
+  margin: 0 0.25em;
+}
+.lyrics .sing {
+  color: var(--apricot);
+  text-decoration: underline;
+  text-underline-offset: 0.28em;
+  text-decoration-thickness: 0.11em;
+}
+.lyrics .sung {
+  color: #457657;
+}
+.lyrics .ant-btn {
+  color: var(--accent);
+  justify-self: end;
+  font-size: 0.9rem;
+}
+.lyric-editor .use-sample {
+  padding-inline: 0;
+  margin-bottom: 0.45rem;
+}
+.lyric-editor p {
+  color: var(--muted);
+  margin-block: 0.86rem;
+  line-height: 1.7;
+}
+.lyric-editor [role='alert'] {
+  color: #a33424;
+}
+.lyric-editor .import-actions {
+  display: flex;
+  gap: 1.2rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+.sheet:has(.lyrics) .notation {
+  min-height: max(7rem, calc(var(--staff) - 2.6rem));
+  padding-bottom: 0;
+}
+.sheet:has(.lyrics) .score {
+  width: min(100%, max(50rem, calc((var(--staff) - 2.6rem) * 6.78)));
+}
+@media (max-height: 740px) {
+  main.workspace:has(.lyrics):has(.keyboard[data-split='true']) {
+    padding-bottom: 0.55rem;
+  }
+  .sheet:has(.lyrics) .reading {
+    min-height: 3.45rem;
+  }
+  .lyrics {
+    margin-bottom: 0.2rem;
+  }
+}
+@media (max-width: 959px), (max-width: 1100px) and (orientation: portrait) {
+  .sheet:has(.lyrics) .score {
+    width: min(100%, max(30rem, calc((var(--staff) - 3rem) * 3.68)));
+  }
+}

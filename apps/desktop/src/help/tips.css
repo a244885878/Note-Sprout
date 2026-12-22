@@ -1,0 +1,211 @@
+.playing-tip .tip-panel {
+  background: var(--paper);
+  color: #50594f;
+  padding: 0;
+  border-radius: 1rem;
+  box-shadow:
+    0 0 0 1px #67563118,
+    0 3px 7px #4337180a,
+    0 12px 34px #40331d24;
+  font-size: clamp(14px, 0.92rem, 18px);
+  line-height: 1.6;
+}
+.playing-tip .ant-popover-arrow {
+  --antd-arrow-background-color: var(--paper);
+}
+.playing-help,
+.dynamics-help {
+  inline-size: min(27em, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 6rem);
+  padding: 1.25em 1.35em;
+  overflow-y: auto;
+  container-type: inline-size;
+  overscroll-behavior: contain;
+  text-wrap: pretty;
+}
+.tip-panel strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.tip-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.52em;
+  margin: 0 0 0.68em;
+  font-size: 1.16em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.tip-panel h2 .anticon {
+  color: var(--accent);
+}
+.key-examples {
+  display: grid;
+  gap: 0.76em;
+  margin-block-end: 1em;
+  padding: 0.95em;
+  background: var(--soft);
+  border-radius: 0.75em;
+}
+.key-example {
+  display: grid;
+  grid-template-columns: 3.2em 1fr 5.2em;
+  align-items: center;
+  gap: 0.6em;
+}
+.key-example > :last-child {
+  font-size: 0.96em;
+  font-weight: 500;
+  color: var(--accent);
+}
+.example-keys,
+.example-keys > span,
+.octave-keys,
+.octave-keys > span {
+  display: flex;
+  align-items: center;
+}
+.key-joiner {
+  display: inline-grid;
+  place-items: center;
+  width: 1.61em;
+  font-size: 1.02em;
+  color: #7a796b;
+}
+.tip-panel kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 2em;
+  height: 1.92em;
+  border-radius: 0.4em;
+  border: 1px solid #c9c4b6;
+  background: linear-gradient(white, #fffcf5);
+  box-shadow:
+    0 2px 0 #c4bdac,
+    0 3px 4px #453b2717;
+  color: var(--ink);
+  font:
+    650 1.24em/1 ui-monospace,
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+}
+.tip-panel kbd[data-black='true'] {
+  background: linear-gradient(#464c48, #262c28);
+  border-color: #303531;
+  box-shadow:
+    0 2px 0 #151a17,
+    0 3px 4px #453b2721;
+  color: white;
+}
+.tip-panel kbd[data-held='true'] {
+  transform: translateY(2px);
+  background: var(--apricot);
+  border-color: #813a1c;
+  color: white;
+  box-shadow: inset 0 2px 3px #52280838;
+}
+.octave-keys {
+  justify-content: space-between;
+  margin-block-start: 0.65em;
+}
+.octave-keys > span {
+  gap: 0.48em;
+}
+.octave-keys kbd {
+  font-size: 1em;
+  width: 1.82em;
+  height: 1.7em;
+}
+.free-play {
+  font-size: 0.94em;
+}
+.free-play strong {
+  margin-inline-end: 0.75em;
+}
+.playing-help h2:not(:first-child) {
+  margin-block-start: 1.15em;
+  padding-block-start: 1em;
+  border-top: 1px solid var(--line);
+}
+.playing-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.65em 1em;
+  margin: 0;
+}
+.playing-help dt {
+  color: var(--accent);
+  font-weight: 600;
+}
+.playing-help dd {
+  margin: 0;
+}
+.dynamics-help > p {
+  text-wrap: balance;
+}
+.tip-footnote {
+  color: #64695f;
+  font-size: 0.94em;
+  margin-block-start: 0.9em;
+}
+.dynamics-help {
+  inline-size: min(24em, calc(100vw - 2rem));
+}
+.dynamics-options {
+  margin: 0.85em -0.45em 0;
+  display: grid;
+  gap: 0.2em;
+}
+.dynamics-options > div {
+  display: grid;
+  grid-template-columns: 1.7em 2em 1fr 1em;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.72em 0.55em;
+  border-radius: 0.6em;
+  font-size: 0.95em;
+}
+.dynamics-options [aria-current='true'] {
+  background: #eaf2e9;
+  color: #305940;
+}
+.dynamics-options .anticon {
+  color: var(--accent);
+}
+.strength-bars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.strength-bars i {
+  width: 3px;
+  background: currentColor;
+  border-radius: 3px;
+}
+@container (width < 22em) {
+  .key-example {
+    grid-template-columns: 1fr auto;
+    row-gap: 0;
+  }
+  .key-examples {
+    padding-inline: 0.55em;
+  }
+  .example-keys {
+    grid-row: span 2;
+    font-size: 0.9em;
+  }
+  .octave-keys > span {
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .example-keys kbd {
+    transition: transform 75ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .playing-tip {
+    animation: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { useRef, type ComponentRef } from 'react'
 import {
   BookOutlined,
   CaretRightFilled,
@@ -6,10 +7,14 @@ import {
   DownOutlined,
   PauseOutlined,
 } from '@ant-design/icons'
-import { Button, Dropdown, Flex, Space, Typography } from 'antd'
-import { bpm } from '@/piano/demo'
+import { Button, Dropdown, Flex, Space, Segmented } from 'antd'
+import type { usePiano } from '@/piano/usePiano'
+import SongPicker from '../library/SongPicker'
+import type { Arrangement } from '../library/arrangement'
 import { speeds, type Speed } from '@/piano/playback'
 import type { Mode, Session } from '@/piano/session'
+
+export type Selection = ReturnType<typeof usePiano>['selection']
 
 const actions = [
   { mode: 'demo', name: '播放示范', stop: '停止示范', icon: <CustomerServiceOutlined /> },
@@ -28,19 +33,26 @@ export interface Controls {
 export default function SongControls({
   session,
   controls,
+  selection,
 }: {
+  selection: Selection
   session: Session
   controls: Controls
 }) {
+  const {
+    song,
+    arrangement,
+    choose,
+    score: { bpm },
+  } = selection
+  const tempoTrigger = useRef<ComponentRef<typeof Button>>(null)
   const { speed, changeSpeed, toggle, togglePause } = controls
   const playing = session.mode !== 'idle' && session.mode !== 'complete'
   const stopIcon = <span className="stop" aria-hidden="true" />
   return (
     <>
       <div className="song">
-        <Typography.Title level={2} id="piece-name">
-          窗台上的芽
-        </Typography.Title>
+        <SongPicker song={song} choose={choose} />
         <div className="metadata">
           <span>C 大调</span>
           <span>4/4 拍</span>
@@ -52,6 +64,7 @@ export default function SongControls({
             menu={{
               selectable: true,
               selectedKeys: [String(speed)],
+              onClick: () => tempoTrigger.current?.focus({ preventScroll: true }),
               items: speeds.map((rate) => ({
                 key: String(rate),
                 label: (
@@ -67,6 +80,7 @@ export default function SongControls({
           >
             <Button
               type="text"
+              ref={tempoTrigger}
               className="tempo"
               aria-label={`速度 ${speed} 倍`}
               aria-haspopup="menu"
@@ -74,6 +88,18 @@ export default function SongControls({
               速度 {speed}× <DownOutlined />
             </Button>
           </Dropdown>
+          {song.vocal && (
+            <Segmented<Arrangement>
+              className="edition"
+              aria-label="曲谱版本"
+              value={arrangement}
+              onChange={(value) => choose(song, value)}
+              options={[
+                { label: '器乐独奏', value: 'solo' },
+                { label: '弹唱伴奏', value: 'vocal' },
+              ]}
+            />
+          )}
         </div>
         <Flex className="actions">
           {actions.map(({ mode, name, stop, icon }) => {

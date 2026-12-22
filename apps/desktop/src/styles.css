@@ -42,6 +42,7 @@ h1,
 .controls,
 .volume,
 .tone,
+.dynamics,
 .hints,
 .octaves {
   display: flex;
@@ -73,13 +74,31 @@ h1 img {
   gap: 0.84rem;
 }
 .controls .ant-btn,
-.rail .ant-btn,
-.rail .ant-segmented {
+.rail .ant-btn {
   font-size: 0.91rem;
   font-weight: 500;
 }
 .controls .ant-btn {
   color: #50594f;
+}
+.dynamics {
+  color: #50594f;
+  font-size: 0.91rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.dynamics label {
+  cursor: pointer;
+  padding-block: 0.55rem;
+}
+.dynamics .ant-btn {
+  width: 1.9rem;
+  margin-right: 0.35rem;
+  color: var(--accent);
+}
+.controls .ant-btn[aria-expanded='true'] {
+  background: #e8efe6;
+  color: var(--accent);
 }
 .volume {
   gap: 0.45rem;
@@ -94,18 +113,13 @@ h1 img {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+.dynamics::after,
 .volume::after {
   content: '';
   height: 1.15rem;
   width: 1px;
   background: var(--line);
   margin-left: 0.95rem;
-}
-.help {
-  line-height: 1.8;
-}
-.help p + p {
-  margin-top: 0.7rem;
 }
 main.workspace {
   flex: 1;
@@ -128,17 +142,6 @@ main.workspace {
   border-radius: 1rem 1rem 0 0;
   border: 1px solid #e5dfd2;
   border-bottom: 0;
-}
-.rail .ant-segmented {
-  background: #e7e3d8;
-  padding: 0.2rem;
-}
-.rail .ant-segmented-item-label {
-  padding-inline: 1rem;
-  line-height: 2.06rem;
-}
-.tone .ant-segmented-item-icon {
-  vertical-align: middle;
 }
 .octaves .ant-btn {
   height: 2.24rem;
@@ -173,9 +176,6 @@ main.workspace {
   .hints {
     gap: 0.6rem;
   }
-  .tone .ant-segmented-item-label {
-    padding-inline: 0.75rem;
-  }
   .hints .split {
     margin-right: 0.4rem;
   }
@@ -185,6 +185,7 @@ main.workspace {
   .tone > span {
     display: none;
   }
+  .dynamics::after,
   .volume::after {
     display: none;
   }

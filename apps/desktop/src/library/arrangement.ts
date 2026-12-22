@@ -1,0 +1,141 @@
+import { compileScore, type Bar } from './score'
+
+// 第一个音是贝斯根音，后三个音是和声转位。弹唱时由演奏者负责分解和弦。
+export const voicings = {
+  C: [36, 60, 64, 67],
+  F: [41, 60, 65, 69],
+  G: [43, 59, 62, 67],
+  Am: [45, 60, 64, 69],
+  Dm: [38, 62, 65, 69],
+  Em: [40, 59, 64, 67],
+} as const
+export type Chord = keyof typeof voicings
+export type Harmony = { section: string; chorus: boolean; chords: [Chord, Chord]; lyric?: string }
+export type Arrangement = 'solo' | 'vocal'
+const scale: Record<string, number> = {
+  s: 55,
+  l: 57,
+  t: 59,
+  '1': 60,
+  '2': 62,
+  '3': 64,
+  '4': 65,
+  '5': 67,
+  '6': 69,
+  '7': 71,
+  i: 72,
+  r: 74,
+  m: 76,
+}
+function chord(name: string): Chord {
+  if (!Object.hasOwn(voicings, name)) throw new Error('无法识别和弦')
+  return name as Chord
+}
+
+// 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
+export function arrange(input: unknown) {
+  if (!input || typeof input !== 'object') throw new Error('请检查曲谱格式')
+  const { title, author, bpm, sections, search = '' } = input as Record<string, unknown>
+  if (
+    typeof title !== 'string' ||
+    !title.trim() ||
+    title.length > 30 ||
+    typeof author !== 'string' ||
+    !author.trim() ||
+    author.length > 50 ||
+    typeof search !== 'string' ||
+    !Number.isInteger(bpm) ||
+    typeof bpm !== 'number' ||
+    bpm < 40 ||
+    bpm > 200 ||
+    !Array.isArray(sections) ||
+    !sections.length ||
+    sections.length > 32
+  )
+    throw new Error('请检查曲目信息')
+  const harmony: Harmony[] = []
+  const melody: Bar[] = []
+  const picking: Bar[] = []
+  for (const part of sections) {
+    if (
+      typeof part?.name !== 'string' ||
+      part.name.length > 10 ||
+      !Array.isArray(part.bars) ||
+      !part.bars.length ||
+      part.bars.length > 64
+    )
+      throw new Error('请检查曲谱段落')
+    const chorus = part.chorus === true
+    if (
+      part.lyrics !== undefined &&
+      (!Array.isArray(part.lyrics) || part.lyrics.length !== part.bars.length)
+    )
+      throw new Error('每小节对应一行歌词')
+    for (const [index, row] of part.bars.entries()) {
+      if (typeof row !== 'string') throw new Error('请检查小节格式')
+      const [symbol, line, extra] = row.trim().split(/\s+/)
+      if (
+        !symbol ||
+        !line ||
+        extra ||
+        !/^[slt1-7irm][slt1-7irm-]{7}$/.test(line) ||
+        symbol.split('/').length > 2
+      )
+        throw new Error('请检查小节的和弦和旋律')
+      const [left, right] = symbol.split('/')
+      const a = chord(left!),
+        b = chord(right ?? left!)
+      const lyric: unknown = part.lyrics?.[index]
+      if (lyric !== undefined && (typeof lyric !== 'string' || lyric.length > 32))
+        throw new Error('请检查歌词')
+      harmony.push({ section: part.name, chorus, chords: [a, b], lyric })
+      const pitches = Array.from(line, (digit) => scale[digit] ?? null)
+      const velocities = pitches.flatMap((midi, i) =>
+        midi === null ? [] : [[78, 60, 72, 65, 81, 67, 71, 57][i]! + (chorus ? 9 : 0)],
+      )
+      melody.push([pitches, velocities])
+      const first = voicings[a],
+        second = voicings[b]
+      picking.push(
+        chorus
+          ? [
+              [first[1], first[2], first[3], null, second[1], second[3], second[2], null],
+              [78, 59, 72, 74, 65, 58],
+            ]
+          : [
+              [first[1], null, first[3], first[2], second[1], null, second[2], second[3]],
+              [69, 57, 52, 66, 54, 61],
+            ],
+      )
+    }
+  }
+  const { lyricPage, phraseSizes, practiceText } = input as Record<string, unknown>
+  if (
+    phraseSizes !== undefined &&
+    (!Array.isArray(phraseSizes) ||
+      phraseSizes.length !== harmony.length ||
+      !phraseSizes.every((size) => Number.isInteger(size) && size >= 0 && size <= 24))
+  )
+    throw new Error('请检查歌词节拍')
+  const last = voicings[harmony.at(-1)!.chords[1]]
+  picking[picking.length - 1] = [
+    [...picking.at(-1)![0].slice(0, 4), last[1], null, null, null],
+    [70, 57, 52, 60],
+  ]
+  return {
+    source: 'personal' as const,
+    phraseSizes: phraseSizes as number[] | undefined,
+    practiceText: typeof practiceText === 'string' ? practiceText : undefined,
+    lyricPage:
+      typeof lyricPage === 'string' &&
+      /^https:\/\/www\.joox\.com\/hk\/single\/[\w%=-]+$/.test(lyricPage)
+        ? lyricPage
+        : undefined,
+    title,
+    author,
+    search,
+    harmony,
+    solo: compileScore(melody, bpm),
+    vocal: compileScore(picking, bpm),
+  }
+}

@@ -1,9 +1,9 @@
 import { LeftOutlined, RightOutlined, RollbackOutlined } from '@ant-design/icons'
 import { Button, Card, Flex } from 'antd'
-import { notes, pageFor, measures } from '@/piano/demo'
 import type { Session } from '@/piano/session'
-import SongControls, { type Controls } from './SongControls'
+import SongControls, { type Controls, type Selection } from './SongControls'
 import Guide from './Guide'
+import Lyrics from '../lyrics/Lyrics'
 import Score from './Score'
 import WindowScene from './window/WindowScene'
 import './windowsill.css'
@@ -14,15 +14,27 @@ interface Props {
   compact: boolean
   browse: (index?: number) => void
   controls: Controls
+  selection: Selection
 }
 
-export default function MusicStand({ session, controls, hints, compact, browse }: Props) {
+export default function MusicStand({
+  session,
+  controls,
+  hints,
+  compact,
+  browse,
+  selection,
+}: Props) {
+  const { score, song, arrangement } = selection
+  const { notes, pageFor, measures } = score
   const complete = session.mode === 'complete'
   const current = complete ? undefined : session.index
   const playing = !complete && session.mode !== 'idle'
   const perPage = compact ? 2 : 4
   const reviewing = complete && session.finished !== 'demo'
-  const { page, first, total } = pageFor(reviewing ? notes.length - 1 : (current ?? 0), perPage)
+  const index = reviewing ? notes.length - 1 : (current ?? 0)
+  const { page, first, total } = pageFor(index, perPage)
+  const bar = song.harmony?.[notes[index]!.measure]
   const canReset = reviewing || (session.mode === 'idle' && current !== undefined)
   function turn(delta: number) {
     const start = measures[first + delta * perPage]?.[0]
@@ -33,11 +45,18 @@ export default function MusicStand({ session, controls, hints, compact, browse }
     <section className="sheet" aria-labelledby="piece-name">
       <Card variant="borderless" className="piece">
         <WindowScene />
-        <SongControls session={session} controls={controls} />
+        <SongControls selection={selection} session={session} controls={controls} />
       </Card>
       <Flex className="reading" justify="flex-end" align="center">
+        {bar && <span className="section-name">{bar.section}</span>}
         <div role="status" className="cue">
-          <Guide speed={controls.speed} session={session} hints={hints} />
+          <Guide
+            score={score}
+            arrangement={arrangement}
+            speed={controls.speed}
+            session={session}
+            hints={hints}
+          />
         </div>
         <nav aria-label="谱面翻页">
           {canReset && (
@@ -74,6 +93,9 @@ export default function MusicStand({ session, controls, hints, compact, browse }
       </Flex>
       <div className="notation">
         <Score
+          score={score}
+          title={song.title}
+          chords={arrangement === 'vocal' ? song.harmony : undefined}
           current={current}
           speed={controls.speed}
           hints={hints}
@@ -82,6 +104,9 @@ export default function MusicStand({ session, controls, hints, compact, browse }
           browse={playing ? undefined : browse}
         />
       </div>
+      {song.source === 'personal' && (
+        <Lyrics key={song.title} selection={selection} session={session} index={index} />
+      )}
     </section>
   )
 }
