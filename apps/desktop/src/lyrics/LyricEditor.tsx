@@ -5,6 +5,7 @@ import type { Song } from '../library/catalog'
 import { parseLines } from './timeline'
 import { readWords } from '../importer/read'
 import { embeddedText, measureWords, savedText } from './source'
+import AlignLyrics from './alignment/AlignLyrics'
 import ImportLyrics from './ImportLyrics'
 
 interface Props {
@@ -110,6 +111,16 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
     >
       <div className="lyric-tools">
         <ImportLyrics disabled={loading} onFile={load} />
+        {song.localId && song.backing && (
+          <AlignLyrics
+            source={{ id: song.localId }}
+            text={text}
+            disabled={loading}
+            lock={setLoading}
+            update={setText}
+            error={setError}
+          />
+        )}
         {song.lyricPage && (
           <a href={song.lyricPage} target="_blank" rel="noopener noreferrer">
             <LinkOutlined /> 在 JOOX 查看歌词
@@ -132,7 +143,9 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
       <p className="lyric-help" id="lyric-help">
         {bars
           ? '每行对应一小节，保留空行可以让后面的歌词留在原位。'
-          : '每行一句，纯文本自动分配到曲谱。LRC 按原速时间标记同步。'}
+          : song.backing
+            ? '支持逐字 LRC。中文纯文本每行一句，可按人声对齐，未对齐的时间为估算。'
+            : '推荐带时间标记的 LRC，支持逐字同步。纯文本请每行一句，时间为估算。'}
       </p>
       <div className="lyric-page">
         {bars && (

@@ -34,7 +34,8 @@ export default function MusicStand({
   const reviewing = complete && session.finished !== 'demo'
   const index = reviewing ? notes.length - 1 : (current ?? 0)
   const { page, first, total } = pageFor(index, perPage)
-  const bar = song.harmony?.[notes[index]!.measure]
+  const harmony = selection.restored?.harmony ?? song.harmony
+  const bar = harmony?.[notes[index]!.measure]
   const paused = (session.mode === 'perform' || session.mode === 'demo') && session.paused
   const label = paused
     ? '已暂停'
@@ -144,7 +145,7 @@ export default function MusicStand({
           <Score
             score={score}
             title={song.title}
-            chords={arrangement === 'vocal' ? song.harmony : undefined}
+            chords={arrangement === 'vocal' ? harmony : undefined}
             current={current}
             speed={controls.speed}
             hints={hints}

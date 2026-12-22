@@ -4,7 +4,7 @@
 
 ## 构建与使用
 
-首次完整构建前在根目录运行 `pnpm prepare:voice`，然后运行 `pnpm build`。Vite 将工具和音高分析线程内联到 `apps/desktop/dist/downloads/NoteSprout-Converter.html`。普通静态站点和下载版使用同一份文件。打开静态页面时点击「加入音芽曲库」保存至同源 IndexedDB，分轨歌曲会同时保存原录音和去人声伴奏。导出的 JSON 只含曲谱和填写的歌词，请另行备份原文件。
+首次完整构建前在根目录运行 `pnpm prepare:voice` 和 `pnpm prepare:lyrics`，然后运行 `pnpm build`。Vite 将工具和音高分析线程内联到 `apps/desktop/dist/downloads/NoteSprout-Converter.html`。普通静态站点和下载版使用同一份文件。打开静态页面时点击「加入音芽曲库」保存至同源 IndexedDB，分轨歌曲会同时保存原录音和去人声伴奏。导出的 JSON 只含曲谱和填写的歌词，请另行备份原文件。
 
 录音和 MIDI、MusicXML 会生成 4/4 单旋律练习谱。点选任意一格可以校正音高和力度，延音用横线表示。试听从所选小节开始。更换旋律声部会重新生成练习谱。已编辑的谱可以导出再导入。简化谱按八分音符网格量化，无法完整还原复杂和声、休止及自由速度。
 
@@ -16,9 +16,13 @@
 
 分轨资源来自 [Demucs Web](https://github.com/timcsy/demucs-web) 和 [指定模型](https://huggingface.co/timcsy/demucs-web-onnx/tree/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d)。首次运行 `pnpm prepare:voice` 下载并验证模型，已有文件可用 `pnpm prepare:voice /路径/htdemucs_embedded.onnx`。脚本将 WASM 运行时、许可文件和分块模型放入 `apps/desktop/public/engine/`。发布时保留构建后的相对路径和 JS、WASM 对应类型，允许同源模块线程与内联分析线程。未部署模型时仍可选「独奏 / 哼唱」。首次使用时浏览器会从同一站点加载约 186 MB 的分轨资源，模型分片最多四个并行下载，按版本复用浏览器缓存，取消分轨会终止加载。建议电脑操作。
 
-分轨后试听保留人声的实际起止时间，练习谱仍按八分音符显示。修改音高、延音或力度后，该小节按手工格子播放，其余小节保留分轨时序。修改 BPM 后全曲使用新的网格时值，原录音的节奏不会跟随修改。
+网页分轨后用 [SwiftF0 0.3.0](https://pypi.org/project/swift-f0/0.3.0/) 和周期检测交叉估计人声音高。音高模型缺失时仍可用周期检测生成基础谱。试听保留细微滑音、字头、延音和停顿，练习谱仍按八分音符显示。修改音高、延音或力度后，该小节按手工格子播放，其余小节保留分轨时序。修改 BPM 后全曲使用新的网格时值，原录音的节奏不会跟随修改。
 
 处理时用原录音减去估算的人声，保留双声道伴奏。录音按固定速度转为单旋律和和弦草稿，八个时间格中 0 表示休止，null 表示延续。录音伴奏跟随原速时间轴，在演奏页可调整播放速度。练习答对才播放对应片段，跳过无需按键的休止。演奏和示范连续播放，可能残留和声或出现错音。
+
+## 中文逐字对齐
+
+在音芽曲库的添加和编辑歌词窗口，分轨歌曲可用汉字文本匹配人声时间。站点构建机执行 `pnpm prepare:lyrics`，或传入下载好的 `sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16.tar.bz2` 路径。脚本校验归档后用 tar 提取模型和字表，生成 `engine/mandarin-*.bin` 与 `engine/mandarin-tokens.txt`。与分轨共用 ONNX Runtime。浏览器仅在用户点击对齐时读取这些文件，处理过程无需上传材料。模型未部署或无法匹配时保留输入，可继续使用 TXT 或 LRC。
 
 ## 可选的本地分轨实验
 

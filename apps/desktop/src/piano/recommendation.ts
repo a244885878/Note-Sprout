@@ -71,6 +71,12 @@ export function recommend(
   if (chords) return pick('acoustic', '分解和弦适合清晰的拨弦声，能为歌声留出空间。')
   if (!singing && fast > notes.length * 0.52)
     return pick('epiano', '短音多，电钢琴起音快，连续的音更容易听清。')
+  // 同一首歌可有长尾音和密集的字头。按整段旋律的起音密度选吹奏乐器，
+  // 避免几处长音把人声一概归到起音较慢的弦乐。
+  if (singing && duration && notes.length / duration > 2 && center < 69) {
+    if (center < 55) return pick('clarinet', '低声部换音密集，单簧管能把短音和气口交代清楚。')
+    return pick('saxophone', '人声以中音区为主，换音较密，萨克斯能跟随咬字、滑音和换气。')
+  }
   if (held > duration * 0.45) {
     if (center < 58) return pick('cello', '中低音的长音多，大提琴能延续低声部的线条。')
     if (center >= 71) return pick('flute', '高音区的长音多，长笛的持续音比较轻盈。')

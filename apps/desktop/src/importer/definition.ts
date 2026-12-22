@@ -22,7 +22,11 @@ export function buildSong(data: Definition, localId?: string): Song {
       backing: data.backing,
       // 转谱工具保存的曲谱自带曲名，可能已被手工校正，不能按旧版自动谱处理。
       legacyVoice:
-        !!data.backing && !data.sheet.title && !arranged.solo.demo?.some((n) => n.expression),
+        !!data.backing &&
+        !data.sheet.title &&
+        (data.sheet.vocalAnalysis === 'periodic' ||
+          (!data.sheet.vocalAnalysis &&
+            !arranged.solo.demo?.some((n) => n.expression?.step === 0.01))),
       format: data.backing ? '音频' : format,
       localId,
     }

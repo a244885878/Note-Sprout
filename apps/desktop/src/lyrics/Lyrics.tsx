@@ -19,13 +19,14 @@ export default function Lyrics({
   index: number
 }) {
   const { song, score, clock } = selection
+  const melody = selection.restored?.solo ?? song.solo
   const { entries, saveWords, ready } = useCollection()
   const row = entries.find((item) => (song.localId ? item.id === song.localId : item.song === song))
   const raw = row?.raw ?? ''
   const hasLyrics = row && hasWords(row)
   const action = hasLyrics ? '编辑歌词' : '添加歌词'
   const [edit, setEdit] = useState(false)
-  const cues = useMemo(() => lyricTimeline(song, raw), [song, raw])
+  const cues = useMemo(() => lyricTimeline(song, raw, melody), [song, raw, melody])
   const followsClock =
     session.mode === 'demo' ||
     session.mode === 'perform' ||

@@ -19,7 +19,8 @@ export function usePiano() {
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
   const [volume, setVolume] = useState(65)
   const backing = useBacking(song, volume)
-  const raw = arrangement === 'solo' ? (backing.restored ?? song.solo) : (song.vocal ?? song.solo)
+  const melody = backing.restored?.solo ?? song.solo
+  const raw = arrangement === 'solo' ? melody : (backing.restored?.vocal ?? song.vocal ?? melody)
   const preferenceId = song.localId && song.localId + '.' + arrangement
   const instrument = useInstrument(raw, preferenceId, arrangement === 'vocal')
   const {
@@ -36,7 +37,8 @@ export function usePiano() {
   }, [tone])
   const bandEnabled = arrangement === 'solo'
   const restart = useRef<{ mode: Mode; paused: boolean } | undefined>(undefined)
-  const unavailable = bandEnabled && song.backing && !backing.audio
+  const unavailable =
+    song.backing && !backing.audio && (bandEnabled || (song.legacyVoice && !backing.error))
   const track = useMemo(
     () =>
       bandEnabled && !song.backing && song.harmony
@@ -283,7 +285,16 @@ export function usePiano() {
       toggle,
       openLibrary: () => stopAll(true),
     },
-    selection: { song, arrangement, score, choose, bandEnabled, changeBand, clock },
+    selection: {
+      song,
+      arrangement,
+      score,
+      ...(backing.restored ? { restored: backing.restored } : {}),
+      choose,
+      bandEnabled,
+      changeBand,
+      clock,
+    },
     input,
     volume,
     updateVolume,

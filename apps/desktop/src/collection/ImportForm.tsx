@@ -15,6 +15,7 @@ import { useCollection } from './context'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
+import AlignLyrics from '../lyrics/alignment/AlignLyrics'
 import ImportLyrics from '../lyrics/ImportLyrics'
 import { embeddedText, savedText } from '../lyrics/source'
 import './import.css'
@@ -319,6 +320,17 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         <label htmlFor="new-lyrics">
           歌词 <small>选填 · 推荐带时间标记的 LRC</small>
         </label>
+        {item?.backing && (
+          <AlignLyrics
+            key={item.file.name + item.file.lastModified}
+            source={{ file: item.file, backing: item.backing }}
+            text={words}
+            disabled={disabled}
+            lock={setBusy}
+            update={setRaw}
+            error={setError}
+          />
+        )}
         <ImportLyrics disabled={disabled} onFile={(file) => read([file])} />
       </div>
       <Input.TextArea

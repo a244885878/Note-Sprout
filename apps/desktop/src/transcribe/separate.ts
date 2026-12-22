@@ -83,7 +83,8 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
           options.store(new Blob([wav], { type: 'audio/wav' }))
           resolve(result.sheet)
         }
-        worker.postMessage({ voice, bass, harmony, rhythm }, [
+        const detector = new URL('pitch/detect.mjs', url).href
+        worker.postMessage({ voice, bass, harmony, rhythm, detector }, [
           voice.buffer,
           bass.buffer,
           harmony.buffer,

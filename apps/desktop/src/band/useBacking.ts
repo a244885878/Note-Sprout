@@ -1,4 +1,4 @@
-import { restoreScore } from '../transcribe/restore'
+import { restoreScore, type Recovered } from '../transcribe/restore'
 import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
 import { originalFile } from '../collection/cache'
@@ -14,7 +14,7 @@ export function useBacking(song: Song, volume: number) {
     selection: typeof selection
     audio?: HTMLAudioElement
     error?: boolean
-    restored?: Song['solo']
+    restored?: Recovered
   }>()
   useEffect(() => {
     if (!id) return
@@ -31,7 +31,7 @@ export function useBacking(song: Song, volume: number) {
     }
     player.onerror = failed
     const abort = new AbortController()
-    let restored: Song['solo'] | undefined
+    let restored: Recovered | undefined
     player.oncanplay = () => {
       window.clearTimeout(preparing)
       if (active) setState({ selection, audio: player, restored })

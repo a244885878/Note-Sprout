@@ -204,8 +204,8 @@
   margin-top: 0.4rem;
   min-height: 2.6rem;
 }
-.word-tools {
-  justify-content: space-between;
+.word-tools label {
+  margin-inline-end: auto;
 }
 .meta-fields label,
 .word-tools label {

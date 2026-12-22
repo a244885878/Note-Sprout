@@ -2,7 +2,8 @@ import type { Song } from '../library/catalog'
 import { slotsPerBar } from '../library/score'
 import { embedded, measureWords, isInstrumental } from './source'
 
-type Line = { at: number; text: string; missing?: boolean }
+import { distributeLines, leadSection, wordTiming } from './singing'
+import { tags, timedLine, type Line } from './timestamps'
 export type Cue = { at: number; words: string[]; active: number; line: number; missing: boolean }
 const maxSize = 65536
 
@@ -25,16 +26,9 @@ export function parseLines(raw: string, song: Song): Line[] {
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean)
-  const tags = /\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g
   const offset = (song.leadIn ?? 0) + Number(raw.match(/\[offset:([+-]?\d+)\]/i)?.[1] ?? 0) / 1000
   const seconds = song.solo.totalSlots * song.solo.eighth
-  const timed = lines.flatMap((line) => {
-    const text = line.replace(tags, '').trim()
-    return Array.from(line.matchAll(tags), (m) => ({
-      at: Math.max(0, Number(m[1]) * 60 + Number(m[2]) + Number('0.' + (m[3] ?? 0)) - offset),
-      text,
-    }))
-  })
+  const timed = lines.flatMap((line) => timedLine(line, offset))
   if (raw.includes('\uFFFD') || raw.includes('\0')) throw new Error('请使用 UTF-8 编码的歌词文件。')
   if (lines.some((line) => /\[\d+:/.test(line.replace(tags, ''))))
     throw new Error('时间标记有误，请使用 [分:秒.百分秒] 格式。')
@@ -83,8 +77,8 @@ export function parseLines(raw: string, song: Song): Line[] {
 }
 
 // 不同谱版共用旋律的落字位置。歌词字数和音符数不一致时，按当前句分配。
-export function lyricTimeline(song: Song, raw: string) {
-  const { eighth, totalSlots, measures, notes } = song.solo
+export function lyricTimeline(song: Song, raw: string, melody = song.solo) {
+  const { eighth, totalSlots, measures, notes } = melody
   const partial = !raw && embedded(song)
   const lines: Line[] = raw
     ? parseLines(raw, song)
@@ -93,13 +87,65 @@ export function lyricTimeline(song: Song, raw: string) {
         text: song.harmony?.[i]?.lyric ?? '',
         missing: !(song.harmony?.[i]?.lyric?.trim() || (partial && isInstrumental(song, i))),
       }))
+  const plain =
+    raw && melody.demo && !raw.match(tags) && !measureWords(song, raw) && !song.phraseSizes
+  const vocals = plain && melody.demo ? leadSection(melody.demo) : melody.demo
+  if (plain && melody.demo) {
+    const at = distributeLines(
+      melody.demo,
+      lines.map((line) => splitText(line.text).length),
+    )
+    if (at)
+      lines.forEach((line, i) => {
+        line.at = at[i]!
+      })
+  }
   const cues: Cue[] = []
   let index = 0
-  lines.forEach(({ at, text, missing = false }, line) => {
+  lines.forEach(({ at, text, parts, stop, missing = false }, line) => {
     const end = lines[line + 1]?.at ?? totalSlots * eighth
+    if (parts?.length && parts.at(-1)!.at < end) {
+      const words = parts.map((p) => p.word)
+      parts.forEach((part, i) => cues.push({ at: part.at, words, active: i, line, missing: false }))
+      // 有逐字时间但末字没有结束标记时，根据延音和换气找到间奏。
+      if (stop === undefined && vocals && end - parts.at(-1)!.at > 1.5) {
+        const last = parts.at(-1)!.at
+        while (index < vocals.length && vocals[index]!.start + vocals[index]!.seconds <= last)
+          index++
+        let finish = last + 0.35
+        for (let j = index; j < vocals.length; j++) {
+          const n = vocals[j]!
+          if (n.start > finish + 0.16 || n.start >= end) break
+          finish = Math.max(finish, n.start + n.seconds)
+        }
+        if (end - finish > 1.15) stop = finish + 0.18
+      }
+      if (stop !== undefined && stop < end)
+        cues.push({ at: stop, words: [], active: -1, line: line + 0.5, missing: false })
+      return
+    }
     const words = missing ? [] : splitText(text)
     if (!words.length) {
       cues.push({ at, words, active: -1, line, missing })
+      return
+    }
+    if (vocals) {
+      while (index < vocals.length && vocals[index]!.start + vocals[index]!.seconds <= at) index++
+      let j = index
+      while (j < vocals.length && vocals[j]!.start < end) j++
+      const plan = wordTiming(vocals.slice(index, j), words.length, at, end)
+      words.forEach((_, i) =>
+        cues.push({
+          at: plan?.starts[i] ?? at + (Math.min(end - at, words.length * 0.3) * i) / words.length,
+          words,
+          active: i,
+          line,
+          missing,
+        }),
+      )
+      const finish = plan?.until ?? at + Math.max(1.5, words.length * 0.35)
+      if (end - finish > 1.15)
+        cues.push({ at: finish + 0.18, words: [], active: -1, line: line + 0.5, missing: false })
       return
     }
     while (index < notes.length && notes[index]!.start * eighth < at - 0.0001) index++

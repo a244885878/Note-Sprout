@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
 import { compileScore } from '../src/library/score'
 import { createPlayback } from '../src/piano/playback'
@@ -24,10 +25,20 @@ const oscillator = () => ({
   connect,
 })
 
-function instrument(tone: Tone) {
+function instrument(tone: Tone, sampled = false) {
   const nodes: ReturnType<typeof oscillator>[] = []
   const gains: ReturnType<typeof param>[] = []
+  const rates: ReturnType<typeof param>[] = []
   const context = {
+    createBufferSource: sampled
+      ? () => {
+          const node = oscillator()
+          nodes.push(node)
+          const playbackRate = param()
+          rates.push(playbackRate)
+          return Object.assign(node, { playbackRate })
+        }
+      : undefined,
     currentTime: 0,
     sampleRate: 44100,
     destination: {},
@@ -51,7 +62,7 @@ function instrument(tone: Tone) {
   })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  return { nodes, gains, context, synth: createSynth(tone) }
+  return { nodes, gains, context, rates, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -87,7 +98,7 @@ test('音高与力度按原声帧同步，半速续播从相邻两帧之间插�
     expect.closeTo(2.08),
   )
   expect(gains[1]!.linearRampToValueAtTime).toHaveBeenCalledWith(
-    expect.closeTo(0.18 * 1.1),
+    expect.closeTo(timbres.saxophone.gain * 1.1),
     expect.closeTo(2.08),
   )
   expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(2.625))
@@ -141,4 +152,29 @@ test('更换音色只重排未来音，键盘保留独立起音', () => {
   expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.245))
   expect(nodes[1]!.start).toHaveBeenCalledExactlyOnceWith(0.2)
   expect(nodes[2]!.start).toHaveBeenCalledExactlyOnceWith(0.4)
+})
+
+test('分轨萨克斯采样按原调播放，连续的音符复用气柱，播放预排补偿处理延时', () => {
+  const { nodes, rates, synth } = instrument('saxophone', true)
+  const curve = { step: 0.01, levels: Array<number>(20).fill(1), cents: Array<number>(20).fill(0) }
+  const track = demoTrack(
+    [
+      [0, 200, 57, 80],
+      [200, 400, 60, 80],
+    ],
+    [curve, curve],
+  )
+  synth.playDemo(track, 0, 1)
+  synth.playDemo(track, 1, 1.2)
+  const ahead = 0.006 + 64 / 44100
+  expect(nodes).toHaveLength(1)
+  expect(rates[0]!.setValueAtTime).toHaveBeenCalledWith(
+    expect.closeTo(220 / 240, 5),
+    expect.closeTo(1 - ahead, 5),
+  )
+  expect(rates[0]!.linearRampToValueAtTime).toHaveBeenCalledWith(
+    expect.closeTo(261.6256 / 240, 4),
+    expect.closeTo(1.4 - ahead, 5),
+  )
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.465 - ahead, 5))
 })

@@ -1,3 +1,4 @@
+import { leadPitch, attachStarts } from './lead'
 import { analysisRate, pitchAt, type Onset } from './pitch'
 
 const hop = analysisRate / 100
@@ -15,7 +16,7 @@ function segment(pitch: Float32Array, first: number, end: number, notes: Onset[]
   let best = 0
   for (let t = 0; t < length; t++) {
     const value = pitch[first + t]!
-    const change = cost[best]! + 5
+    const change = cost[best]! + 8
     let next = 0
     for (let k = 0; k < count; k++) {
       const distance = Math.abs(k + low - value)
@@ -96,7 +97,7 @@ export function vocalNotes(pcm: Float32Array) {
   return vocalLine(pcm).notes
 }
 
-export function vocalLine(pcm: Float32Array) {
+export function vocalLine(pcm: Float32Array, detected?: Float32Array) {
   const notes: Onset[] = []
   const levels = new Float32Array(Math.floor(pcm.length / hop))
   let peak = 0
@@ -107,7 +108,7 @@ export function vocalLine(pcm: Float32Array) {
     peak = Math.max(peak, levels[i]!)
   }
   const floor = Math.max(0.001, peak * 0.04)
-  const pitch = new Float32Array(levels.length)
+  let pitch = new Float32Array(levels.length)
   let first = -1,
     last = -1
   for (let i = 0; i < pitch.length; i++) {
@@ -130,9 +131,13 @@ export function vocalLine(pcm: Float32Array) {
     const midi = raw[i]!
     if (!midi) continue
     pitch[i] = fundamental(pcm, i * hop, midi, register)
+  }
+  if (detected) pitch = leadPitch(pcm, detected, pitch, levels, floor)
+  for (let i = 0; i < pitch.length; i++) {
+    if (!pitch[i]) continue
     // 短暂的气声可以跨过，明显停顿或重新起音则另起一句。
     const attack = i >= 3 && levels[i - 1]! < Math.min(levels[i - 3]!, levels[i]!) * 0.4
-    if (first !== -1 && (i - last > 4 || attack)) {
+    if (first !== -1 && (i - last > 8 || attack)) {
       segment(pitch, first, last + 1, notes)
       first = -1
     }
@@ -147,7 +152,7 @@ export function vocalLine(pcm: Float32Array) {
     let loudest = 0
     for (let j = Math.round(start * 100); j < Math.round(end * 100); j++)
       loudest = Math.max(loudest, levels[j]!)
-    if (end - start < 0.11 && loudest < floor * 2.1) return false
+    if (end - start < 0.11 && loudest < floor * 2.5) return false
     const before = notes[i - 1],
       after = notes[i + 1]
     if (!before || !after || start - before.end > 0.6 || after.start - end > 0.6) return true
@@ -156,5 +161,6 @@ export function vocalLine(pcm: Float32Array) {
       Math.min(Math.abs(before.midi - midi), Math.abs(after.midi - midi)) < 10
     )
   })
+  if (detected) attachStarts(filtered, pcm, pitch, levels, floor)
   return { notes: filtered, pitch, levels }
 }

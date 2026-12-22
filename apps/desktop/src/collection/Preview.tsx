@@ -1,3 +1,4 @@
+import { leadSection } from '../lyrics/singing'
 import { recommendScore } from '../piano/recommendation'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { CustomerServiceOutlined } from '@ant-design/icons'
@@ -44,9 +45,10 @@ export default function Preview({ song }: { song: Song }) {
         notes
           .filter((n) => !n.rest)
           .map((n) => ({ ...n, midi: n.key.midi + 12 * register, start: n.start * eighth }))
-      const offset = track[0]?.start ?? 0
+      const offset = (demo && leadSection(demo)[0]?.start) ?? track[0]?.start ?? 0
       for (const [index, note] of track.entries()) {
         const start = note.start - offset
+        if (start < 0) continue
         if (start >= 12) break
         if (demo) player.playDemo(demo, index, anchor + start)
         else

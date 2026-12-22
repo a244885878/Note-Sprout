@@ -29,7 +29,13 @@ export const voicings = {
   Bm: [47, 59, 62, 66],
 } as const
 export type Chord = keyof typeof voicings
-export type Harmony = { section: string; chorus: boolean; chords: [Chord, Chord]; lyric?: string }
+export type Harmony = {
+  section: string
+  chorus: boolean
+  chords: [Chord, Chord]
+  lyric?: string
+  strum?: number[]
+}
 export type Arrangement = 'solo' | 'vocal'
 const scale: Record<string, number> = {
   s: 55,
@@ -56,6 +62,7 @@ function readBar(row: unknown): {
   symbol: string
   pitches: (number | null)[]
   strengths?: number[]
+  strum?: number[]
 } {
   if (typeof row === 'string') {
     const [symbol, line, extra] = row.trim().split(/\s+/)
@@ -64,7 +71,7 @@ function readBar(row: unknown): {
     return { symbol, pitches: Array.from(line, (digit) => scale[digit] ?? null) }
   }
   if (!row || typeof row !== 'object') throw new Error('请检查小节格式')
-  const { symbol, pitches, strengths } = row as Record<string, unknown>
+  const { symbol, pitches, strengths, strum } = row as Record<string, unknown>
   if (
     typeof symbol !== 'string' ||
     !Array.isArray(pitches) ||
@@ -76,7 +83,15 @@ function readBar(row: unknown): {
     !strengths.every((n) => Number.isInteger(n) && n >= 1 && n <= 127)
   )
     throw new Error('请检查音域与力度标记')
-  return { symbol, pitches, strengths }
+  if (
+    strum !== undefined &&
+    (!Array.isArray(strum) ||
+      strum.length !== 8 ||
+      strum[0] === -1 ||
+      !strum.every((n) => Number.isInteger(n) && n >= -1 && n <= 127))
+  )
+    throw new Error('请检查弹唱节奏')
+  return { symbol, pitches, strengths, strum }
 }
 
 // 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
@@ -118,7 +133,7 @@ export function arrange(input: unknown) {
     )
       throw new Error('每小节对应一行歌词')
     for (const [index, row] of part.bars.entries()) {
-      const { symbol, pitches, strengths } = readBar(row)
+      const { symbol, pitches, strengths, strum } = readBar(row)
       if (symbol.split('/').length > 2) throw new Error('请检查小节的和弦和旋律')
       const [left, right] = symbol.split('/')
       const a = chord(left!),
@@ -126,7 +141,7 @@ export function arrange(input: unknown) {
       const lyric: unknown = part.lyrics?.[index]
       if (lyric !== undefined && (typeof lyric !== 'string' || lyric.length > 32))
         throw new Error('请检查歌词')
-      harmony.push({ section: part.name, chorus, chords: [a, b], lyric })
+      harmony.push({ section: part.name, chorus, chords: [a, b], lyric, strum })
       const velocities =
         strengths ??
         pitches.flatMap((midi, i) =>
@@ -200,6 +215,22 @@ export function makeScores(
     [...picking.at(-1)![0].slice(0, 4), last[1], null, null, null],
     [70, 57, 52, 60],
   ]
+  // 分轨自带的拨弦节奏优先，按实际换和弦的位置重置低音。保留手写谱的原织体。
+  harmony.forEach(({ strum, chords }, index) => {
+    if (!strum) return
+    const strengths: number[] = []
+    let picked = 0
+    const pitches = strum.map((v, slot) => {
+      if (slot === 4 && chords[0] !== chords[1]) picked = 0
+      if (v === -1) return null
+      strengths.push(v || 1)
+      if (!v) return 0
+      const chord = voicings[chords[slot < 4 ? 0 : 1]]
+      const line = [chord[0] + 12, chord[2], chord[3], chord[1]]
+      return line[picked++ % 4]!
+    })
+    picking[index] = [pitches, strengths]
+  })
   return {
     harmony,
     solo: compileScore(melody, bpm, phrasing, expression),

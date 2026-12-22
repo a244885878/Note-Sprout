@@ -1,3 +1,4 @@
+import { instrument } from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import { createRhythmSection } from '../band/voices'
 import { createLegato, type DemoTrack, type Release } from './legato'
@@ -33,7 +34,7 @@ export function createSynth(tone: Tone) {
     manual: boolean,
     ring?: number,
   ) {
-    const osc = context.createOscillator()
+    const { source: osc, hz, unit } = instrument(context, tone, wave(tone))
     const envelope = context.createGain()
     const gate = context.createGain()
     const { attack, gain, sustain, duration, vibrato, brightness, strike } = timbres[tone]
@@ -41,8 +42,7 @@ export function createSynth(tone: Tone) {
     const pitch = frequency(midi)
     const peak = gain * (velocity / 80) ** 1.5
     const rise = Math.min(attack, length * 0.28)
-    osc.frequency.value = pitch
-    osc.setPeriodicWave(wave(tone))
+    hz.value = pitch / unit
     envelope.gain.setValueAtTime(0, start)
     envelope.gain.linearRampToValueAtTime(peak, start + rise)
     const nodes = [osc]
