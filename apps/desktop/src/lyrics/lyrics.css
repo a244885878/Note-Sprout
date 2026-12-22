@@ -1,7 +1,7 @@
 .lyrics {
   display: grid;
   align-items: center;
-  grid-template-columns: 7rem 1fr 7rem;
+  grid-template-columns: 7rem minmax(0, 1fr) 7rem;
   gap: 0.6rem;
   color: var(--accent);
   padding-inline: 0.68rem;
@@ -14,9 +14,10 @@
 }
 .lyrics p {
   text-align: center;
+  text-wrap: balance;
   color: #555e55;
   line-height: 1.6;
-  font-size: 1.22rem;
+  font-size: min(1.22rem, 1.52vw);
   font-weight: 550;
   overflow-wrap: anywhere;
 }
@@ -166,29 +167,6 @@
     gap: 0.4rem 0.75rem;
   }
 }
-.sheet:has(.lyrics) .notation {
-  min-height: max(7rem, calc(var(--staff) - 2.6rem));
-  padding-bottom: 0;
-}
-.sheet:has(.lyrics) .score {
-  width: min(100%, max(50rem, calc((var(--staff) - 2.6rem) * 6.78)));
-}
-@media (max-height: 740px) {
-  main.workspace:has(.lyrics):has(.keyboard[data-split='true']) {
-    padding-bottom: 0.55rem;
-  }
-  .sheet:has(.lyrics) .reading {
-    min-height: 3.45rem;
-  }
-  .lyrics {
-    margin-bottom: 0.2rem;
-  }
-}
-@media (max-width: 959px), (max-width: 1100px) and (orientation: portrait) {
-  .sheet:has(.lyrics) .score {
-    width: min(100%, max(30rem, calc((var(--staff) - 3rem) * 3.68)));
-  }
-}
 .lyrics p .missing {
   font-size: 0.93rem;
   font-weight: 400;
@@ -200,14 +178,61 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
+  max-width: 100%;
   gap: 0.6rem;
   color: #627363;
   font-size: 1rem;
   font-weight: 500;
 }
+.lyrics .lyric-gap > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .lyric-gap small {
+  flex-shrink: 0;
   color: #89512d;
   letter-spacing: 0.02em;
   font-size: 0.85rem;
+}
+
+@media (max-width: 1100px) {
+  .sheet .paper {
+    --lyric-row: 3.65rem;
+  }
+  .lyrics p {
+    font-size: 1.05rem;
+    line-height: 1.45;
+  }
+}
+@media (max-width: 640px) {
+  .lyrics {
+    grid-template-columns: 2.6rem minmax(0, 1fr) 2.6rem;
+    gap: 0;
+  }
+  .lyrics > span,
+  .lyrics .ant-btn > span:last-child {
+    display: none;
+  }
+  .lyrics p {
+    grid-column: 2;
+    font-size: 1rem;
+  }
+  .lyrics p span {
+    letter-spacing: 0.025em;
+  }
+  .lyrics .ant-btn {
+    width: 2.6rem;
+    padding-inline: 0;
+    font-size: 1.15rem;
+  }
+}
+@media (max-width: 424px) {
+  .sheet .paper {
+    --lyric-row: 4.5rem;
+  }
+  .lyrics p {
+    font-size: 0.96rem;
+    line-height: 1.36;
+  }
 }

@@ -2,6 +2,7 @@ import { original } from './demo'
 import { slotsPerBar, type ScoreData } from '../library/score'
 import type { createBand } from '../band/transport'
 import { position, type TimedMode } from './session'
+import type { Release } from './legato'
 import type { createSynth } from './sound'
 
 export const speeds = [0.5, 0.75, 1, 1.25] as const
@@ -10,8 +11,9 @@ export type Speed = (typeof speeds)[number]
 type Audio = {
   context: Pick<AudioContext, 'currentTime'>
   play: ReturnType<typeof createSynth>['play']
+  playDemo?: ReturnType<typeof createSynth>['playDemo']
 }
-type Voice = { start: number; end: number; release: () => void }
+type Voice = { start: number; end: number; release: Release }
 type Snapshot = ReturnType<typeof position>
 
 // 用原速下经过的秒数保存进度，包含预备拍和音符内部的小数部分。
@@ -27,10 +29,12 @@ export function createPlayback(
   publishTime?: (seconds: number) => void,
   initiallyPaused = false,
 ) {
-  const { notes, eighth } = score
+  const { notes, eighth, demo } = score
   const firstSlot = notes[from]!.start
   const voices = new Map<number, Voice>()
-  let pending = from
+  const initial = demo ? 0 : from
+  let pending = initial
+  let event = 0
   let anchor = audio.context.currentTime + 0.03
   let elapsed = 0
   let paused = initiallyPaused
@@ -58,22 +62,32 @@ export function createPlayback(
     voices.forEach(({ end }, key) => {
       if (end <= now) voices.delete(key)
     })
-    pending = Math.max(pending, index)
-    while (pending < notes.length) {
-      const note = notes[pending]!
-      const onset = (note.start - firstSlot) * eighth
+    pending = Math.max(pending, demo ? event : index)
+    while (pending < (demo ?? notes).length) {
+      const note = demo?.[pending] ?? notes[pending]!
+      const onset =
+        'midi' in note ? note.start - firstSlot * eighth : (note.start - firstSlot) * eighth
       const start = anchor + (onset - elapsed) / speed
       if (start > now + 0.5) break
 
       // 继续时只补当前音的余下时值，越接近尾声越轻，避免重新重敲。
-      const offset = Math.max(0, now - start)
+      const attack = Math.max(now, anchor, start)
+      const offset = attack - start
       const duration = note.seconds / speed
       const remaining = duration - offset
-      if (!note.rest && remaining > 0.01) {
-        const attack = Math.max(now, start)
-        const length = remaining + 0.9
+      if (('midi' in note || !note.rest) && remaining > 0.01) {
+        const length = remaining + (demo ? 0.26 : 0.9)
         const velocity = note.velocity * (remaining / duration)
-        const release = audio.play(note.key.midi, attack, length, velocity, remaining)
+        const release =
+          demo && audio.playDemo
+            ? audio.playDemo(demo, pending, attack, offset * speed, speed)
+            : audio.play(
+                'midi' in note ? note.midi : note.key.midi,
+                attack,
+                length,
+                velocity,
+                remaining,
+              )
         voices.set(pending, { start: attack, end: attack + length, release })
       }
       pending++
@@ -92,10 +106,18 @@ export function createPlayback(
       notify(state)
       return
     }
+    if (demo && mode === 'demo') {
+      const at = firstSlot * eighth + played
+      while (event < demo.length && demo[event]!.start + demo[event]!.seconds <= at) event++
+      state.event = event
+      state.gap = !demo[event] || demo[event]!.start > at
+    }
     if (paused) state.paused = true
     if (
       !previous ||
       previous.index !== state.index ||
+      previous.event !== state.event ||
+      previous.gap !== state.gap ||
       previous.countIn !== state.countIn ||
       previous.paused !== state.paused
     ) {
@@ -119,7 +141,7 @@ export function createPlayback(
     elapsed = progress(audio.context.currentTime)
     paused = true
     silence()
-    pending = from
+    pending = initial
     update()
   }
 
@@ -146,6 +168,18 @@ export function createPlayback(
         pending = Math.min(pending, index)
       }
     })
+    // 已响起的分轨持续音也要改用新速度，否则会与伴奏脱开。
+    if (demo && mode === 'demo') {
+      const at = firstSlot * eighth + elapsed
+      for (const [i, voice] of voices) {
+        const note = demo[i]!
+        const offset = at - note.start
+        if (offset >= 0 && offset < note.seconds && voice.release.retime) {
+          voice.release.retime(now, offset, speed)
+          voice.end = now + (note.seconds - offset) / speed + 0.26
+        }
+      }
+    }
     cancelAnimationFrame(frame)
     update()
   }

@@ -19,32 +19,7 @@
       <span class="local">文件仅在本机处理</span>
     </header>
     <main>
-      <section id="drop">
-        <div class="file-line">
-          <span class="file-note" aria-hidden="true">♫</span>
-          <p id="fileName"></p>
-        </div>
-        <h1>转谱工具</h1>
-        <p class="intro">拖入曲谱或录音，逐音试听，做一份自己的练习谱。</p>
-        <div class="upload-actions">
-          <input id="file" type="file" hidden />
-          <button class="primary" id="open">选择曲谱或音频</button>
-          <button id="cancel" hidden>取消读取</button>
-          <button id="remove" hidden>移除文件</button>
-          <label class="focus" id="modeLabel"
-            >音频识别
-            <select id="focus">
-              <option value="auto">自动</option>
-              <option value="song">歌曲分轨</option>
-              <option value="solo">独奏 / 哼唱</option>
-            </select>
-          </label>
-        </div>
-        <p id="modeTip" class="sub">
-          自动模式下，清晰的单旋律可跳过分轨。首次分轨需加载约 186 MB。
-        </p>
-      </section>
-      <p id="status" role="status" tabindex="-1"></p>
+      <div id="converter"></div>
       <section id="start">
         <h2>选择合适的文件</h2>
         <div class="formats">
@@ -62,59 +37,6 @@
           </div>
         </div>
       </section>
-      <section id="editor" hidden>
-        <div class="heading">
-          <h2>校对练习谱</h2>
-          <span id="summary"></span>
-          <button class="primary" id="play">试听练习谱</button>
-        </div>
-        <div class="recording">
-          <span>原录音</span><audio controls id="original" aria-label="试听原录音" hidden></audio>
-        </div>
-        <p id="help" class="sub"></p>
-        <div class="controls">
-          <label>曲名<input id="title" maxlength="30" /></label>
-          <label>作者<input id="author" maxlength="50" placeholder="选填" /></label>
-          <label>速度（BPM）<input id="tempo" type="number" min="40" max="200" step="1" /></label>
-          <label id="tracks" hidden>旋律声部<select id="track"></select></label>
-        </div>
-        <div class="bar">
-          <button id="prev" aria-label="上一小节">‹</button>
-          <label>第 <input id="bar" type="number" min="1" aria-label="小节号" /> 小节</label>
-          <button id="next" aria-label="下一小节">›</button>
-          <label
-            >前两拍
-            <select id="left"></select
-          ></label>
-          <label
-            >后两拍
-            <select id="right"></select
-          ></label>
-        </div>
-        <div id="notes" aria-label="小节音符"></div>
-        <div class="adjust">
-          <label
-            >音高
-            <select id="pitch"></select
-          ></label>
-          <label>力度 <input id="velocity" type="range" min="1" max="127" /></label>
-          <output id="level"></output>
-          <button id="listen">听这个音</button>
-        </div>
-        <label
-          >本小节歌词<input
-            id="lyric"
-            maxlength="32"
-            placeholder="选填，每小节一句。也可以在音芽里另导入 LRC。"
-        /></label>
-        <div class="save">
-          <p id="destination" class="sub"></p>
-          <button id="export">导出 .notes.json</button>
-          <button id="save" class="primary">加入曲库</button>
-        </div>
-        <p id="result" role="status"></p>
-      </section>
-
       <footer>请使用有权用于学习的曲目，第三方作品仅供个人练习。</footer>
     </main>
     <script>

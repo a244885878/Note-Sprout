@@ -1,0 +1,160 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { arrange } from '../../src/library/arrangement'
+import { vocalNotes } from '../../src/transcribe/vocals'
+import { createPlayback } from '../../src/piano/playback'
+import { recommend, readChoice, saveChoice } from '../../src/piano/recommendation'
+import { applyRange, guideNotes, transpose, fits } from '../../src/piano/fingering'
+import { pack, unpack, revise } from '../../../../tools/converter/src/score'
+
+afterEach(() => vi.unstubAllGlobals())
+const sheet = {
+  title: '弱起和延音',
+  author: '音芽',
+  bpm: 120,
+  sections: [{ name: '练习', bars: ['C 12345671', 'G 55555555'] }],
+  phrasing: [
+    [60, 150, 60, 76],
+    [160, 235, 64, 80],
+    [350, 500, 67, 55],
+    [1850, 2350, 69, 95],
+    [2850, 3850, 60, 77],
+  ],
+}
+
+test('人声短音不被八分格吞掉，颤音不重击，停顿和真实八度变化保留', () => {
+  let phase = 0
+  const voice = Float32Array.from({ length: 8000 * 4 }, (_, i) => {
+    const t = i / 8000
+    const midi =
+      t < 0.13
+        ? 0
+        : t < 0.24
+          ? 60
+          : t < 0.35
+            ? 64
+            : t < 0.47
+              ? 67
+              : t < 1
+                ? 0
+                : t < 2.68
+                  ? 69 + 0.65 * Math.sin(32 * t)
+                  : t < 3
+                    ? 0
+                    : 57
+    phase += ((2 * Math.PI * 440) / 8000) * 2 ** ((midi - 69) / 12)
+    return midi ? 0.2 * Math.sin(phase) : 0
+  })
+  const notes = vocalNotes(voice)
+  expect(notes.map((n) => n.midi)).toEqual([60, 64, 67, 69, 57])
+  expect(notes[0]!.start).toBeCloseTo(0.13, 2)
+  expect(notes[3]!.end).toBeCloseTo(2.68, 2)
+  expect(vocalNotes(new Float32Array(8000))).toEqual([])
+})
+
+test('弱起、切分、暂停续播和跨小节长音按原速毫秒调度，正式演奏不代弹', () => {
+  const song = arrange(sheet)
+  expect(song.vocal.demo).toBeUndefined()
+  const play = vi.fn(() => vi.fn())
+  const notify = vi.fn()
+  const context = { currentTime: 0 }
+  let draw = () => {}
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+    draw = callback
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const player = createPlayback('demo', 0, 1, { context, play }, notify, song.solo)
+  expect(play.mock.calls).toEqual([
+    [60, expect.closeTo(0.09), expect.any(Number), 76, expect.closeTo(0.09)],
+    [64, expect.closeTo(0.19), expect.any(Number), 80, expect.closeTo(0.075)],
+    [67, expect.closeTo(0.38), expect.any(Number), 55, expect.closeTo(0.15)],
+  ])
+  context.currentTime = 0.21
+  draw()
+  expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ event: 1, gap: false }))
+  expect(guideNotes(song.solo, notify.mock.calls.at(-1)![0], 0).note.key.midi).toBe(64)
+  player.pause()
+  player.setSpeed(0.5)
+  context.currentTime = 10
+  player.resume()
+  expect(play).toHaveBeenLastCalledWith(
+    67,
+    expect.closeTo(10.34),
+    expect.any(Number),
+    55,
+    expect.closeTo(0.3),
+  )
+  player.stop()
+  play.mockClear()
+  createPlayback('demo', 8, 1, { context, play }, notify, song.solo).stop()
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(play).toHaveBeenCalledWith(
+    69,
+    expect.closeTo(10.03),
+    expect.any(Number),
+    expect.any(Number),
+    expect.closeTo(0.35),
+  )
+  play.mockClear()
+  createPlayback('perform', 0, 1, { context, play }, notify, song.solo).stop()
+  expect(play).not.toHaveBeenCalled()
+})
+
+test('转谱工具保留示范轨，人工改音只重写对应小节，拒绝非法或重叠的音符', () => {
+  const song = arrange(sheet)
+  const draft = unpack(song)
+  expect(arrange(pack(draft)).solo.phrasing).toEqual(sheet.phrasing)
+  const bars = draft.bars.slice()
+  const slots = bars[0]!.slots.slice()
+  slots[0] = { midi: 72, velocity: 80 }
+  bars[0] = { ...bars[0]!, slots }
+  const updated = arrange(pack(revise(draft, { bars }, 0))).solo
+  expect(updated.phrasing?.[0]).toEqual([0, 250, 72, 80])
+  expect(updated.phrasing?.at(-1)).toEqual(sheet.phrasing.at(-1))
+  for (const bad of [
+    [1, 250, 44, 125],
+    [300, 300, 60, 80],
+    [300, 500, 1, 90],
+    [400, 4100, 60, 80],
+    [300, 500, 60, 0],
+  ]) {
+    expect(() => arrange({ ...sheet, phrasing: [sheet.phrasing[0], bad] })).toThrow('示范')
+  }
+})
+
+test('按旋律选音色与音区，跨区只改按键不移调，按歌曲和声部分别记忆', () => {
+  const low = recommend([{ seconds: 1, midi: 48 }])
+  expect(low).toMatchObject({ tone: 'cello', octave: -1 })
+  expect(recommend([{ seconds: 1, midi: 79 }]).tone).toBe('flute')
+  expect(recommend([{ seconds: 0.1, midi: 63 }]).tone).toBe('epiano')
+  expect(recommend([{ seconds: 0.1, midi: 63 }], true).tone).toBe('acoustic')
+  const score = arrange(sheet).solo
+  const mapped = applyRange(score, -1)
+  expect(mapped.notes[0]!.key.label).not.toBe(score.notes[0]!.key.label)
+  expect(mapped.notes.map((n) => n.key.midi)).toEqual(score.notes.map((n) => n.key.midi))
+  expect(mapped.nextNote(0)).toBe(mapped.notes[1])
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key),
+    setItem: (key: string, v: string) => store.set(key, v),
+    removeItem: (key: string) => store.delete(key),
+  })
+  saveChoice('a.solo', { tone: 'piano', octave: 1 })
+  expect(readChoice('a.solo', low)).toEqual({ tone: 'piano', octave: 1 })
+  expect(readChoice('b.solo', low)).toBe(low)
+  expect(readChoice('a.vocal', low)).toBe(low)
+  saveChoice('a.solo')
+  expect(readChoice('a.solo', low)).toBe(low)
+})
+
+test('手动换八度同步改变谱面与发声音高，不改原谱、时间或伴奏，拒绝超出琴键的音', () => {
+  const { solo } = arrange(sheet)
+  const up = transpose(solo, 1)
+  expect(up.demo?.[0]).toMatchObject({ midi: 72, start: 0.06, seconds: 0.09 })
+  expect(up.notes[0]!.key.midi).toBe(72)
+  expect(solo.notes[0]!.key.midi).toBe(60)
+  expect(transpose(solo, -1).demo?.[0]?.midi).toBe(48)
+  const edge = arrange({ ...sheet, phrasing: [[0, 200, 108, 60]] }).solo
+  expect(fits(edge, 1)).toBe(false)
+  expect(transpose(edge, 1)).toBe(edge)
+})

@@ -5,6 +5,7 @@ import type { ScoreData } from './score'
 export interface Song {
   localId?: string
   backing?: boolean
+  legacyVoice?: boolean
   format?: string
   draft?: boolean
   leadIn?: number

@@ -7,16 +7,16 @@ import {
   InfoCircleOutlined,
   SearchOutlined,
 } from '@ant-design/icons'
-import { Button, Input, Popover, Tag, Typography } from 'antd'
+import { Button, Input, Popover, Tag, Typography, Tooltip } from 'antd'
 import { lyricLabel, useCollection } from '../collection/context'
-import LibraryDialog, { type View } from '../collection/LibraryDialog'
+import type { View } from '../collection/LibraryDialog'
 import { library, matches, sprout, type Song } from './catalog'
 import './picker.css'
 
-function Source({ song }: { song: Song }) {
+function Source({ song, stamp }: { song: Song; stamp?: boolean }) {
   return (
     <Tag variant="filled" className={song.source === 'personal' ? 'external-tag' : 'original-tag'}>
-      {song.source === 'personal' ? '第三方' : '原创 · 自己作曲'}
+      {song.source === 'personal' ? '第三方' : stamp ? '原创' : '原创 · 自己作曲'}
     </Tag>
   )
 }
@@ -81,9 +81,9 @@ function Search({
           const { song } = entry
           const words = lyricLabel(entry)
           return (
-            <button
+            <Button
               id={id + '-' + i}
-              type="button"
+              type="text"
               key={entry.id}
               role="option"
               aria-selected={current.title === song.title}
@@ -100,7 +100,7 @@ function Search({
               </span>
               <Source song={song} />
               {song.title === current.title && <CheckOutlined aria-hidden="true" />}
-            </button>
+            </Button>
           )
         })}
       </div>
@@ -132,13 +132,12 @@ function Search({
 export default function SongPicker({
   song,
   choose,
-  suspend,
+  manage,
 }: {
   song: Song
   choose: (song: Song) => void
-  suspend?: () => void
+  manage: (view: View) => void
 }) {
-  const [view, setView] = useState<View>()
   const { entries, ready } = useCollection()
   useEffect(() => {
     if (
@@ -169,8 +168,8 @@ export default function SongPicker({
               current={song}
               manage={(next) => {
                 setOpen(false)
-                suspend?.()
-                setView(next)
+                document.getElementById(trigger)?.focus({ preventScroll: true })
+                manage(next)
               }}
               select={(next) => {
                 setOpen(false)
@@ -193,7 +192,15 @@ export default function SongPicker({
           </Button>
         </Popover>
       </Typography.Title>
-      <Source song={song} />
+      {song.source === 'original' ? (
+        <Tooltip title="音芽原创 · 自己作曲">
+          <span className="seal">
+            <Source song={song} stamp />
+          </span>
+        </Tooltip>
+      ) : (
+        <Source song={song} />
+      )}
       {song.source === 'personal' && (
         <Popover
           open={rights}
@@ -214,21 +221,18 @@ export default function SongPicker({
             </div>
           }
         >
-          <Button className="rights" type="text" aria-expanded={rights}>
-            学习用谱 · 非商用 <InfoCircleOutlined aria-hidden="true" />
+          <Button
+            className="rights"
+            type="text"
+            aria-expanded={rights}
+            aria-label="学习用谱 · 非商用"
+          >
+            <span>
+              <span className="rights-prefix">学习用谱 · </span>非商用
+            </span>
+            <InfoCircleOutlined aria-hidden="true" />
           </Button>
         </Popover>
-      )}
-      {view && (
-        <LibraryDialog
-          initial={view}
-          current={song}
-          close={() => {
-            setView(undefined)
-            document.getElementById(trigger)?.focus({ preventScroll: true })
-          }}
-          choose={choose}
-        />
       )}
     </div>
   )

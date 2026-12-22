@@ -5,6 +5,8 @@ import './keyboard.css'
 interface Props {
   active: number[]
   target?: number
+  next?: number
+  full?: boolean
   hints: boolean
   mapping: ReturnType<typeof keyboardMap>
   split: boolean
@@ -23,9 +25,25 @@ function makeRow(keys: typeof pianoKeys) {
   return { count, layout }
 }
 const single = [makeRow(pianoKeys)]
+// 练琴时保留映射区两侧的琴键，始终从白键开始并结束，不切断黑键。
+const white = pianoKeys.filter((key) => !key.black)
+function focusRow(start: number) {
+  const index = white.findIndex((key) => key.midi >= start)
+  const first = Math.max(0, Math.min(white.length - 29, index - 3))
+  return makeRow(pianoKeys.slice(white[first]!.midi - 21, white[first + 28]!.midi - 20))
+}
 const double = [makeRow(pianoKeys.slice(0, 44)), makeRow(pianoKeys.slice(44))]
 
-export default function Keyboard({ active, target, hints, input, mapping, split }: Props) {
+export default function Keyboard({
+  active,
+  target,
+  hints,
+  input,
+  mapping,
+  split,
+  full = true,
+  next,
+}: Props) {
   const labels = new Map(mapping.map((key) => [key.midi, key.label]))
   const release = (event: PointerEvent) => input('pointer' + event.pointerId)
   const hit = (event: PointerEvent) => {
@@ -37,7 +55,9 @@ export default function Keyboard({ active, target, hints, input, mapping, split 
   }
   function keyButton(key: (typeof single)[number]['layout'][number]) {
     const label = labels.get(key.midi)
-    const showName = !key.black && (key.note.startsWith('C') || key.midi === 21)
+    const showName =
+      !key.black &&
+      (key.note.startsWith('C') || key.midi === 21 || key.midi === target || key.midi === next)
     return (
       <button
         type="button"
@@ -45,6 +65,7 @@ export default function Keyboard({ active, target, hints, input, mapping, split 
         className={key.black ? 'key accidental' : 'key natural'}
         style={{ left: key.left }}
         data-midi={key.midi}
+        data-next={(key.midi === next && next !== target) || undefined}
         aria-label={label ? key.note + ' · ' + label : key.note}
         aria-current={target === key.midi ? 'step' : undefined}
         aria-pressed={active.includes(key.midi)}
@@ -70,6 +91,7 @@ export default function Keyboard({ active, target, hints, input, mapping, split 
       role="group"
       aria-label="琴键"
       data-split={split}
+      data-focus={!split && !full}
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.preventDefault()
@@ -84,7 +106,7 @@ export default function Keyboard({ active, target, hints, input, mapping, split 
       onLostPointerCapture={release}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {(split ? double : single).map(({ count, layout }) => (
+      {(split ? double : full ? single : [focusRow(mapping[0]!.midi)]).map(({ count, layout }) => (
         <div
           className="key-row"
           key={count + '-' + layout[0]!.midi}

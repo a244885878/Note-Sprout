@@ -1,3 +1,4 @@
+import { saveChoice } from '../piano/recommendation'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { buildSong, prepare, legacyLyrics, type Definition } from '../importer/definition'
 import { parseLines } from '../lyrics/timeline'
@@ -98,6 +99,8 @@ export default function CollectionProvider({ children }: { children: ReactNode }
   async function remove(row: Entry) {
     if (!row.data) throw new Error('只能删除从网页导入的曲目。')
     await write(row, true)
+    saveChoice(row.id + '.solo')
+    saveChoice(row.id + '.vocal')
   }
   async function saveWords(row: Entry, raw: string) {
     if (raw) parseLines(raw, row.song)

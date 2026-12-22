@@ -3,7 +3,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.66rem 0.78rem;
   padding: 0.65rem;
-  width: min(32rem, 95vw);
+  width: min(32rem, calc(100vw - 3.5rem));
   max-height: 60dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -30,10 +30,23 @@
 }
 .tone-menu .instrument-choice {
   width: auto;
-  grid-template-columns: 1.35rem auto 1rem;
-  gap: 0.49rem;
+  display: flex;
+  gap: 0.38rem;
+  white-space: nowrap;
+}
+.tone-menu .instrument-choice .tone-recommended {
+  margin: 0;
+  padding-inline: 0.34em;
+  border: 0;
+  border-radius: 0.34rem;
+  background: #e0eddb;
+  color: #305b3c;
+  font-size: max(0.72rem, 11px);
+  font-weight: 600;
+  line-height: 1.55;
 }
 .tone-menu .instrument-choice .anticon {
+  margin-inline-start: auto;
   font-size: 0.81rem;
 }
 @media (pointer: coarse) {
@@ -41,8 +54,99 @@
     min-height: 44px;
   }
 }
-@media (max-width: 490px) {
+@media (max-width: 520px) {
   .tone-menu.tempo-menu .ant-dropdown-menu {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.recommended-tone {
+  width: min(35rem, calc(100vw - 3.5rem));
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  background: var(--paper);
+  border-radius: 0.95rem;
+  overflow: auto;
+  box-shadow: 0 4px 24px #483d262e;
+}
+.recommended-tone .tone-note {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.78rem 1rem;
+  background: #eff3e9;
+  color: var(--accent);
+  line-height: 1.52;
+}
+.tone-note p {
+  color: var(--muted);
+  font-size: 0.83rem;
+  margin: 0.22rem 0 0;
+}
+.tone-menu.tempo-menu .recommended-tone .ant-dropdown-menu {
+  width: 100%;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 7rem;
+  max-height: 45dvh;
+}
+.tone-menu .recommended-tone .ant-dropdown-menu-item-group-list {
+  margin-inline: 0;
+}
+.tone-register {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  padding: 0.42rem 1rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.tone-register .ant-segmented {
+  font-size: inherit;
+}
+.tone-register .ant-segmented-item-label {
+  padding-inline: 0.6rem;
+}
+.tone-register .ant-segmented-item-selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 520px) {
+  .recommended-tone .tone-note {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.65rem 0.8rem;
+  }
+  .recommended-tone .tone-note > div {
+    display: contents;
+  }
+  .tone-note strong {
+    font-size: 0.9rem;
+  }
+  .tone-note p {
+    order: 1;
+    margin: 0;
+  }
+  .tone-register {
+    padding-inline: 0.8rem;
+    flex-wrap: wrap;
+  }
+  .tone-menu .instrument-choice {
+    gap: 0.25rem;
+    font-size: 0.88rem;
+  }
+}
+
+@media (max-width: 370px) {
+  .tone-menu.tempo-menu .recommended-tone .ant-dropdown-menu {
+    padding-inline: 0.4rem;
+    column-gap: 0.4rem;
+  }
+  .tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-list .ant-dropdown-menu-item {
+    padding-inline: 0.3rem;
   }
 }

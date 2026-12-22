@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ReadOutlined,
   ArrowLeftOutlined,
@@ -8,7 +8,8 @@ import {
 } from '@ant-design/icons'
 import { Alert, Button, Empty, Input, Modal, Segmented } from 'antd'
 import { matches, type Song } from '../library/catalog'
-import { useCollection, hasWords } from './context'
+import LyricEditor from '../lyrics/LyricEditor'
+import { useCollection, hasWords, type Entry } from './context'
 import SongRow from './SongRow'
 import ImportForm from './ImportForm'
 import './library.css'
@@ -21,8 +22,12 @@ interface Props {
   close: () => void
 }
 export default function LibraryDialog({ initial, current, choose, close }: Props) {
-  const { entries, ready, issue, reload } = useCollection()
+  const { entries, ready, issue, reload, saveWords } = useCollection()
+  const [open, setOpen] = useState(true)
+  const [listeningId, setListeningId] = useState<string>()
+  const [editing, setEditing] = useState<Entry>()
   const [view, setView] = useState(initial)
+  const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
   const [busy, setBusy] = useState(false)
@@ -31,13 +36,20 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
     (row) =>
       matches(row.song, query) && (filter === '全部' || hasWords(row) === (filter === '有歌词')),
   )
+  function search(text: string, mode: string) {
+    setListeningId(undefined)
+    setQuery(text)
+    setFilter(mode)
+    if (list.current) list.current.scrollTop = 0
+  }
   function select(song: Song) {
     if (current !== song) choose(song)
-    close()
+    setOpen(false)
   }
   return (
     <Modal
-      open
+      open={open}
+      afterClose={close}
       centered
       title={
         <div className="collection-heading">
@@ -61,7 +73,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
       keyboard={!busy}
       closable={!busy}
       mask={{ closable: false }}
-      onCancel={close}
+      onCancel={() => setOpen(false)}
       footer={null}
     >
       <div className="collection-body">
@@ -88,41 +100,49 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                 allowClear
                 prefix={<SearchOutlined aria-hidden="true" />}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => search(e.target.value, filter)}
               />
               <Segmented
                 options={['全部', '有歌词', '无歌词']}
                 value={filter}
-                onChange={setFilter}
+                onChange={(value) => search(query, value)}
               />
               <Button
                 type="primary"
                 icon={<PlusOutlined aria-hidden="true" />}
                 disabled={!ready}
-                onClick={() => setView('add')}
+                onClick={() => {
+                  setListeningId(undefined)
+                  setView('add')
+                }}
               >
                 添加曲子
               </Button>
             </div>
-            <div className="shelf-list">
+            <div
+              className="shelf-list"
+              ref={list}
+              data-removable={entries.some((entry) => !!entry.data)}
+            >
               {rows.map((entry) => (
                 <SongRow
                   key={entry.id}
                   entry={entry}
+                  listening={open && listeningId === entry.id}
+                  toggleOriginal={() =>
+                    setListeningId((id) => (id === entry.id ? undefined : entry.id))
+                  }
+                  edit={() => {
+                    setListeningId(undefined)
+                    setEditing(entry)
+                  }}
                   selected={entry.song.title === current.title}
                   choose={() => select(entry.song)}
                 />
               ))}
               {!rows.length && (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合条件的曲子">
-                  <Button
-                    onClick={() => {
-                      setFilter('全部')
-                      setQuery('')
-                    }}
-                  >
-                    查看全部
-                  </Button>
+                  <Button onClick={() => search('', '全部')}>查看全部</Button>
                 </Empty>
               )}
             </div>
@@ -134,6 +154,14 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
           <DatabaseOutlined aria-hidden="true" />
           导入的曲目仅保存在当前浏览器，请保留原文件。
         </div>
+      )}
+      {editing && (
+        <LyricEditor
+          song={editing.song}
+          raw={editing.raw}
+          save={(value) => saveWords(editing, value)}
+          close={() => setEditing(undefined)}
+        />
       )}
     </Modal>
   )

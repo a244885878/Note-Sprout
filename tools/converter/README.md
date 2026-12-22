@@ -14,7 +14,9 @@
 
 网页与曲库共用浏览器端的分轨及识谱逻辑。自动模式对短于 12 秒的录音直接识别单旋律。较长的音频会先在本机分散抽样，单旋律足够清晰时跳过分轨，多声部或不确定时仍尝试分轨。抽样可能误判，需要提取原曲伴奏时请指定「歌曲分轨」。独立下载的 HTML 不包含大模型，可处理独奏录音和乐谱。分轨歌曲仅在 IndexedDB 保存，开发模式也遵循这一规则。移除当前文件会取消试听并释放音频，不删已收藏的曲目。
 
-分轨资源来自 [Demucs Web](https://github.com/timcsy/demucs-web) 和 [指定模型](https://huggingface.co/timcsy/demucs-web-onnx/tree/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d)。首次运行 `pnpm prepare:voice` 下载并验证模型，已有文件可用 `pnpm prepare:voice /路径/htdemucs_embedded.onnx`。脚本将 WASM 运行时、许可文件和分块模型放入 `apps/desktop/public/engine/`。发布时保留构建后的相对路径和 JS、WASM 对应类型，允许同源模块线程与内联分析线程。未部署模型时仍可选「独奏 / 哼唱」。首次使用时浏览器会从同一站点加载约 186 MB 的分轨资源，建议电脑操作。分轨过程中可取消。
+分轨资源来自 [Demucs Web](https://github.com/timcsy/demucs-web) 和 [指定模型](https://huggingface.co/timcsy/demucs-web-onnx/tree/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d)。首次运行 `pnpm prepare:voice` 下载并验证模型，已有文件可用 `pnpm prepare:voice /路径/htdemucs_embedded.onnx`。脚本将 WASM 运行时、许可文件和分块模型放入 `apps/desktop/public/engine/`。发布时保留构建后的相对路径和 JS、WASM 对应类型，允许同源模块线程与内联分析线程。未部署模型时仍可选「独奏 / 哼唱」。首次使用时浏览器会从同一站点加载约 186 MB 的分轨资源，模型分片最多四个并行下载，按版本复用浏览器缓存，取消分轨会终止加载。建议电脑操作。
+
+分轨后试听保留人声的实际起止时间，练习谱仍按八分音符显示。修改音高、延音或力度后，该小节按手工格子播放，其余小节保留分轨时序。修改 BPM 后全曲使用新的网格时值，原录音的节奏不会跟随修改。
 
 处理时用原录音减去估算的人声，保留双声道伴奏。录音按固定速度转为单旋律和和弦草稿，八个时间格中 0 表示休止，null 表示延续。录音伴奏跟随原速时间轴，在演奏页可调整播放速度。练习答对才播放对应片段，跳过无需按键的休止。演奏和示范连续播放，可能残留和声或出现错音。
 

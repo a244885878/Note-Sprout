@@ -1,0 +1,130 @@
+import { keyboardMap, pianoKeys, minOctave, maxOctave } from '@notesprout/music-theory'
+import { fits } from './fingering'
+import type { ScoreData } from '../library/score'
+import { toneLabels, type Tone } from './timbres'
+
+const ranges = Array.from({ length: maxOctave - minOctave + 1 }, (_, i) => {
+  const octave = i + minOctave
+  const keys = keyboardMap(octave)
+  const low = keys[0]!,
+    high = keys.at(-1)!
+  return { octave, low: low.midi, high: high.midi, label: low.note + ' – ' + high.note }
+})
+
+export function recommend(
+  notes: readonly { midi: number; seconds: number }[],
+  chords = false,
+  singing = false,
+  register = 0,
+) {
+  // 按实际发声时长选取最常用的音区。覆盖率相同时让主要音符尽量靠近键盘中央。
+  let duration = 0,
+    pitch = 0,
+    held = 0,
+    fast = 0
+  const spans = new Float64Array(109)
+  for (const note of notes) {
+    spans[note.midi] = spans[note.midi]! + note.seconds
+    duration += note.seconds
+    pitch += note.midi * note.seconds
+    if (note.seconds >= 0.42) held += note.seconds
+    if (note.seconds < 0.18) fast++
+  }
+  const center = duration ? pitch / duration : 60
+  let best = ranges[-minOctave]!,
+    bestScore = -Infinity
+  for (const range of ranges) {
+    let covered = 0
+    for (const n of notes) if (n.midi >= range.low && n.midi <= range.high) covered += n.seconds
+    const score =
+      covered / Math.max(duration, 0.001) - Math.abs((range.low + range.high) / 2 - center) * 0.001
+    if (score > bestScore) {
+      best = range
+      bestScore = score
+    }
+  }
+  // 按时长去掉两端偶发的短促杂音，实际旋律音域与物理键盘覆盖范围分别展示。
+  function percentile(q: number) {
+    let left = duration * q
+    const index = spans.findIndex((n) => (left -= n) <= 0)
+    return pianoKeys[index - 21]?.note ?? 'C4'
+  }
+  const low = percentile(0.05),
+    high = percentile(0.95)
+  const melody = low === high ? low : low + '–' + high
+  function pick(tone: Tone, reason: string) {
+    return {
+      tone,
+      reason,
+      melody,
+      register,
+      octave: best.octave,
+      range: best.label,
+      label:
+        toneLabels[tone] +
+        ' · ' +
+        ['低八度', '原音高', '高八度'][register + 1] +
+        ' · ' +
+        best.label,
+    }
+  }
+  if (chords) return pick('acoustic', '分解和弦适合清晰的拨弦声，能为歌声留出空间。')
+  if (!singing && fast > notes.length * 0.52)
+    return pick('epiano', '短音多，电钢琴起音快，连续的音更容易听清。')
+  if (held > duration * 0.45) {
+    if (center < 58) return pick('cello', '中低音的长音多，大提琴能延续低声部的线条。')
+    if (center >= 71) return pick('flute', '高音区的长音多，长笛的持续音比较轻盈。')
+    return pick('violin', '长音较多，小提琴的延音和轻微颤音适合连贯的旋律。')
+  }
+  if (center < 57) return pick('clarinet', '旋律集中在中低音区，单簧管起音清晰，也能保持延音。')
+  if (center >= 69) return pick('flute', '旋律偏高，长笛在这个音区清晰柔和。')
+  return pick('saxophone', '中音区的旋律有长有短，萨克斯能兼顾起音和延音。')
+}
+
+export function recommendScore(score: ScoreData, chords = false) {
+  const notes =
+    score.demo ??
+    score.notes.filter((n) => !n.rest).map((n) => ({ midi: n.key.midi, seconds: n.seconds }))
+  // 保持正常人声原调。只有整体过低或过高的器乐谱才移入更易听清的音域。
+  const seconds = notes.reduce((sum, n) => sum + n.seconds, 0)
+  const center = notes.reduce((sum, n) => sum + n.seconds * n.midi, 0) / seconds
+  const shift = chords || score.demo ? 0 : center < 40 ? 1 : center > 88 ? -1 : 0
+  const register = shift && fits(score, shift) ? shift : 0
+  return recommend(
+    register ? notes.map((n) => ({ ...n, midi: n.midi + register * 12 })) : notes,
+    chords,
+    !!score.demo,
+    register,
+  )
+}
+
+export type Recommendation = ReturnType<typeof recommend>
+export type Choice = Pick<Recommendation, 'tone' | 'octave'> & { register?: number }
+const storageKey = (id: string) => 'notesprout.instrument.' + id
+export function readChoice(id: string, fallback: Choice): Choice
+export function readChoice(id: string): Choice | undefined
+export function readChoice(id: string, fallback?: Choice): Choice | undefined {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey(id)) ?? 'null') as Choice | null
+    if (
+      data &&
+      typeof data.tone === 'string' &&
+      Object.hasOwn(toneLabels, data.tone) &&
+      (data.register === undefined || [-1, 0, 1].includes(data.register)) &&
+      ranges.some((r) => r.octave === data.octave)
+    )
+      return data
+  } catch {
+    /* 存储不可用时仍可演奏。 */
+  }
+  return fallback
+}
+
+export function saveChoice(id: string, value?: Choice) {
+  try {
+    if (value) localStorage.setItem(storageKey(id), JSON.stringify(value))
+    else localStorage.removeItem(storageKey(id))
+  } catch {
+    /* 隐私模式下本次选择仍然生效。 */
+  }
+}

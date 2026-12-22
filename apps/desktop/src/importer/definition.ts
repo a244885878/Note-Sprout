@@ -16,9 +16,13 @@ export function buildSong(data: Definition, localId?: string): Song {
   if (!title.trim() || title.length > 30 || author.length > 50)
     throw new Error('请检查曲名和作者。')
   if (data.format === 'JSON') {
+    const arranged = arrange({ ...data.sheet, title, author })
     return {
-      ...arrange({ ...data.sheet, title, author }),
+      ...arranged,
       backing: data.backing,
+      // 转谱工具保存的曲谱自带曲名，可能已被手工校正，不能按旧版自动谱处理。
+      legacyVoice:
+        !!data.backing && !data.sheet.title && !arranged.solo.demo?.some((n) => n.expression),
       format: data.backing ? '音频' : format,
       localId,
     }

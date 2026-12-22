@@ -15,7 +15,7 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
     if (slot < first || failed || at >= player.duration) return
     const rate = eighth / seconds
     if (player.playbackRate !== rate) player.playbackRate = rate
-    if (!player.seeking && (player.paused || Math.abs(player.currentTime - at) > 0.14))
+    if (!player.seeking && (player.paused || Math.abs(player.currentTime - at) > 0.08))
       player.currentTime = at
     if (player.paused && !waiting) {
       waiting = true

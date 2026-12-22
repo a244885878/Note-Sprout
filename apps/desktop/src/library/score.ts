@@ -1,3 +1,4 @@
+import { demoTrack, type Phrasing } from './phrasing'
 import { keyboardMap, pianoKeys, planOctaves } from '@notesprout/music-theory'
 
 export type Bar = readonly [readonly (number | null)[], readonly number[]]
@@ -5,7 +6,12 @@ export const slotsPerBar = 8
 const whiteKeys = pianoKeys.filter((key) => !key.black)
 const middleC = whiteKeys.findIndex((key) => key.midi === 60)
 
-export function compileScore(bars: readonly Bar[], bpm: number) {
+export function compileScore(
+  bars: readonly Bar[],
+  bpm: number,
+  phrasing?: Phrasing,
+  expression?: unknown,
+) {
   const eighth = 30 / bpm
   const octaves = planOctaves(
     bars.map(([pitches]) => pitches.flatMap((midi) => (midi ? [midi] : []))),
@@ -65,7 +71,22 @@ export function compileScore(bars: readonly Bar[], bpm: number) {
     const page = Math.floor(notes[index]!.measure / perPage)
     return { page, first: page * perPage, total: Math.ceil(bars.length / perPage) }
   }
-  return { bpm, eighth, totalSlots: slotIndex.length, notes, measures, slotIndex, pageFor }
+  function nextNote(index: number) {
+    while (notes[++index]?.rest) continue
+    return notes[index]
+  }
+  return {
+    nextNote,
+    bpm,
+    eighth,
+    phrasing,
+    demo: phrasing && demoTrack(phrasing, expression),
+    totalSlots: slotIndex.length,
+    notes,
+    measures,
+    slotIndex,
+    pageFor,
+  }
 }
 
-export type ScoreData = ReturnType<typeof compileScore>
+export type ScoreData = ReturnType<typeof compileScore> & { preferredOctave?: number }

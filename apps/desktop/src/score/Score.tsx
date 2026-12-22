@@ -58,6 +58,7 @@ export default function Score({
   const margin = ((perPage - visible.length) * 248) / 2
   const spacer = margin > 0 && <div style={{ flex: margin }} aria-hidden="true" />
   const cursor = current === undefined ? undefined : notes[current]
+  const next = current === undefined ? undefined : score.nextNote(current)?.index
   return (
     <div className="score" aria-label={`《${title}》五线谱`}>
       {spacer}
@@ -70,14 +71,19 @@ export default function Score({
           aria-label={`第 ${measure[0]!.measure + 1} 小节`}
         >
           {cursor && cursor.measure === measure[0]!.measure && (
-            <rect
-              className="cursor"
-              x={xAt(cursor.offset) - 13}
-              y="5"
-              width="26"
-              height="151"
-              rx="6"
-            />
+            <>
+              <rect
+                className="cursor"
+                x={xAt(cursor.offset) - 13}
+                y="5"
+                width="26"
+                height="151"
+                rx="6"
+              />
+              {!chords && !cursor.shift && (
+                <path className="cue-arrow" d={`M${xAt(cursor.offset) - 5} 9h10l-5 5Z`} />
+              )}
+            </>
           )}
           {chords?.[measure[0]!.measure]?.chords.map((name, i, all) =>
             i === 0 || name !== all[0] ? (
@@ -194,6 +200,9 @@ export default function Score({
                     d={`M${dx - 0.8} ${end}l30.6 ${yAt(neighbor.degree) - y - 2 * dy}v${down ? -5 : 5}l-30.6 ${y - yAt(neighbor.degree) + 2 * dy}Z`}
                     fill="currentColor"
                   />
+                )}
+                {hints && index === next && (
+                  <rect className="next-note" x="-12" y={131 - y} width="24" height="25" rx="6" />
                 )}
                 {hints && (
                   <text textAnchor="middle" y={150 - y}>

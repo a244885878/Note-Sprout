@@ -2,7 +2,7 @@
 .playing-guide {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5em minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 5.8em minmax(0, 1fr);
   gap: 0.9em;
   align-items: center;
   font-variant-numeric: tabular-nums;
@@ -19,9 +19,15 @@
 .instruction {
   justify-content: flex-end;
 }
+.instruction > span,
+.next-name {
+  font-size: 0.94em;
+  color: var(--muted);
+}
 .touch-level {
   display: inline-block;
   font-weight: 650;
+  margin-right: 0.3em;
   color: #875418;
 }
 .touch-level[data-touch='轻弹'] {
@@ -31,6 +37,28 @@
 .touch-level[data-touch='稍用力'] {
   font-weight: 800;
   color: #ad401d;
+}
+.touch-level > i {
+  display: inline-flex;
+  align-items: end;
+  gap: 3px;
+  margin-right: 0.44em;
+}
+.touch-level i i {
+  height: 0.4em;
+  width: 4px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.touch-level i i:nth-child(2) {
+  height: 0.72em;
+}
+.touch-level i i:nth-child(3) {
+  height: 1em;
+}
+.touch-level[data-touch='轻弹'] i i:not(:first-child),
+.touch-level[data-touch='自然弹'] i i:last-child {
+  opacity: 0.26;
 }
 .instruction em,
 .target {
@@ -42,21 +70,27 @@
   justify-content: center;
   gap: 0.52em;
 }
+.target:has(kbd) {
+  display: grid;
+  grid-template-columns: 3.2em 1fr;
+}
 .target span {
-  min-width: 1.55em;
-  font-size: 1.18em;
+  font-size: 1.06em;
 }
 .playing-guide kbd {
   display: inline-grid;
   place-items: center;
-  min-width: 1.94em;
-  height: 1.6em;
-  border-radius: 0.52em;
-  background: var(--apricot);
-  box-shadow: inset 0 -0.15em #69341455;
+  height: 1.65em;
+  padding-bottom: 0.1em;
+  border-radius: 0.42em;
+  background: linear-gradient(#ba5425, #9f401b);
+  box-shadow:
+    inset 0 -0.13em #843717,
+    0 2px 4px #713e2421;
   color: white;
   font:
-    650 1.4em/1 ui-monospace,
+    700 1.8em/1 Menlo,
+    ui-monospace,
     monospace;
 }
 .next {
@@ -67,13 +101,13 @@
   color: #89897d;
 }
 .next kbd {
-  background: #ebefe5;
-  color: #34573e;
-  font-size: 1.15em;
-  min-width: 1.85em;
-  height: 1.68em;
-  border-radius: 0.43em;
-  box-shadow: inset 0 -0.12em #415a461c;
+  background: #d7e9cf;
+  color: #264e35;
+  font-size: 1.42em;
+  min-width: 1.75em;
+  height: 1.6em;
+  border-radius: 0.4em;
+  box-shadow: inset 0 -0.12em #b8d0b0;
 }
 .hold {
   color: var(--accent);
@@ -83,8 +117,8 @@
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  top: calc(50% + 1.24em);
-  width: 5.25em;
+  top: calc(50% + 1.68em);
+  width: 5.8em;
   height: 0.28em;
   border-radius: 1em;
   background: #e6e8db;
@@ -124,5 +158,61 @@
 @media (prefers-reduced-motion: reduce) {
   .meter {
     display: none;
+  }
+}
+
+@media (min-width: 751px) {
+  .instruction .session-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .playing-guide .target:has(kbd) {
+    transform: translateX(1.3em);
+  }
+  .playing-guide .upcoming {
+    padding-left: 1.3em;
+  }
+}
+@media (max-width: 1150px) {
+  .touch-level > i,
+  .next-name {
+    display: none;
+  }
+  .instruction:has(strong) > span {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .instruction .session-label {
+    display: none;
+  }
+  .instruction .session-label + span {
+    font-size: 0.96em;
+  }
+}
+@media (max-width: 510px) {
+  .instruction:has(em) > span,
+  .upcoming:has(.hold) .next {
+    display: none;
+  }
+  .instruction > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .upcoming {
+    font-size: 0.94em;
+  }
+  .next {
+    gap: 0.24em;
+  }
+  .playing-guide {
+    gap: 0.33em;
+  }
+  .instruction strong {
+    white-space: normal;
   }
 }

@@ -66,7 +66,14 @@ test('同小节显示相同的私人歌词，弹唱另显示和弦，曲谱版�
         compact
         hints
         session={{ mode: 'practice', index: score.measures[1]![0]!.index }}
-        controls={{ speed: 1, toggle: () => {}, togglePause: () => {}, changeSpeed: () => {} }}
+        controls={{
+          speed: 1,
+          openLibrary: () => {},
+          restart: () => {},
+          toggle: () => {},
+          togglePause: () => {},
+          changeSpeed: () => {},
+        }}
         browse={() => {}}
         selection={{
           song,

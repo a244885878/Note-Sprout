@@ -1,12 +1,14 @@
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
+import { keyboardMap } from '@notesprout/music-theory'
 import { sprout, type Song } from '../library/catalog'
 import type { Arrangement } from '../library/arrangement'
 import { arrangeBand } from '../band/parts'
 import { useBacking } from '../band/useBacking'
 import { useSession } from './useSession'
 import type { Mode } from './session'
-import { createSynth, type Tone } from './sound'
+import { guideNotes } from './fingering'
+import { useInstrument } from './useInstrument'
+import { toneLabels, createSynth, type Tone } from './sound'
 
 type Voice = { midi: number; release: () => void }
 
@@ -15,12 +17,25 @@ export function usePiano() {
   const playing = useRef(new Map<string, Voice>())
   const [song, setSong] = useState(sprout)
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
-  const score = song[arrangement] ?? song.solo
-  const { notes } = score
-  const bandEnabled = arrangement === 'solo'
-  const restart = useRef<{ mode: Mode; paused: boolean } | undefined>(undefined)
   const [volume, setVolume] = useState(65)
   const backing = useBacking(song, volume)
+  const raw = arrangement === 'solo' ? (backing.restored ?? song.solo) : (song.vocal ?? song.solo)
+  const preferenceId = song.localId && song.localId + '.' + arrangement
+  const instrument = useInstrument(raw, preferenceId, arrangement === 'vocal')
+  const {
+    score,
+    recommendation,
+    register,
+    bounds,
+    tone,
+    octave: freeOctave,
+    shift: shiftKeys,
+  } = instrument
+  useLayoutEffect(() => {
+    synth.current?.changeTone(tone)
+  }, [tone])
+  const bandEnabled = arrangement === 'solo'
+  const restart = useRef<{ mode: Mode; paused: boolean } | undefined>(undefined)
   const unavailable = bandEnabled && song.backing && !backing.audio
   const track = useMemo(
     () =>
@@ -32,30 +47,25 @@ export function usePiano() {
   const { session, start, press, stop, browse, speed, changeSpeed, pause, resume, clock } =
     useSession(score, track, bandEnabled ? backing.audio : undefined)
   const [keys, setKeys] = useState<number[]>([])
-  const [tone, setTone] = useState<Tone>('piano')
   const [error, setError] = useState(false)
   const [autoDynamics, setAutoDynamics] = useState(true)
-  const [freeOctave, setFreeOctave] = useState(0)
   // 曲谱使用预排的动态指法，退出后恢复自由弹奏的设置。
   const locked = session.mode !== 'idle' && session.mode !== 'complete'
   const preview = session.mode === 'idle' ? session.index : undefined
   const selected = locked ? session.index : preview
-  const octave = selected === undefined ? freeOctave : notes[selected]!.octave
+  const guide =
+    selected !== undefined && session.mode !== 'complete'
+      ? guideNotes(score, session, selected)
+      : undefined
+  const octave = guide?.note.octave ?? freeOctave
   const mapping = useMemo(() => keyboardMap(octave), [octave])
   const shift = useCallback(
     (direction: number) => {
       if (locked) return
       if (preview !== undefined) stop()
-      setFreeOctave((previous) =>
-        direction === 0
-          ? 0
-          : Math.max(
-              minOctave,
-              Math.min(maxOctave, (preview === undefined ? previous : octave) + direction),
-            ),
-      )
+      shiftKeys(octave, direction)
     },
-    [locked, preview, octave, stop],
+    [locked, preview, octave, stop, shiftKeys],
   )
 
   const releaseKeys = useCallback(() => {
@@ -80,11 +90,12 @@ export function usePiano() {
         : undefined
     stopAll()
     clock.publish(0)
+    instrument.select(next.localId && next.localId + '.' + version)
     setSong(next)
     setArrangement(version)
   }
 
-  // 先清理旧谱，再从新谱的第一个位置启动，保留音色、速度和暂停意图。
+  // 切换声部后从第一小节重开，使用新声部的音色，保留速度和暂停状态。
   useLayoutEffect(() => {
     const pending = restart.current
     if (!pending || unavailable || !synth.current) return
@@ -157,6 +168,14 @@ export function usePiano() {
     start(mode, audio)
   }
 
+  function restartMode(mode: Mode) {
+    if (unavailable) return
+    const audio = enable()
+    if (!audio) return
+    stopAll()
+    start(mode, audio)
+  }
+
   function togglePause() {
     if (session.mode !== 'demo' && session.mode !== 'perform') return
     if (session.paused && !enable()) return
@@ -166,8 +185,19 @@ export function usePiano() {
   }
 
   function changeTone(next: Tone) {
-    synth.current?.changeTone(next)
-    setTone(next)
+    instrument.setTone(next)
+  }
+
+  function changeRegister(next: number) {
+    if (locked || !preferenceId || !bounds.includes(next)) return
+    if (preview !== undefined) stop()
+    instrument.setRegister(next)
+  }
+
+  function restoreInstrument() {
+    if (locked || !recommendation || !preferenceId) return
+    if (preview !== undefined) stop()
+    instrument.restore()
   }
 
   useEffect(() => {
@@ -226,8 +256,10 @@ export function usePiano() {
     [stopAll],
   )
 
-  const target = selected === undefined || notes[selected]?.rest ? undefined : notes[selected]?.key
+  const target = guide?.note.rest ? undefined : guide?.note.key
+  const upcoming = guide?.next
   return {
+    upcoming,
     active: session.mode === 'demo' && !session.paused && target ? [...keys, target.midi] : keys,
     target,
     mapping,
@@ -236,7 +268,21 @@ export function usePiano() {
     locked,
     session,
     browse,
-    controls: { speed, changeSpeed, togglePause, toggle, openLibrary: () => stopAll(true) },
+    controls: {
+      unavailable: !!unavailable,
+      preparing: !!unavailable && backing.preparing,
+      backingError: !!unavailable && !!backing.error,
+      suggestion:
+        instrument.automatic && recommendation
+          ? toneLabels[tone] + ' · 常用音域 ' + recommendation.melody
+          : undefined,
+      restart: restartMode,
+      speed,
+      changeSpeed,
+      togglePause,
+      toggle,
+      openLibrary: () => stopAll(true),
+    },
     selection: { song, arrangement, score, choose, bandEnabled, changeBand, clock },
     input,
     volume,
@@ -245,11 +291,12 @@ export function usePiano() {
     setAutoDynamics,
     tone,
     changeTone,
-    backingStatus: unavailable
-      ? backing.error
-        ? '无法读取本机伴奏，请重新导入歌曲，或关闭乐队伴奏练习弹唱。'
-        : '正在读取本机伴奏…'
-      : '',
+    recommendation,
+    automatic: instrument.automatic,
+    restoreInstrument,
+    register,
+    bounds,
+    changeRegister,
     error,
   }
 }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { restoreScore } from '../transcribe/restore'
+import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
 import { originalFile } from '../collection/cache'
 
@@ -7,37 +8,60 @@ function volumeOf(audio: HTMLAudioElement, volume: number) {
 }
 export function useBacking(song: Song, volume: number) {
   const id = song.backing ? song.localId : undefined
-  const [state, setState] = useState<{ id: string; audio?: HTMLAudioElement; error?: boolean }>()
+  // 切离又切回同一首时，不能复用已释放 URL 的旧播放器。
+  const selection = useMemo(() => ({ song }), [song])
+  const [state, setState] = useState<{
+    selection: typeof selection
+    audio?: HTMLAudioElement
+    error?: boolean
+    restored?: Song['solo']
+  }>()
   useEffect(() => {
     if (!id) return
     let active = true,
       url = ''
     const player = new Audio()
+    // 命中本地缓存时通常很快就绪，避免瞬间闪过灰色按钮和准备提示。
+    const preparing = window.setTimeout(() => {
+      if (active) setState({ selection })
+    }, 180)
     const failed = () => {
-      if (active) setState({ id, error: true })
+      window.clearTimeout(preparing)
+      if (active) setState({ selection, error: true })
     }
     player.onerror = failed
+    const abort = new AbortController()
+    let restored: Song['solo'] | undefined
     player.oncanplay = () => {
-      if (active) setState({ id, audio: player })
+      window.clearTimeout(preparing)
+      if (active) setState({ selection, audio: player, restored })
     }
     void originalFile('backing:' + id)
-      .then((blob) => {
+      .then(async (blob) => {
         if (!active) return
         if (!blob) return failed()
+        if (song.legacyVoice) {
+          // 旧库若未保留原音频，继续使用原谱，不写回或覆盖曲库。
+          restored = await restoreScore(song, blob, abort.signal).catch(() => undefined)
+          if (!active) return
+        }
         url = URL.createObjectURL(blob)
         player.src = url
       })
       .catch(failed)
     return () => {
       active = false
+      window.clearTimeout(preparing)
+      abort.abort()
       player.pause()
       player.removeAttribute('src')
       player.load()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id])
+  }, [id, song, selection])
   useEffect(() => {
     if (state?.audio) volumeOf(state.audio, volume)
   }, [state, volume])
-  return state?.id === id && state ? state : { audio: undefined, error: false }
+  const current = state?.selection === selection ? state : undefined
+  return { ...current, preparing: !!current && !current.audio && !current.error }
 }

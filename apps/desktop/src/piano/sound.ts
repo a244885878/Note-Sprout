@@ -1,5 +1,6 @@
 import { frequency } from '@notesprout/music-theory'
 import { createRhythmSection } from '../band/voices'
+import { createLegato, type DemoTrack, type Release } from './legato'
 import { timbres, type Tone } from './timbres'
 
 export { toneLabels, type Tone } from './timbres'
@@ -9,6 +10,7 @@ export function createSynth(tone: Tone) {
   const output = context.createGain()
   output.connect(context.createDynamicsCompressor()).connect(context.destination)
   const playBand = createRhythmSection(context, output)
+  const legato = createLegato(context, output)
   const waves = new Map<Tone, PeriodicWave>()
   function wave(type: Tone) {
     let cached = waves.get(type)
@@ -23,7 +25,14 @@ export function createSynth(tone: Tone) {
     return cached
   }
 
-  function voice(midi: number, start: number, length: number, velocity: number, manual: boolean) {
+  function voice(
+    midi: number,
+    start: number,
+    length: number,
+    velocity: number,
+    manual: boolean,
+    ring?: number,
+  ) {
     const osc = context.createOscillator()
     const envelope = context.createGain()
     const gate = context.createGain()
@@ -72,6 +81,11 @@ export function createSynth(tone: Tone) {
       overtone.connect(tap).connect(envelope)
       nodes.push(overtone)
     }
+    // 分轨曲谱的键盘和拨弦音先自然衰减，松键后再收尾，避免短音过早消失。
+    if (ring && !sustain && length > ring) {
+      const decay = Math.max(0.08, 0.65 * Math.exp(-1.8 * ring))
+      envelope.gain.exponentialRampToValueAtTime(peak * decay, start + ring)
+    }
     envelope.gain.exponentialRampToValueAtTime(0.0001, end)
     if (tone === 'vibraphone') {
       // 颤音琴的共鸣管开合调制音量，音高不变。
@@ -112,6 +126,26 @@ export function createSynth(tone: Tone) {
     prune()
     scheduled.forEach((item) => item.replace())
   }
+  function schedule(start: number, create: () => Release): Release {
+    prune()
+    let release = create()
+    const item = {
+      start,
+      replace() {
+        release()
+        release = create()
+        cancel.retime = release.retime
+      },
+    }
+    if (start > context.currentTime) scheduled.add(item)
+    const cancel: Release = () => {
+      scheduled.delete(item)
+      release()
+    }
+    cancel.retime = release.retime
+    return cancel
+  }
+
   function play(
     midi: number,
     start: number,
@@ -119,33 +153,32 @@ export function createSynth(tone: Tone) {
     velocity: number,
     heldSeconds = length,
   ) {
-    prune()
-    function create() {
+    return schedule(start, () => {
       const { sustain, duration } = timbres[tone]
       // 管乐、弓弦等跟随谱面收音，敲击和拨弦保留自然余音。
       const seconds = sustain
         ? Math.max(0.1, heldSeconds + 0.03)
         : Math.min(duration ?? length, length)
       return voice(midi, start, seconds, velocity, false)
-    }
-    let release = create()
-    const item = {
-      start,
-      replace() {
-        release()
-        release = create()
-      },
-    }
-    if (start > context.currentTime) scheduled.add(item)
-    return () => {
-      scheduled.delete(item)
-      release()
-    }
+    })
   }
+
+  function playDemo(track: DemoTrack, index: number, start: number, offset = 0, speed = 1) {
+    return schedule(start, () => {
+      const { sustain, duration } = timbres[tone]
+      if (sustain && !duration) return legato(tone, wave(tone), track, index, start, offset, speed)
+      const note = track[index]!
+      const held = (note.seconds - offset) / speed
+      const strength = note.velocity * (1 - offset / note.seconds)
+      const length = Math.min(duration ?? Infinity, held + (sustain ? 0.06 : 0.26))
+      return voice(note.midi, start, length, strength, false, held)
+    })
+  }
+
   function playKey(midi: number, velocity = 80) {
     const { duration, sustain } = timbres[tone]
     const length = duration ?? (sustain ? 60 : 3)
     return voice(midi, context.currentTime, length, velocity, true)
   }
-  return { context, play, playKey, playBand, changeTone, volume: output.gain }
+  return { context, play, playDemo, playKey, playBand, changeTone, volume: output.gain }
 }

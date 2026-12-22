@@ -130,8 +130,25 @@ test.each([
   expect(html).toContain(stage)
   expect(html).toContain('取消读取')
   expect(html).toContain(file.name)
-  const bar = html.match(/<progress [^>]*>/)?.[0]
-  expect(bar).toContain('max="100"')
-  if (progress === undefined) expect(bar).not.toContain('value=')
-  else expect(bar).toContain('value="' + progress + '"')
+  if (progress === undefined) expect(html).not.toContain('role="progressbar"')
+  else {
+    expect(html).toContain('role="progressbar"')
+    expect(html).toContain('aria-valuemax="100"')
+    expect(html).toContain('aria-valuenow="' + progress + '"')
+  }
+})
+
+test('两处歌词入口都保留分行，兼容 GBK、UTF-16 和带 BOM 的 UTF-8', async () => {
+  const decode = (...bytes: number[]) => readWords(new File([Uint8Array.from(bytes)], '练习.LRC'))
+  expect(await decode(0xd6, 0xd0, 0xce, 0xc4)).toBe('中文')
+  expect(await decode(255, 254, 45, 78, 135, 101)).toBe('中文')
+  expect(await decode(254, 255, 78, 45, 101, 135)).toBe('中文')
+  expect(await decode(239, 187, 191, 10, 97, 13, 10, 98)).toBe('\na\nb')
+  const lrc = '[00:00]早安'
+  expect(
+    await decode(...Array.from(lrc).flatMap((c) => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])),
+  ).toBe(lrc)
+  await expect(decode(239, 187, 191)).rejects.toThrow('为空')
+  await expect(decode(255, 254, 65)).rejects.toThrow('另存')
+  await expect(decode(255, 1, 13, 2)).rejects.toThrow('另存')
 })

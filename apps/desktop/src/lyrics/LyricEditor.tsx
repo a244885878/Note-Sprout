@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
-import { Button, Input, Modal } from 'antd'
+import { Alert, Button, Input, Modal, Tooltip } from 'antd'
 import { EditOutlined, LinkOutlined } from '@ant-design/icons'
 import type { Song } from '../library/catalog'
 import { parseLines } from './timeline'
-import { readWords, lyricFiles } from '../importer/read'
+import { readWords } from '../importer/read'
 import { embeddedText, measureWords, savedText } from './source'
 import ImportLyrics from './ImportLyrics'
 
@@ -22,12 +22,13 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
     initial: raw,
     defaults: embeddedText(song),
   }))
+  const [open, setOpen] = useState(true)
+  const dismiss = () => setOpen(false)
   const [text, setText] = useState(initial || defaults)
   const bars = measureWords(song, text)
   const numbers = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const file = useRef<HTMLInputElement>(null)
 
   async function load(selected: File) {
     setLoading(true)
@@ -51,7 +52,7 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
       setError(reason instanceof Error ? reason.message : '请检查歌词。')
       return
     }
-    if (text === (initial || defaults)) return close()
+    if (text === (initial || defaults)) return dismiss()
     void store(savedText(song, text))
   }
   async function store(value: string) {
@@ -59,7 +60,7 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
     setLoading(true)
     try {
       await saveDraft(value)
-      close()
+      dismiss()
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : '浏览器无法保存，请检查本地存储权限或可用空间。',
@@ -69,9 +70,11 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
   }
   return (
     <Modal
-      open
-      onCancel={loading ? undefined : close}
+      open={open}
+      afterClose={close}
+      onCancel={loading ? undefined : dismiss}
       closable={!loading}
+      keyboard={!loading}
       centered
       width="min(48rem, 94vw)"
       mask={{ closable: false }}
@@ -79,7 +82,9 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
         <div className="collection-heading">
           <EditOutlined aria-hidden="true" />
           同步歌词
-          <small title={song.title}>《{song.title}》</small>
+          <Tooltip title={song.title}>
+            <small>《{song.title}》</small>
+          </Tooltip>
         </div>
       }
       className="music-dialog lyric-editor"
@@ -95,7 +100,7 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
             {defaults ? '恢复默认' : '清除歌词'}
           </Button>
         ),
-        <Button key="cancel" disabled={loading} onClick={close}>
+        <Button key="cancel" disabled={loading} onClick={dismiss}>
           取消
         </Button>,
         <Button key="save" type="primary" onClick={submit} disabled={loading}>
@@ -104,18 +109,7 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
       ]}
     >
       <div className="lyric-tools">
-        <input
-          type="file"
-          ref={file}
-          hidden
-          accept={lyricFiles}
-          onChange={(e) => {
-            const selected = e.target.files?.[0]
-            e.target.value = ''
-            if (selected) void load(selected)
-          }}
-        />
-        <ImportLyrics disabled={loading} onClick={() => file.current?.click()} />
+        <ImportLyrics disabled={loading} onFile={load} />
         {song.lyricPage && (
           <a href={song.lyricPage} target="_blank" rel="noopener noreferrer">
             <LinkOutlined /> 在 JOOX 查看歌词
@@ -175,7 +169,7 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
         />
       </div>
       {error ? (
-        <p role="alert">{error}</p>
+        <Alert type="error" title={error} showIcon />
       ) : (
         <p className="lyric-notice">仅供个人学习，修改只保存在当前浏览器。</p>
       )}

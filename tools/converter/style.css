@@ -196,9 +196,7 @@ section {
   font-size: 0.87rem;
   white-space: nowrap;
 }
-.recording:has(audio[hidden]) {
-  display: none;
-}
+
 .recording #original {
   min-width: 0;
   margin: 0;
@@ -240,25 +238,6 @@ section {
   min-width: 2rem;
   font-variant-numeric: tabular-nums;
 }
-#play:before {
-  content: '';
-  display: inline-block;
-  width: 0.55em;
-  height: 0.68em;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-  background: currentColor;
-  margin-right: 0.55rem;
-}
-button {
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
-}
-input[readonly] {
-  background: #f4f3eb;
-  color: #536555;
-}
-
 p,
 footer,
 #summary {
@@ -289,54 +268,117 @@ footer {
   margin-left: 0.9rem;
   cursor: pointer;
 }
-.focus select {
-  background: #fffefbf2;
+.focus .ant-select {
+  width: 9rem;
   color: var(--accent);
   font-weight: 600;
+}
+#converter:has(#editor) + #start {
+  display: none;
+}
+#converter .ant-btn {
+  font-weight: 550;
+}
+#converter .ant-btn-default:not(:disabled) {
+  color: var(--accent);
+}
+#converter .ant-input-number {
+  width: 100%;
+}
+.bar .ant-input-number {
+  max-width: 5.4rem;
+}
+.bar .ant-select {
+  width: 6rem;
+}
+.adjust .ant-select {
+  width: 8rem;
+}
+.adjust .ant-slider {
+  width: min(30vw, 10rem);
+}
+#converter .bar label,
+.adjust .velocity-field {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+#converter .ant-form {
+  font: inherit;
+}
+#converter .ant-form-item {
+  margin: 0;
+}
+#converter .ant-form-item-label {
+  padding: 0 0 0.3rem;
+}
+#converter .ant-form-item-label label {
+  color: #455c49;
+}
+#converter .controls .ant-form-item {
+  flex: 2 1 10rem;
+  min-width: 0;
+}
+#converter .controls .ant-form-item:nth-child(3) {
+  flex: 1 0 8rem;
+}
+#notes .ant-btn {
+  height: auto;
+  gap: 0.4rem;
+}
+#drop {
+  overflow-wrap: anywhere;
+}
+#drop .upload-actions {
+  max-width: 100%;
+}
+#converter .bar,
+.adjust {
+  row-gap: 0.85rem;
+}
+#converter .heading,
+#converter .bar,
+#converter .adjust {
+  color: #34483e;
+}
+#converter .ant-upload-wrapper {
+  display: inline-block;
+  width: auto;
+}
+#converter p {
+  margin: 0.52rem 0;
+}
+#converter .save p {
+  margin-right: auto;
+}
+#converter #result:empty,
+#converter #status:empty {
+  display: none;
+}
+#converter .focus {
+  padding: 0 0.2rem;
+  border-radius: 10px;
+}
+#converter .focus label {
+  font-weight: 550;
+}
+#converter .ant-btn:focus-visible {
+  outline-offset: 2px;
+}
+#converter .file-note {
+  flex-shrink: 0;
+}
+@media (max-width: 480px) {
+  #converter .focus {
+    margin: 0;
+  }
+  .adjust .ant-slider {
+    width: 30vw;
+  }
 }
 footer {
   text-align: center;
   padding: 0.8rem 0 2rem;
-}
-button,
-input,
-select {
-  font: inherit;
-  color: inherit;
-  border-radius: 0.6rem;
-  min-height: 2.65rem;
-  border: 1px solid #d6d9cc;
-  background: #fff;
-  padding: 0.48rem 0.9rem;
-  max-width: 100%;
-  min-width: 0;
-}
-button {
-  cursor: pointer;
-  font-weight: 550;
-  color: var(--accent);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button:enabled:hover {
-  border-color: var(--accent);
-  background: #f2f6eb;
-}
-button:focus-visible,
-input:focus-visible,
-select:focus-visible {
-  outline: 3px solid #d99b49;
-}
-button.primary {
-  color: white;
-  background: var(--accent);
-  border-color: var(--accent);
-  padding-inline: 1.35rem;
-}
-button.primary:enabled:hover {
-  background: #28503a;
 }
 #status,
 #result {
@@ -369,27 +411,10 @@ label {
   font-size: 0.9rem;
   color: #515f55;
 }
-.controls label {
-  flex: 2 1 10rem;
-  min-width: 0;
-}
-.controls label:nth-child(3) {
-  flex: 1 0 7rem;
-}
-.controls input,
-.controls select,
-#lyric {
-  display: block;
-  width: 100%;
-  margin-top: 0.28rem;
-}
 .controls {
   margin: 1rem 0 1.5rem;
 }
-#bar {
-  width: 4.6rem;
-  padding: 0.4rem;
-}
+
 .bar label:nth-child(4) {
   margin-left: auto;
 }
@@ -434,10 +459,7 @@ label {
   align-items: center;
   gap: 0.65rem;
 }
-input[type='range'] {
-  padding: 0;
-  accent-color: var(--accent);
-}
+
 .save {
   border-top: 1px solid var(--line);
   padding-top: 1.2rem;
@@ -476,9 +498,7 @@ input[type='range'] {
   #drop[data-loaded] {
     padding: 1.15rem;
   }
-  .adjust #velocity {
-    max-width: 30vw;
-  }
+
   #drop .intro,
   #modeTip {
     text-wrap: pretty;

@@ -1,10 +1,7 @@
 .case {
   display: flex;
   flex: 1;
-  padding: 0 0.5rem 0.55rem;
-  background: #e4dfd4;
-  border-radius: 0 0 0.8rem 0.8rem;
-  box-shadow: 0 0.18rem 0.28rem #423b2e18;
+  padding: 0 clamp(0.5rem, 1.66vw, 2rem) 0.88rem;
 }
 .keyboard {
   display: grid;
@@ -23,11 +20,13 @@
   position: relative;
   isolation: isolate;
   min-height: 10rem;
-  background: #88867e;
+  background: #878776;
   border-radius: 0.25rem;
   box-shadow:
-    0 -1px #938d80,
-    0 1px #b3ac9d;
+    0 -3px #aa674a,
+    0 -5px #1c2b25,
+    0 3px 7px #0d191675,
+    0 0 0 3px #15261f;
 }
 .key-row::after {
   content: '';
@@ -35,8 +34,8 @@
   top: 0;
   left: 0;
   right: 0;
-  border-top: 0.2rem solid #a79f91;
-  box-shadow: 0 0.16rem 0.34rem #37312445;
+  height: 1.5rem;
+  background: linear-gradient(#231f1360, transparent);
   z-index: 2;
   pointer-events: none;
 }
@@ -61,49 +60,43 @@
 }
 .natural {
   flex: 1;
-  margin-inline: 0.5px;
+  margin-inline: min(0.06vw, 0.9px);
   border-radius: 0 0 0.2rem 0.2rem;
-  background: linear-gradient(#e8e5de, #fffefb 12%, white 78%, #fdfbf6);
+  background: linear-gradient(#edeae0, #f9f7ee 12%, #fffef9 63%, #f5f3ea);
   box-shadow:
-    inset 0 -0.31rem #ddd9ce,
-    inset 0 -0.4rem #f3f0e7,
+    inset 0 -0.38rem #d3cebf,
+    inset 0 -0.52rem #fffefa,
     inset 0 0 0.16rem #4b412f26;
 }
 .accidental {
   z-index: 1;
   position: absolute;
   transform: translateX(-50%);
-  height: 60%;
+  height: 61.5%;
   width: calc(62% / var(--white-keys));
-  background: linear-gradient(
-    to right,
-    #181919 0%,
-    #555650 9%,
-    #2d3231 18%,
-    #272d2c 82%,
-    #131615 99%
-  );
+  background: linear-gradient(to right, #111612, #2b312c 12%, #252a26 82%, #161a18);
   color: white;
   border-radius: 0 0 0.16rem 0.16rem;
   box-shadow:
-    inset 0 -0.45rem #181b1a,
-    inset 0 -0.53rem #6f716a,
-    0 0.18rem 0.2rem #33332740;
+    inset 0 -0.56rem #181b1a,
+    inset 0 -0.63rem #76796d,
+    0 0.22rem 0.32rem #19191085;
 }
 .note-name {
   position: absolute;
   bottom: 0.72rem;
-  color: #707167;
+  color: #606b61;
   font:
     500 clamp(9px, 0.77vw, 0.85rem)/1 Arial,
     sans-serif;
 }
 .keycap {
   position: absolute;
-  bottom: 17%;
+  bottom: max(1.6rem, 17%);
   color: #404e44;
   font:
-    600 0.92rem/1 ui-monospace,
+    600 0.92rem/1 Menlo,
+    ui-monospace,
     'SFMono-Regular',
     Consolas,
     monospace;
@@ -113,21 +106,74 @@
   color: inherit;
   font-size: 0.8rem;
 }
+
+.keyboard[data-focus='true'] .keycap {
+  font-size: 1.18rem;
+}
+.keyboard[data-focus='true'] .accidental .keycap {
+  font-size: 0.97rem;
+  bottom: 1.3rem;
+  font-weight: 500;
+}
+.keyboard[data-focus='true'] .note-name {
+  font-size: 0.8rem;
+  bottom: 0.86rem;
+}
+.key[data-next] {
+  background: linear-gradient(#cedfc5, #f6f9ee 18%, #c3ddb3 94%);
+  box-shadow:
+    inset 0 -0.38rem #98b28d,
+    inset 0 -0.5rem #e1eccc;
+}
+.key[data-next] span {
+  color: #305941;
+}
+.accidental[data-next] {
+  background: linear-gradient(#263c31, #456c55);
+  box-shadow:
+    inset 0 -0.55rem #274332,
+    0 0.2rem 0.28rem #292e2380;
+}
+.accidental[data-next] span {
+  color: #fff;
+}
 .key[aria-current]::after {
   content: '';
   position: absolute;
-  bottom: 32%;
+  bottom: 30%;
   border-inline: 0.32rem solid transparent;
-  border-top: 0.4rem solid var(--apricot);
+  border-top: 0.4rem solid #fff4e9;
 }
-.natural[aria-current] {
-  background: linear-gradient(#ffefce, #ffc47e);
+.accidental[aria-current]::after {
+  bottom: 55%;
+}
+.key[aria-current] {
+  background: linear-gradient(#ffefc2, #ffd68e 30%, #c97533 54%, #ae4d20 83%);
   box-shadow:
-    inset 0 -0.32rem #d99755,
-    inset 0 0 0 1px #c98945;
+    inset 0 -0.38rem #883814,
+    inset 0 -0.48rem #efad78,
+    inset 0 0 6px #a3571a8a;
 }
-.natural[aria-current] span {
-  color: #743914;
+.accidental[aria-current] {
+  background: linear-gradient(#9c5528, #cd7736 48%, #96481f);
+  box-shadow:
+    inset 0 -0.55rem #773914,
+    0 0.2rem 0.35rem #4c231585;
+}
+.key[aria-current] span {
+  color: #fff;
+}
+@media (max-height: 780px) {
+  .key-row {
+    min-height: 9rem;
+  }
+  .keyboard[data-focus='true'] .natural .keycap {
+    font-size: 1rem;
+  }
+  .keyboard[data-focus='true'] .note-name {
+    bottom: 0.67rem;
+    font-size: 0.75rem;
+  }
 }
 @media (hover: hover) {
   .natural:hover:not([aria-current]) {
@@ -165,7 +211,7 @@
   bottom: 0.56rem;
 }
 .keyboard[data-split='true'] .natural[aria-current]::after {
-  bottom: 32%;
+  bottom: 33%;
 }
 @media (max-width: 1100px) {
   .keyboard[data-split='false'] .accidental .keycap {
@@ -173,6 +219,31 @@
   }
   .keyboard[data-split='false'] .note-name {
     font-size: 8px;
+  }
+}
+@media (max-width: 620px) {
+  .keyboard .note-name,
+  .keyboard[data-focus='true'] .note-name {
+    font-size: 8px;
+  }
+  .keyboard .keycap,
+  .keyboard[data-focus='true'] .keycap {
+    font-size: 0.77rem;
+  }
+  .keyboard .accidental .keycap,
+  .keyboard[data-focus='true'] .accidental .keycap {
+    font-size: 0.6rem;
+  }
+  .keyboard:not([data-focus='true'])[data-split='false'] .key-row {
+    min-width: 38rem;
+  }
+  .keyboard:not([data-focus='true'])[data-split='false'] {
+    overflow-x: auto;
+    min-width: 0;
+    touch-action: pan-x;
+  }
+  .keyboard:not([data-focus='true'])[data-split='false'] .key {
+    touch-action: pan-x;
   }
 }
 @media (prefers-reduced-motion: reduce) {

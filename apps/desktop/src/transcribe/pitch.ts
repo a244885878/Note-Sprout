@@ -7,7 +7,11 @@ const frame = width + maxLag
 export type Onset = { midi: number; start: number; end: number }
 
 // YIN 的累计均值归一化差分。找第一个足够稳定的周期，并在谷底作亚采样插值。
-function pitchAt(pcm: Float32Array, start: number) {
+export function pitchAt(pcm: Float32Array, start: number, vocal = false) {
+  if (pcm.length < frame) return 0
+  start = Math.min(pcm.length - frame, Math.max(0, start))
+  let candidate = 0,
+    quality = 0.34
   let sum = 0
   let prior = Infinity
   let current = Infinity
@@ -21,18 +25,26 @@ function pitchAt(pcm: Float32Array, start: number) {
     }
     sum += difference
     const right = sum ? (difference * lag) / sum : 1
-    if (lag >= 5 && middle < 0.23 && left > middle && middle <= right) {
+    if (
+      lag >= (vocal ? 8 : 5) &&
+      middle < (vocal ? quality : 0.23) &&
+      left > middle &&
+      middle <= right
+    ) {
       const curvature = 2 * (2 * current - prior - difference)
       const shift = curvature ? (difference - prior) / curvature : 0
       const period = lag - 1 + Math.max(-0.5, Math.min(0.5, shift))
-      return 69 + 12 * Math.log2(analysisRate / (period * 440))
+      candidate = 69 + 12 * Math.log2(analysisRate / (period * 440))
+      if (!vocal || middle < 0.1) return candidate
+      // 人声基频弱时，只有更长周期明显优于首个谷值才改判。
+      quality = Math.min(middle * 0.45, middle - 0.09)
     }
     prior = current
     current = difference
     left = middle
     middle = right
   }
-  return 0
+  return candidate
 }
 
 // 自动模式只对单音证据充分的录音省去分轨。分散取样，避免用一段独奏前奏代表整首歌。
@@ -92,12 +104,12 @@ function levels(pcm: Float32Array) {
   return { rms, floor: Math.max(0.0003, peak * 0.015) }
 }
 
-export function detectNotes(pcm: Float32Array, voice = false) {
+export function detectNotes(pcm: Float32Array) {
   if (pcm.length < frame) return []
   const { rms, floor } = levels(pcm)
   const keys = new Uint8Array(rms.length)
   for (let i = 0; i < keys.length; i++) {
-    if (rms[i]! < floor * (voice ? 3 : 1)) continue
+    if (rms[i]! < floor) continue
     const start = Math.max(0, Math.min(i * hop - 60, pcm.length - frame))
     const midi = pitchAt(pcm, start)
     // 长音和轻微颤音允许小幅漂移，新起音仍按最近的半音计算。
@@ -119,7 +131,7 @@ export function detectNotes(pcm: Float32Array, voice = false) {
       rms[i + 1]! > 1.55 * rms[i - 1]! &&
       rms[i - 2]! > 1.35 * rms[i - 1]!
     if (keys[i] === keys[begin] && !attack) continue
-    if (keys[begin] && i - begin >= (voice ? 3 : 4)) {
+    if (keys[begin] && i - begin >= 4) {
       const start = (begin * hop) / analysisRate
       const end = Math.min(i * hop, pcm.length) / analysisRate
       const midi = keys[begin]!

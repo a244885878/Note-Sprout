@@ -1,3 +1,4 @@
+import { recommendScore } from '../piano/recommendation'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { CustomerServiceOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
@@ -28,7 +29,8 @@ export default function Preview({ song }: { song: Song }) {
     setFailed(false)
     let context: AudioContext | undefined
     try {
-      const player = createSynth('piano')
+      const { tone, register } = recommendScore(song.solo)
+      const player = createSynth(tone)
       context = player.context
       playing.current = context
       setActive(true)
@@ -36,14 +38,21 @@ export default function Preview({ song }: { song: Song }) {
       if (playing.current !== player.context) return
       const anchor = player.context.currentTime + 0.025
       player.volume.value = volume
-      const offset = song.solo.notes.find((n) => !n.rest)?.start ?? 0
-      for (const note of song.solo.notes) {
-        if (note.rest) continue
-        const start = (note.start - offset) * song.solo.eighth
+      const { demo, notes, eighth, totalSlots } = song.solo
+      const track =
+        demo ??
+        notes
+          .filter((n) => !n.rest)
+          .map((n) => ({ ...n, midi: n.key.midi + 12 * register, start: n.start * eighth }))
+      const offset = track[0]?.start ?? 0
+      for (const [index, note] of track.entries()) {
+        const start = note.start - offset
         if (start >= 12) break
-        player.play(note.key.midi, anchor + start, note.seconds + 0.65, note.velocity, note.seconds)
+        if (demo) player.playDemo(demo, index, anchor + start)
+        else
+          player.play(note.midi, anchor + start, note.seconds + 0.65, note.velocity, note.seconds)
       }
-      const length = Math.min(12, (song.solo.totalSlots - offset) * song.solo.eighth)
+      const length = Math.min(12, totalSlots * eighth - offset)
       setTimeout(
         () => {
           if (playing.current === player.context) stop()

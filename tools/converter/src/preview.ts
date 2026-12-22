@@ -1,3 +1,5 @@
+import { demoTrack } from '../../../apps/desktop/src/library/phrasing'
+import { recommend } from '../../../apps/desktop/src/piano/recommendation'
 import { createSynth } from '../../../apps/desktop/src/piano/sound'
 import { voicings } from '../../../apps/desktop/src/library/arrangement'
 import type { Draft } from './score'
@@ -27,7 +29,8 @@ export async function play(
   single = false,
 ) {
   stop()
-  const player = createSynth('piano')
+  const track = draft.phrasing && !single ? demoTrack(draft.phrasing, draft.expression) : undefined
+  const player = createSynth(track ? recommend(track, false, true).tone : 'piano')
   synth = player
   player.volume.value = 0.55
   await player.context.resume()
@@ -40,7 +43,8 @@ export async function play(
     await backing.play()
     if (synth !== player) return
   }
-  const origin = player.context.currentTime + 0.05
+  const origin = player.context.currentTime + (backing && !single ? 0 : 0.05)
+  let event = 0
   let next = start,
     shown = -1
   // 只排程接下来的少量音符，长曲和停止试听时均保持响应。
@@ -55,6 +59,15 @@ export async function play(
       shown = cursor
       show(cursor)
     }
+    while (track && event < track.length) {
+      const item = track[event]!
+      const at = item.start - start * step
+      if (at >= now + 0.18) break
+      const offset = Math.max(0, now - at)
+      if (item.seconds - offset > 0.01)
+        player.playDemo(track, event, origin + Math.max(at, now), offset)
+      event++
+    }
     while (next < end && (next - start) * step < now + 0.18) {
       const bar = draft.bars[Math.floor(next / 8)]!
       const slot = next % 8
@@ -64,7 +77,7 @@ export async function play(
         for (const midi of keys) player.play(midi, at, step * 3.8, 31)
       }
       const note = bar.slots[slot]
-      if (note?.midi) {
+      if (!track && note?.midi) {
         let length = 1
         while (slot + length < 8 && !bar.slots[slot + length]) length++
         player.play(note.midi, at, single ? 0.75 : length * step + 0.1, note.velocity)

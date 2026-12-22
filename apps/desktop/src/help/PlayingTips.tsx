@@ -123,7 +123,7 @@ export function PlayingTip({ pressedKeys }: { pressedKeys: string[] }) {
         <dt>选起点</dt>
         <dd>点音符选起点，点「回到开头」重置。</dd>
         <dt>跟谱练习</dt>
-        <dd>按住亮键，进度条满就松手。弹错可重试。</dd>
+        <dd>按住亮键，进度条满就松手。单排练习时，点「双排」旁的展开按钮可查看全部 88 键。</dd>
         <dt>正式演奏</dt>
         <dd>倒数四拍后开始，弹错或漏弹都能继续。</dd>
       </dl>

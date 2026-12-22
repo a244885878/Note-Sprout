@@ -1,3 +1,6 @@
+.playing-tip:has(.playing-help) {
+  padding-inline: 0.75rem;
+}
 .playing-tip .tip-panel {
   background: var(--paper);
   color: #50594f;

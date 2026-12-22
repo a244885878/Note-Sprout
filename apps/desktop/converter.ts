@@ -14,12 +14,19 @@ const read = (name: string) => readFileSync(join(tool, name), 'utf8')
 async function standalone(local: boolean) {
   const result = await build({
     configFile: false,
+    // 开发服务器内也打包生产版 React，保持 JSX 调用与运行时一致。
+    oxc: { jsx: { development: false } },
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     publicDir: false,
     logLevel: 'error',
     build: {
       write: false,
       target: 'es2022',
-      lib: { entry: join(tool, 'src/main.ts'), name: 'NoteSproutConverter', formats: ['iife'] },
+      lib: {
+        entry: join(root, 'apps/desktop/src/converter/main.tsx'),
+        name: 'NoteSproutConverter',
+        formats: ['iife'],
+      },
     },
   })
   const bundle = Array.isArray(result) ? result[0] : result

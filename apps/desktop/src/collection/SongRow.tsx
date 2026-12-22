@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef, useState } from 'react'
-import { Button, Popconfirm, Tag } from 'antd'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Button, Popconfirm, Tag, Tooltip } from 'antd'
 import {
   CheckOutlined,
   DeleteOutlined,
@@ -9,12 +9,21 @@ import {
 } from '@ant-design/icons'
 import { originalFile } from './cache'
 import { useCollection, lyricLabel, PreviewVolume, type Entry } from './context'
-import LyricEditor from '../lyrics/LyricEditor'
 
 function Original({ id }: { id: string }) {
   const [url, setUrl] = useState<string>()
   const volume = useContext(PreviewVolume)
   const player = useRef<HTMLAudioElement>(null)
+  useLayoutEffect(() => {
+    const audio = player.current
+    if (!audio || !url) return
+    audio.src = url
+    return () => {
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+    }
+  }, [url])
   useEffect(() => {
     if (player.current) {
       player.current.volume = volume
@@ -40,7 +49,7 @@ function Original({ id }: { id: string }) {
     }
   }, [id])
   return url ? (
-    <audio ref={player} controls src={url} aria-label="原音频" />
+    <audio ref={player} controls aria-label="原音频" />
   ) : (
     <small>{url === '' ? '无法读取原音频' : '正在读取原音频…'}</small>
   )
@@ -49,20 +58,26 @@ function Original({ id }: { id: string }) {
 export default function SongRow({
   entry,
   selected,
+  listening,
+  toggleOriginal,
   choose,
+  edit,
 }: {
   entry: Entry
   selected: boolean
+  listening: boolean
+  toggleOriginal: () => void
   choose: () => void
+  edit: () => void
 }) {
-  const { song, raw, data } = entry
-  const { remove, saveWords, ready } = useCollection()
-  const [editing, setEditing] = useState(false)
-  const [listening, listen] = useState(false)
+  const { song, data } = entry
+  const { remove, ready } = useCollection()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const original = song.source === 'original'
   const label = lyricLabel(entry)
+  const title = useRef<HTMLElement>(null)
+  const [showTitle, setShowTitle] = useState(false)
   async function deleteSong() {
     setSaving(true)
     setError('')
@@ -77,9 +92,9 @@ export default function SongRow({
   return (
     <div className="song-entry" data-current={selected}>
       <div className="shelf-row">
-        <button
+        <Button
           className="row-title"
-          type="button"
+          type="text"
           aria-label={'选择曲目 ' + song.title}
           onClick={choose}
         >
@@ -88,7 +103,16 @@ export default function SongRow({
           </span>
           <span className="row-main">
             <span>
-              <strong title={song.title}>{song.title}</strong>
+              <Tooltip
+                title={song.title}
+                open={showTitle}
+                onOpenChange={(open) => {
+                  const text = title.current
+                  setShowTitle(open && !!text && text.scrollWidth > text.clientWidth)
+                }}
+              >
+                <strong ref={title}>{song.title}</strong>
+              </Tooltip>
               <Tag variant="filled" className={original ? 'original-tag' : 'external-tag'}>
                 {original ? '原创' : '第三方'}
               </Tag>
@@ -98,7 +122,7 @@ export default function SongRow({
               {song.draft ? '· 简化谱' : ''}
             </small>
           </span>
-        </button>
+        </Button>
         <span className="row-stats">
           {song.solo.bpm} BPM<small>{song.solo.measures.length} 小节</small>
         </span>
@@ -110,7 +134,7 @@ export default function SongRow({
             song.title + '，' + label + '，' + (label === '无歌词' ? '添加歌词' : '编辑歌词')
           }
           disabled={!ready}
-          onClick={() => setEditing(true)}
+          onClick={edit}
         >
           {label}
           <EditOutlined aria-hidden="true" />
@@ -150,7 +174,8 @@ export default function SongRow({
             type="link"
             size="small"
             icon={<SoundOutlined aria-hidden="true" />}
-            onClick={() => listen((v) => !v)}
+            aria-expanded={listening}
+            onClick={toggleOriginal}
           >
             {listening ? '收起原音' : '试听原音'}
           </Button>
@@ -158,14 +183,6 @@ export default function SongRow({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-      {editing && (
-        <LyricEditor
-          raw={raw}
-          song={song}
-          save={(value) => saveWords(entry, value)}
-          close={() => setEditing(false)}
-        />
-      )}
     </div>
   )
 }

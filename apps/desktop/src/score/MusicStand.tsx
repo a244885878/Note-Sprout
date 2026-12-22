@@ -1,5 +1,5 @@
-import { LeftOutlined, RightOutlined, RollbackOutlined } from '@ant-design/icons'
-import { Button, Card, Flex } from 'antd'
+import { LeftOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
+import { Button, Flex, Tooltip } from 'antd'
 import type { Session } from '@/piano/session'
 import SongControls, { type Controls, type Selection } from './SongControls'
 import Guide from './Guide'
@@ -35,6 +35,17 @@ export default function MusicStand({
   const index = reviewing ? notes.length - 1 : (current ?? 0)
   const { page, first, total } = pageFor(index, perPage)
   const bar = song.harmony?.[notes[index]!.measure]
+  const paused = (session.mode === 'perform' || session.mode === 'demo') && session.paused
+  const label = paused
+    ? '已暂停'
+    : bar?.section ||
+      {
+        idle: current === undefined ? '全曲' : '已选起点',
+        practice: '练习中',
+        perform: '演奏中',
+        demo: '示范中',
+        complete: '全曲',
+      }[session.mode]
   const canReset = reviewing || (session.mode === 'idle' && current !== undefined)
   function turn(delta: number) {
     const start = measures[first + delta * perPage]?.[0]
@@ -43,69 +54,108 @@ export default function MusicStand({
 
   return (
     <section className="sheet" aria-labelledby="piece-name">
-      <Card variant="borderless" className="piece">
+      <div className="piece">
         <WindowScene />
         <SongControls selection={selection} session={session} controls={controls} />
-      </Card>
-      <Flex className="reading" justify="flex-end" align="center">
-        {bar && <span className="section-name">{bar.section}</span>}
-        <div role="status" className="cue">
-          <Guide
+      </div>
+      <div className="paper">
+        <Flex className="reading" justify="flex-end" align="center">
+          <div className="tracker">
+            <div className="measure-info">
+              <div>
+                <b>
+                  <span className="beats" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  {label}
+                </b>
+                <span>
+                  第 {notes[index]!.measure + 1} / {measures.length} 小节
+                </span>
+              </div>
+              <div
+                className="measure-line"
+                style={{ backgroundSize: 100 / Math.min(16, measures.length) + '% 100%' }}
+              >
+                <i
+                  style={{
+                    width:
+                      100 * (complete && reviewing ? 1 : notes[index]!.start / score.totalSlots) +
+                      '%',
+                  }}
+                />
+              </div>
+            </div>
+            {(canReset || session.mode === 'practice') && (
+              <Button
+                className="rewind"
+                aria-label={session.mode === 'practice' ? '从头练习' : '回到开头'}
+                type="text"
+                icon={<ReloadOutlined />}
+                onClick={() =>
+                  session.mode === 'practice' ? controls.restart('practice') : browse()
+                }
+              >
+                {session.mode === 'practice' ? '从头练习' : '回到开头'}
+              </Button>
+            )}
+          </div>
+          <div role="status" className="cue">
+            <Guide
+              suggestion={controls.suggestion}
+              preparing={controls.preparing}
+              backingError={controls.backingError}
+              score={score}
+              arrangement={arrangement}
+              speed={controls.speed}
+              session={session}
+              hints={hints}
+            />
+          </div>
+          <nav aria-label="谱面翻页">
+            <Tooltip title="上一页">
+              <Button
+                type="text"
+                aria-label="上一页"
+                icon={<LeftOutlined />}
+                disabled={playing || page === 0}
+                onClick={() => turn(-1)}
+              />
+            </Tooltip>
+            <span className="page-number">
+              {page + 1} / {total} 页
+            </span>
+            <Tooltip title="下一页">
+              <Button
+                type="text"
+                aria-label="下一页"
+                icon={<RightOutlined />}
+                disabled={playing || page + 1 === total}
+                onClick={() => turn(1)}
+              />
+            </Tooltip>
+          </nav>
+        </Flex>
+        <div className="notation">
+          <Score
             score={score}
-            arrangement={arrangement}
+            title={song.title}
+            chords={arrangement === 'vocal' ? song.harmony : undefined}
+            current={current}
             speed={controls.speed}
-            session={session}
             hints={hints}
+            first={first}
+            perPage={perPage}
+            browse={playing ? undefined : browse}
           />
         </div>
-        <nav aria-label="谱面翻页">
-          {canReset && (
-            <Button
-              className="rewind"
-              aria-label="回到开头"
-              type="link"
-              icon={<RollbackOutlined />}
-              onClick={() => browse()}
-            >
-              <span>
-                <span className="rewind-prefix">回到</span>开头
-              </span>
-            </Button>
-          )}
-          <Button
-            type="text"
-            aria-label="上一页"
-            icon={<LeftOutlined />}
-            disabled={playing || page === 0}
-            onClick={() => turn(-1)}
-          />
-          <span className="page-number">
-            {page + 1} / {total} 页
-          </span>
-          <Button
-            type="text"
-            aria-label="下一页"
-            icon={<RightOutlined />}
-            disabled={playing || page + 1 === total}
-            onClick={() => turn(1)}
-          />
-        </nav>
-      </Flex>
-      <div className="notation">
-        <Score
-          score={score}
-          title={song.title}
-          chords={arrangement === 'vocal' ? song.harmony : undefined}
-          current={current}
-          speed={controls.speed}
-          hints={hints}
-          first={first}
-          perPage={perPage}
-          browse={playing ? undefined : browse}
-        />
-      </div>
 
-      <Lyrics key={song.title} selection={selection} session={session} index={index} />
+        <Lyrics key={song.title} selection={selection} session={session} index={index} />
+      </div>
     </section>
   )
 }

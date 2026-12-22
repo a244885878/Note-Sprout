@@ -1,4 +1,7 @@
-import { analysisRate, detectNotes, type Onset } from './pitch'
+import { contour } from './contour'
+import { vocalLine } from './vocals'
+import type { Phrasing } from '../library/phrasing'
+import { analysisRate } from './pitch'
 import { pulse } from './pulse'
 import { harmonyAt } from './harmony'
 import type { Chord } from '../library/arrangement'
@@ -9,25 +12,46 @@ export type Stems = {
   harmony: Float32Array
 }
 
-export function vocalScore({ voice, rhythm, bass, harmony }: Stems) {
-  const notes = detectNotes(voice, true).filter((n) => n.midi >= 36 && n.midi <= 88)
+export function sing(voice: Float32Array) {
+  const { notes: onsets, pitch, levels } = vocalLine(voice)
+  const expression: ReturnType<typeof contour>[] = []
+  const notes = onsets.map((note) => {
+    const start = Math.round(note.start * analysisRate),
+      end = Math.round(note.end * analysisRate)
+    let energy = 0
+    for (let k = start; k < end; k++) energy += voice[k]! ** 2
+    const rms = Math.sqrt(energy / (end - start))
+    expression.push(contour(note, pitch, levels, rms))
+    return { ...note, velocity: Math.min(112, Math.round(43 + 115 * Math.sqrt(rms))) }
+  })
   if (!notes.length) throw new Error('没有找到清晰的人声，请选择独奏模式或更换文件。')
+  // 谱面保持八分音符精度，示范另存原唱的毫秒时间，含切分、弱起及跨小节长音。
+  const phrasing: Phrasing = notes.map((n) => [
+    Math.round(n.start * 1000),
+    Math.round(n.end * 1000),
+    n.midi,
+    n.velocity,
+  ])
+  return { notes, phrasing, expression }
+}
+export function vocalScore({ voice, rhythm, bass, harmony }: Stems) {
+  const { notes, phrasing, expression } = sing(voice)
   const bpm = pulse(rhythm) || pulse(voice) || 100
   const step = 30 / bpm
   const count = Math.ceil(voice.length / analysisRate / (8 * step))
   const bars = []
-  let prior: Onset | undefined,
+  let prior: (typeof notes)[number] | undefined,
     last: Chord = 'C',
     head = 0
   for (let i = 0; i < count; i++) {
     const pitches: (number | null)[] = [],
       strengths: number[] = []
-    const left = harmonyAt(bass, harmony, i * 8 * step, (i * 8 + 4) * step, last)
+    const left: Chord = harmonyAt(bass, harmony, i * 8 * step, (i * 8 + 4) * step, last)
     last = harmonyAt(bass, harmony, (i * 8 + 4) * step, (i * 8 + 8) * step, left)
     for (let j = 0; j < 8; j++) {
       const time = (i * 8 + j) * step
       while (head < notes.length && notes[head]!.end <= time) head++
-      let winner: Onset | undefined,
+      let winner: (typeof notes)[number] | undefined,
         best = Math.min(0.047, step * 0.2)
       for (let k = head; k < notes.length && notes[k]!.start < time + step; k++) {
         const note = notes[k]!
@@ -42,14 +66,7 @@ export function vocalScore({ voice, rhythm, bass, harmony }: Stems) {
         continue
       }
       pitches.push(winner?.midi ?? 0)
-      let energy = 0
-      if (winner) {
-        const start = Math.floor(winner.start * analysisRate),
-          end = Math.floor(winner.end * analysisRate)
-        for (let k = start; k < end; k++) energy += voice[k]! ** 2
-        energy = Math.sqrt(energy / Math.max(1, end - start))
-      }
-      strengths.push(winner ? Math.min(112, Math.round(43 + 115 * Math.sqrt(energy))) : 1)
+      strengths.push(winner?.velocity ?? 1)
       prior = winner
     }
     bars.push({ pitches, strengths, symbol: left === last ? left : left + '/' + last })
@@ -57,5 +74,5 @@ export function vocalScore({ voice, rhythm, bass, harmony }: Stems) {
   const sections = []
   for (let start = 0; start < count; start += 64)
     sections.push({ name: '练习谱', bars: bars.slice(start, start + 64) })
-  return { bpm, sections }
+  return { bpm, sections, phrasing, expression }
 }

@@ -1,14 +1,15 @@
 import { useRef, type ComponentRef } from 'react'
 import {
-  BookOutlined,
+  ReadOutlined,
   CaretRightFilled,
   CheckOutlined,
   CustomerServiceOutlined,
   DownOutlined,
   PauseOutlined,
 } from '@ant-design/icons'
-import { Button, Dropdown, Flex, Space, Segmented } from 'antd'
+import { Button, Dropdown, Flex, Space, Segmented, Tooltip } from 'antd'
 import type { usePiano } from '@/piano/usePiano'
+import type { View } from '../collection/LibraryDialog'
 import SongPicker from '../library/SongPicker'
 import type { Arrangement } from '../library/arrangement'
 import { speeds, type Speed } from '@/piano/playback'
@@ -18,13 +19,18 @@ export type Selection = ReturnType<typeof usePiano>['selection']
 
 const actions = [
   { mode: 'demo', name: '播放示范', stop: '停止示范', icon: <CustomerServiceOutlined /> },
-  { mode: 'practice', name: '跟谱练习', stop: '结束练习', icon: <BookOutlined /> },
+  { mode: 'practice', name: '跟谱练习', stop: '结束练习', icon: <ReadOutlined /> },
   { mode: 'perform', name: '正式演奏', stop: '结束演奏', icon: <CaretRightFilled /> },
 ] as const
 const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' }
 
 export interface Controls {
-  openLibrary?: () => void
+  unavailable?: boolean
+  preparing?: boolean
+  backingError?: boolean
+  suggestion?: string
+  openLibrary: (view: View) => void
+  restart: (mode: Mode) => void
   speed: Speed
   changeSpeed: (rate: Speed) => void
   toggle: (mode: Mode) => void
@@ -53,11 +59,17 @@ export default function SongControls({
   return (
     <>
       <div className="song">
-        <SongPicker song={song} choose={choose} suspend={controls.openLibrary} />
+        <SongPicker song={song} choose={choose} manage={controls.openLibrary} />
         <div className="metadata">
           <span>{song.draft ? '简化练习谱' : song.backing ? '人声分轨' : 'C 大调'}</span>
           <span>4/4 拍</span>
-          <span>{bpm * speed} 拍 / 分钟</span>
+          <span className="bpm">
+            <svg viewBox="0 0 24 24" width="16" height="19" fill="currentColor" aria-hidden="true">
+              <path d="M14 17V2l6 5" stroke="currentColor" fill="none" strokeWidth="2.4" />
+              <ellipse cx="10" cy="17" rx="5" ry="3.7" transform="rotate(-22 10 17)" />
+            </svg>{' '}
+            {bpm * speed} BPM
+          </span>
           <Dropdown
             trigger={['click']}
             placement="bottomLeft"
@@ -105,6 +117,29 @@ export default function SongControls({
         <Flex className="actions">
           {actions.map(({ mode, name, stop, icon }) => {
             const selected = session.mode === mode
+            if (selected && mode === 'practice')
+              return (
+                <Space.Compact key={mode} className="transport practicing">
+                  <Tooltip title="从头练习">
+                    <Button
+                      type="primary"
+                      icon={icon}
+                      aria-label="跟谱练习，从头练习"
+                      onClick={() => controls.restart(mode)}
+                    >
+                      {name}
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title={stop}>
+                    <Button
+                      type="primary"
+                      icon={stopIcon}
+                      aria-label={stop}
+                      onClick={() => toggle(mode)}
+                    />
+                  </Tooltip>
+                </Space.Compact>
+              )
             if (selected && (session.mode === 'demo' || session.mode === 'perform')) {
               const label = session.paused ? '继续' : '暂停'
               return (
@@ -117,12 +152,9 @@ export default function SongControls({
                   >
                     {label}
                   </Button>
-                  <Button
-                    icon={stopIcon}
-                    aria-label={stop}
-                    title={stop}
-                    onClick={() => toggle(mode)}
-                  />
+                  <Tooltip title={stop}>
+                    <Button icon={stopIcon} aria-label={stop} onClick={() => toggle(mode)} />
+                  </Tooltip>
                 </Space.Compact>
               )
             }
@@ -131,6 +163,8 @@ export default function SongControls({
                 key={mode}
                 type={(playing ? selected : mode === 'practice') ? 'primary' : 'default'}
                 className={mode}
+                aria-disabled={controls.unavailable}
+                disabled={controls.preparing || controls.backingError}
                 icon={selected ? stopIcon : icon}
                 aria-label={selected ? stop : name}
                 onClick={() => toggle(mode)}

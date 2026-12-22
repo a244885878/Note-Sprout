@@ -1,6 +1,7 @@
-import { useRef, type ComponentRef } from 'react'
+import type { Recommendation } from './recommendation'
+import { useRef, useState, type ComponentRef } from 'react'
 import { CheckOutlined, DownOutlined } from '@ant-design/icons'
-import { Button, Dropdown } from 'antd'
+import { Button, Dropdown, Segmented, Tag } from 'antd'
 import { toneFamilies, toneLabels, type Tone } from './timbres'
 import './tones.css'
 
@@ -49,10 +50,26 @@ function InstrumentIcon({ tone }: { tone: Tone }) {
 export default function TonePicker({
   tone,
   onChange,
+  recommendation,
+  automatic,
+  register = 0,
+  bounds,
+  changeRegister,
+  restore,
+  locked,
 }: {
   tone: Tone
+  recommendation?: Recommendation
+  automatic?: boolean
+  register?: number
+  bounds?: number[]
+  changeRegister?: (next: number) => void
+  restore?: () => void
+  locked?: boolean
   onChange: (tone: Tone) => void
 }) {
+  const [open, setOpen] = useState(false)
+  const [space, setSpace] = useState<number>()
   const trigger = useRef<ComponentRef<typeof Button>>(null)
   return (
     <div className="tone">
@@ -62,10 +79,64 @@ export default function TonePicker({
         trigger={['click']}
         placement="topLeft"
         autoFocus
+        open={open}
+        onOpenChange={(visible) => {
+          if (visible) {
+            const rect = trigger.current?.getBoundingClientRect()
+            if (rect) setSpace(Math.max(rect.top, window.innerHeight - rect.bottom) - 18)
+          }
+          setOpen(visible)
+        }}
+        popupRender={(menu) =>
+          recommendation ? (
+            <div className="recommended-tone" style={{ maxHeight: space }}>
+              <div className="tone-note">
+                <div>
+                  <strong>自动推荐 · {recommendation.label}</strong>
+                  <p>
+                    {recommendation.reason}常用音域 {recommendation.melody}
+                    。箭头只换键位，演奏音域会改变音高。
+                  </p>
+                </div>
+                <Button
+                  size="small"
+                  disabled={locked}
+                  onClick={() => {
+                    restore?.()
+                    setOpen(false)
+                    trigger.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  {locked ? '停止后可恢复' : '恢复推荐'}
+                </Button>
+              </div>
+              <div className="tone-register">
+                <span>{locked ? '停止后可换音域' : '演奏音域'}</span>
+                <Segmented
+                  aria-label="演奏音域"
+                  disabled={locked}
+                  value={register}
+                  onChange={changeRegister}
+                  options={['低八度', '原音高', '高八度'].map((label, i) => ({
+                    label,
+                    value: i - 1,
+                    disabled: !bounds?.includes(i - 1),
+                  }))}
+                />
+              </div>
+              {menu}
+            </div>
+          ) : (
+            menu
+          )
+        }
         menu={{
           selectable: true,
           selectedKeys: [tone],
-          onClick: () => trigger.current?.focus({ preventScroll: true }),
+          onClick: () => {
+            setOpen(false)
+            trigger.current?.focus({ preventScroll: true })
+          },
           'aria-label': '乐器音色',
           items: toneFamilies.map(({ label, tones }) => ({
             type: 'group' as const,
@@ -77,7 +148,12 @@ export default function TonePicker({
               label: (
                 <span className="instrument-choice">
                   <InstrumentIcon tone={value} />
-                  {toneLabels[value]}
+                  <span>{toneLabels[value]}</span>
+                  {value === recommendation?.tone && (
+                    <Tag variant="filled" className="tone-recommended">
+                      推荐
+                    </Tag>
+                  )}
                   {value === tone && <CheckOutlined aria-hidden="true" />}
                 </span>
               ),
@@ -85,9 +161,18 @@ export default function TonePicker({
           })),
         }}
       >
-        <Button ref={trigger} aria-haspopup="menu" aria-label={'选择音色，当前' + toneLabels[tone]}>
+        <Button
+          ref={trigger}
+          type="text"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={'选择音色，当前' + toneLabels[tone] + (automatic ? '，自动推荐' : '')}
+        >
           <InstrumentIcon tone={tone} />
-          {toneLabels[tone]}
+          <span className="tone-label">
+            {toneLabels[tone]}
+            {recommendation && <small>{automatic ? '自动推荐' : '手动选择'}</small>}
+          </span>
           <DownOutlined />
         </Button>
       </Dropdown>

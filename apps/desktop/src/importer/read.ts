@@ -1,3 +1,4 @@
+import { decodeLyrics } from '../lyrics/decode'
 import { separate, type ImportOptions } from '../transcribe/separate'
 import { audioExtensions, decodeMelody } from '../transcribe/audio'
 import { readNotation } from '../notation/read'
@@ -10,12 +11,8 @@ const suffix = (file: File) => file.name.slice(file.name.lastIndexOf('.')).toLow
 export const lyricFiles = '.txt,.lrc'
 export const isLyric = (file: File) => lyricFiles.split(',').includes(suffix(file))
 export async function readWords(file: File) {
-  if (!isLyric(file) || !file.size || file.size > 65536)
-    throw new Error('请选择 64 KB 以内的 TXT 或 LRC 歌词。')
-  const text = (await file.text()).trim()
-  if (!text || text.includes('\uFFFD') || text.includes('\0'))
-    throw new Error('请使用非空的 UTF-8 歌词文件。')
-  return text
+  if (!isLyric(file) || file.size > 65536) throw new Error('请选择 64 KB 以内的 TXT 或 LRC 歌词。')
+  return decodeLyrics(new Uint8Array(await file.arrayBuffer()))
 }
 
 export async function readMusic(

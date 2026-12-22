@@ -1,4 +1,4 @@
-import { Button, Spin } from 'antd'
+import { Button, Progress, Spin, Tooltip } from 'antd'
 
 interface Props {
   file: File
@@ -19,13 +19,23 @@ export default function ImportProgress({ file, progress, cancel }: Props) {
     <div className="analyzing">
       <Spin aria-hidden="true" />
       <div className="analysis-detail">
-        <div>
+        <div className="analysis-stage">
           <strong role="status">{stage}</strong>
           {progress !== undefined && <b aria-hidden="true">{progress}%</b>}
         </div>
-        <progress aria-label="曲子解析进度" max={100} value={progress} />
+        {progress !== undefined && (
+          <Progress
+            aria-label="曲子解析进度"
+            percent={progress}
+            showInfo={false}
+            strokeColor="var(--accent)"
+            railColor="#dbe7d5"
+          />
+        )}
         <small>
-          <span title={file.name}>{file.name}</span>
+          <Tooltip title={file.name}>
+            <span>{file.name}</span>
+          </Tooltip>
           {progress !== undefined && <span>分轨可能需要几分钟，请保持页面打开</span>}
         </small>
       </div>

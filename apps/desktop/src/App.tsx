@@ -1,9 +1,11 @@
 import { useState, useSyncExternalStore } from 'react'
-import { Alert, Flex, Switch, Button } from 'antd'
+import { Alert, Flex, Switch, Button, Popover, Tooltip } from 'antd'
 import Octaves from '@/piano/Octaves'
 import TonePicker from '@/piano/TonePicker'
 import Header from '@/Header'
-import { BandHelp } from './help/PlayingTips'
+import { QuestionCircleOutlined, ExpandOutlined, CompressOutlined } from '@ant-design/icons'
+import LibraryDialog, { type View } from './collection/LibraryDialog'
+import { BandHelp, DynamicsTip } from './help/PlayingTips'
 import Keyboard from '@/piano/Keyboard'
 import { usePiano } from '@/piano/usePiano'
 import MusicStand from '@/score/MusicStand'
@@ -25,7 +27,17 @@ export default function App() {
   const [preference, setPreference] = useState<boolean>()
   const split = preference ?? compact
   const piano = usePiano()
+  const [view, setView] = useState<View>()
+  const [wide, setWide] = useState(false)
+  const [help, setHelp] = useState(false)
+  const full = wide || (!piano.locked && !piano.target)
+  const sizeLabel = wide ? '放大映射区琴键' : '展开全部 88 键'
+  const openLibrary = (view: View) => {
+    piano.controls.openLibrary()
+    setView(view)
+  }
   const [hints, setHints] = useState(true)
+  const { automatic, recommendation } = piano
   return (
     <>
       <Header
@@ -38,21 +50,27 @@ export default function App() {
         }
         volume={piano.volume}
         updateVolume={piano.updateVolume}
-        autoDynamics={piano.autoDynamics}
-        setAutoDynamics={piano.setAutoDynamics}
+        openLibrary={() => openLibrary('list')}
       />
       <main className="workspace">
         <PreviewVolume.Provider value={piano.volume / 100}>
           <MusicStand
             selection={piano.selection}
             session={piano.session}
-            controls={piano.controls}
+            controls={{ ...piano.controls, openLibrary }}
             hints={hints}
             browse={piano.browse}
             compact={shortPage}
           />
+          {view && (
+            <LibraryDialog
+              current={piano.selection.song}
+              initial={view}
+              choose={piano.selection.choose}
+              close={() => setView(undefined)}
+            />
+          )}
         </PreviewVolume.Provider>
-        {piano.backingStatus && <Alert type="info" showIcon title={piano.backingStatus} />}
         {piano.error && (
           <Alert
             type="error"
@@ -63,7 +81,43 @@ export default function App() {
         <section className="instrument" aria-label="演奏键盘">
           <Flex align="center" justify="space-between" className="rail">
             <div className="instruments">
-              <TonePicker tone={piano.tone} onChange={piano.changeTone} />
+              <TonePicker
+                tone={piano.tone}
+                onChange={piano.changeTone}
+                recommendation={recommendation}
+                automatic={automatic}
+                restore={piano.restoreInstrument}
+                register={piano.register}
+                bounds={piano.bounds}
+                changeRegister={piano.changeRegister}
+                locked={piano.locked}
+              />
+              <div className="dynamics">
+                <label htmlFor="auto-dynamics">自动力度</label>
+                <Popover
+                  placement="top"
+                  trigger={['click', 'hover']}
+                  open={help}
+                  onOpenChange={setHelp}
+                  classNames={{ root: 'playing-tip', container: 'tip-panel' }}
+                  content={<DynamicsTip enabled={piano.autoDynamics} />}
+                >
+                  <Button
+                    type="text"
+                    icon={<QuestionCircleOutlined />}
+                    aria-label="自动力度说明"
+                    aria-expanded={help}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setHelp(false)
+                    }}
+                  />
+                </Popover>
+                <Switch
+                  id="auto-dynamics"
+                  checked={piano.autoDynamics}
+                  onChange={piano.setAutoDynamics}
+                />
+              </div>
               {piano.selection.song.harmony && (
                 <div className="band-switch">
                   <label htmlFor="band">乐队伴奏</label>
@@ -82,10 +136,21 @@ export default function App() {
             <Octaves
               mapping={piano.mapping}
               shift={piano.shift}
+              melody={automatic ? recommendation?.melody : undefined}
               octave={piano.octave}
               locked={piano.locked}
             />
             <div className="hints">
+              {!split && (piano.locked || piano.target) && (
+                <Tooltip title={sizeLabel}>
+                  <Button
+                    aria-label={sizeLabel}
+                    type="text"
+                    icon={wide ? <CompressOutlined /> : <ExpandOutlined />}
+                    onClick={() => setWide(!wide)}
+                  />
+                </Tooltip>
+              )}
               <Button
                 type="text"
                 className="split"
@@ -123,6 +188,8 @@ export default function App() {
               active={piano.active}
               mapping={piano.mapping}
               split={split}
+              full={full}
+              next={piano.upcoming?.octave === piano.octave ? piano.upcoming.key.midi : undefined}
               target={piano.target?.midi}
               input={piano.input}
               hints={hints}

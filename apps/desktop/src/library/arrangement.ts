@@ -1,3 +1,4 @@
+import { readPhrasing, type Phrasing } from './phrasing'
 import { compileScore, type Bar } from './score'
 
 // 第一个音是贝斯根音，后三个音是和声转位。弹唱时由演奏者负责分解和弦。
@@ -134,7 +135,10 @@ export function arrange(input: unknown) {
       melody.push([pitches, velocities])
     }
   }
-  const { lyricPage, phraseSizes, practiceText, leadIn } = input as Record<string, unknown>
+  const { lyricPage, phraseSizes, practiceText, leadIn, phrasing, expression } = input as Record<
+    string,
+    unknown
+  >
   if (
     phraseSizes !== undefined &&
     (!Array.isArray(phraseSizes) ||
@@ -155,11 +159,23 @@ export function arrange(input: unknown) {
     title,
     author,
     search,
-    ...makeScores(melody, harmony, bpm),
+    ...makeScores(
+      melody,
+      harmony,
+      bpm,
+      readPhrasing(phrasing, (melody.length * 240) / bpm),
+      expression,
+    ),
   }
 }
 
-export function makeScores(melody: Bar[], harmony: Harmony[], bpm: number) {
+export function makeScores(
+  melody: Bar[],
+  harmony: Harmony[],
+  bpm: number,
+  phrasing?: Phrasing,
+  expression?: unknown,
+) {
   const picking: Bar[] = []
   for (const {
     chords: [a, b],
@@ -184,5 +200,9 @@ export function makeScores(melody: Bar[], harmony: Harmony[], bpm: number) {
     [...picking.at(-1)![0].slice(0, 4), last[1], null, null, null],
     [70, 57, 52, 60],
   ]
-  return { harmony, solo: compileScore(melody, bpm), vocal: compileScore(picking, bpm) }
+  return {
+    harmony,
+    solo: compileScore(melody, bpm, phrasing, expression),
+    vocal: compileScore(picking, bpm),
+  }
 }

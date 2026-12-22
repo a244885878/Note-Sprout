@@ -3,7 +3,14 @@ import { slotsPerBar, type ScoreData } from '../library/score'
 
 export type Mode = 'demo' | 'practice' | 'perform'
 export type TimedMode = 'perform' | 'demo'
-type Timed = { mode: TimedMode; index: number; countIn: number; paused?: true }
+type Timed = {
+  mode: TimedMode
+  index: number
+  countIn: number
+  paused?: true
+  event?: number
+  gap?: boolean
+}
 type Complete = { mode: 'complete'; finished: Mode }
 type Practice = {
   mode: 'practice'

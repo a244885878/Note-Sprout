@@ -1,3 +1,5 @@
+import type { Expression } from '../../../apps/desktop/src/library/expression'
+import type { Phrasing } from '../../../apps/desktop/src/library/phrasing'
 import { arrange, type Chord } from '../../../apps/desktop/src/library/arrangement'
 import type { Song } from '../../../apps/desktop/src/library/catalog'
 import {
@@ -24,6 +26,8 @@ export type Draft = {
   author: string
   bpm: number
   bars: Measure[]
+  phrasing?: Phrasing
+  expression?: (Expression | null)[]
   leadIn: number
   phraseSizes?: number[]
   practiceText?: string
@@ -54,6 +58,10 @@ export function unpack(song: Song): Draft {
     title: song.title,
     author: song.author,
     bpm: song.solo.bpm,
+    phrasing: song.solo.phrasing,
+    expression: song.solo.demo?.some((n) => n.expression)
+      ? song.solo.demo.map((n) => n.expression ?? null)
+      : undefined,
     leadIn: song.leadIn ?? 0,
     bars,
     phraseSizes: song.phraseSizes,
@@ -155,8 +163,62 @@ export function pack(draft: Draft) {
       lyrics: section.lyrics.some((line) => line.trim()) ? section.lyrics : undefined,
     })),
   }
+  // 较长的录音先压缩曲线，保持原有导出体积限制和毫秒级音符时间。
+  const tooLarge = () => new Blob([JSON.stringify(sheet)]).size > 262144
+  while (sheet.expression && tooLarge()) {
+    const curves = sheet.expression
+    if (!curves.some((n) => n && n.step < 0.08)) {
+      sheet.expression = undefined
+      break
+    }
+    sheet.expression = curves.map((n) =>
+      n && n.step < 0.08
+        ? {
+            step: n.step * 2,
+            cents: n.cents.filter((_, i) => i % 2 === 0),
+            levels: n.levels.filter((_, i) => i % 2 === 0),
+          }
+        : n,
+    )
+  }
   arrange(sheet)
-  if (new Blob([JSON.stringify(sheet)]).size > 262144)
-    throw new Error('曲谱超过 256 KB，请先将原曲分段。')
+  if (tooLarge()) throw new Error('曲谱超过 256 KB，请先将原曲分段。')
   return sheet
+}
+
+// 只把改过音符的小节换成人工校正的时间格，保留其他小节的弱起和切分音。
+export function revise(draft: Draft, patch: Partial<Draft>, index: number): Draft {
+  const result = { ...draft, ...patch }
+  if (!draft.phrasing) return result
+  const bar = patch.bars?.[index]
+  if (patch.bpm !== undefined && patch.bpm !== draft.bpm) {
+    // 伴奏时钟固定，改写整曲速度时改用手工谱。
+    result.phrasing = undefined
+    result.expression = undefined
+  } else if (bar && bar.slots !== draft.bars[index]?.slots) {
+    const time = (slot: number) => Math.round(((index * 8 + slot) * 30000) / draft.bpm)
+    const start = time(0),
+      end = time(8)
+    const notes: Phrasing = []
+    for (const [s, e, m, v] of draft.phrasing) {
+      if (s < start && Math.min(e, start) - s >= 30) notes.push([s, Math.min(e, start), m, v])
+      if (e > end && e - Math.max(s, end) >= 30) notes.push([Math.max(s, end), e, m, v])
+    }
+    bar.slots.forEach((n, i) => {
+      if (!n?.midi) return
+      const next = bar.slots.findIndex((p, j) => j > i && p !== null)
+      notes.push([time(i), next < 0 ? end : time(next), n.midi, n.velocity])
+    })
+    result.phrasing = notes.length ? notes.sort((a, b) => a[0] - b[0]) : undefined
+    if (draft.expression) {
+      const intact = new Map(
+        draft.phrasing.map(([s, e], i) => [s, { end: e, curve: draft.expression?.[i] }]),
+      )
+      result.expression = result.phrasing?.map(([s, e]) => {
+        const prior = intact.get(s)
+        return (s >= end || e <= start) && prior?.end === e ? (prior.curve ?? null) : null
+      })
+    }
+  }
+  return result
 }

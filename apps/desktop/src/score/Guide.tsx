@@ -1,3 +1,4 @@
+import { guideNotes } from '../piano/fingering'
 import { useEffect, useState } from 'react'
 import { ArrowRightOutlined, SoundOutlined } from '@ant-design/icons'
 import { pianoKeys } from '@notesprout/music-theory'
@@ -28,9 +29,23 @@ interface Props {
   session: Session
   hints: boolean
   speed: number
+  preparing?: boolean
+  backingError?: boolean
+  suggestion?: string
 }
 
-export default function Guide({ session, hints, speed, score: { notes }, arrangement }: Props) {
+export default function Guide({
+  session,
+  hints,
+  speed,
+  score,
+  arrangement,
+  preparing,
+  backingError,
+  suggestion,
+}: Props) {
+  if (backingError) return <strong>伴奏读取失败，请切换到弹唱伴奏或重新导入</strong>
+  if (preparing) return <b>正在准备伴奏…</b>
   if (session.mode === 'complete') {
     const label = { practice: '练习完成', perform: '演奏结束', demo: '示范结束' }
     return (
@@ -44,6 +59,14 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
       </>
     )
   }
+  if (session.index === undefined && suggestion)
+    return (
+      <>
+        <SoundOutlined />
+        <b>自动推荐</b>
+        <span>{suggestion}</span>
+      </>
+    )
   if (session.index === undefined)
     return (
       <>
@@ -54,10 +77,7 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
         </span>
       </>
     )
-  const note = notes[session.index]!
-  let nextIndex = session.index + 1
-  while (notes[nextIndex]?.rest) nextIndex++
-  const next = notes[nextIndex]
+  const { note, next } = guideNotes(score, session, session.index)
   const mistake =
     session.mode === 'practice' && pianoKeys.find((key) => key.midi === session.mistake)
   const countIn = session.mode === 'perform' && session.countIn
@@ -84,15 +104,20 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
         {mistake ? (
           <strong>刚才弹了 {mistake.note}</strong>
         ) : (
-          <b>{countIn && !paused ? '预备 · ' + countIn : mode}</b>
+          <b className="session-label">{countIn && !paused ? '预备 · ' + countIn : mode}</b>
         )}
         <span>
           <span className="touch-level" data-touch={note.touch}>
+            <i aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </i>
             {note.touch}
           </span>{' '}
-          · 约 {seconds.toFixed(1)} 秒
+          约 {seconds.toFixed(1)} 秒
         </span>
-        {countIn ? <em>首音</em> : session.mode === 'practice' && !holding ? <em>请按</em> : null}
+        {countIn ? <em>首音</em> : null}
       </div>
       <span className="target">
         {hints && <kbd>{note.key.label}</kbd>}
@@ -108,9 +133,16 @@ export default function Guide({ session, hints, speed, score: { notes }, arrange
                 <span className="long-label">下一音自动</span>换区
               </span>
             ) : (
-              <span className="long-label">下一个</span>
+              <span className="long-label">下一音</span>
             )}
-            {hints ? <kbd>{next.key.label}</kbd> : next.key.note}
+            {hints ? (
+              <>
+                <kbd>{next.key.label}</kbd>
+                <span className="next-name">{next.key.note}</span>
+              </>
+            ) : (
+              next.key.note
+            )}
           </span>
         )}
       </div>

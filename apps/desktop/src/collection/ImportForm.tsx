@@ -1,5 +1,6 @@
+import { recommendScore } from '../piano/recommendation'
 import { useEffect, useRef, useState } from 'react'
-import { Button, Input, Tag, Segmented } from 'antd'
+import { Alert, Button, Form, Input, Tag, Segmented, Tooltip } from 'antd'
 import {
   DownloadOutlined,
   CloseOutlined,
@@ -11,6 +12,7 @@ import { musicFiles, lyricFiles, isLyric, readMusic, readWords, sample } from '.
 import { buildSong, type Definition } from '../importer/definition'
 import type { Song } from '../library/catalog'
 import { useCollection } from './context'
+import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
 import ImportLyrics from '../lyrics/ImportLyrics'
@@ -25,8 +27,6 @@ type Props = {
 }
 export default function ImportForm({ back, select, busy, setBusy }: Props) {
   const { add, ready } = useCollection()
-  const music = useRef<HTMLInputElement>(null)
-  const lyrics = useRef<HTMLInputElement>(null)
   const attempt = useRef<AbortController | null>(null)
   const [item, setItem] = useState<{
     data: Definition
@@ -44,6 +44,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
   const loading = !!reading
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
+  const recommendation = preview && recommendScore(preview.solo)
   const words = raw ?? (preview && embeddedText(preview)) ?? ''
   useEffect(() => () => attempt.current?.abort(), [])
   function clearFile() {
@@ -105,7 +106,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     }
   }
   async function submit() {
-    if (!item || loading || busy) return
+    if (!ready || !item || loading || busy || !title.trim()) return
     setBusy(true)
     setError('')
     try {
@@ -125,30 +126,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
   }
   const disabled = busy || loading
   return (
-    <div className="import-form">
-      <input
-        type="file"
-        ref={music}
-        hidden
-        aria-label="选择曲谱或音频"
-        multiple
-        accept={musicFiles + ',' + lyricFiles}
-        onChange={(e) => {
-          void read(Array.from(e.target.files ?? []))
-          e.target.value = ''
-        }}
-      />
-      <input
-        type="file"
-        ref={lyrics}
-        hidden
-        aria-label="选择歌词文件"
-        accept={lyricFiles}
-        onChange={(e) => {
-          void read(Array.from(e.target.files ?? []))
-          e.target.value = ''
-        }}
-      />
+    <Form className="import-form" onFinish={submit}>
       <div
         className="file-block"
         data-drag={drag}
@@ -157,7 +135,8 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           if (!disabled) setDrag(true)
         }}
         onDragLeave={() => setDrag(false)}
-        onDrop={(e) => {
+        onDropCapture={(e) => {
+          e.stopPropagation()
           e.preventDefault()
           setDrag(false)
           void read(Array.from(e.dataTransfer.files))
@@ -176,15 +155,22 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           <div className="parsed-file">
             <SoundOutlined aria-hidden="true" />
             <div>
-              <strong>{item.file.name}</strong>
+              <Tooltip title={item.file.name}>
+                <strong>{item.file.name}</strong>
+              </Tooltip>
               <small>
                 {preview.format} · {preview.solo.measures.length} 小节 · {preview.solo.bpm} BPM
               </small>
             </div>
             <Preview song={preview} />
-            <Button disabled={busy} onClick={() => music.current?.click()}>
-              更换
-            </Button>
+            <LocalUpload
+              disabled={busy}
+              multiple
+              accept={musicFiles + ',' + lyricFiles}
+              onFiles={read}
+            >
+              <Button disabled={busy}>更换</Button>
+            </LocalUpload>
             <Button
               type="text"
               icon={<CloseOutlined aria-hidden="true" />}
@@ -196,13 +182,20 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
             </Button>
           </div>
         ) : (
-          <button className="pick-music" type="button" onClick={() => music.current?.click()}>
-            <FolderOpenOutlined aria-hidden="true" />
-            <span>
-              <strong>选择曲谱或音频</strong>
-              <small>也可以把曲子和歌词一起拖到这里</small>
-            </span>
-          </button>
+          <LocalUpload
+            disabled={busy}
+            multiple
+            accept={musicFiles + ',' + lyricFiles}
+            onFiles={read}
+          >
+            <Button className="pick-music" type="text" disabled={busy}>
+              <FolderOpenOutlined aria-hidden="true" />
+              <span>
+                <strong>选择曲谱或音频</strong>
+                <small>也可以把曲子和歌词一起拖到这里</small>
+              </span>
+            </Button>
+          </LocalUpload>
         )}
       </div>
       {!item && !loading && (
@@ -252,6 +245,13 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
       )}
       {item && (
         <>
+          {recommendation && (
+            <p className="draft-note">
+              <strong>自动推荐 · {recommendation.label}</strong> 常用音域 {recommendation.melody}。
+              {recommendation.reason}
+              可在键盘上方调整音色和音区。
+            </p>
+          )}
           {item.backing && (
             <p className="draft-note">
               已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。
@@ -319,7 +319,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         <label htmlFor="new-lyrics">
           歌词 <small>选填 · 推荐带时间标记的 LRC</small>
         </label>
-        <ImportLyrics disabled={disabled} onClick={() => lyrics.current?.click()} />
+        <ImportLyrics disabled={disabled} onFile={(file) => read([file])} />
       </div>
       <Input.TextArea
         id="new-lyrics"
@@ -332,7 +332,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         rows={item ? 8 : 5}
         placeholder="每行一句，或粘贴带时间标记的 LRC 歌词"
       />
-      {error && <p role="alert">{error}</p>}
+      {error && <Alert type="error" title={error} showIcon />}
       <div className="import-actions">
         <small>文件仅保存在本机，请使用有权用于学习的曲目。</small>
         <Button disabled={busy} onClick={back}>
@@ -342,11 +342,11 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           type="primary"
           loading={busy}
           disabled={!ready || !item || loading || !title.trim()}
-          onClick={submit}
+          htmlType="submit"
         >
           添加并选用
         </Button>
       </div>
-    </div>
+    </Form>
   )
 }

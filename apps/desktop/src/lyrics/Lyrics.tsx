@@ -38,6 +38,7 @@ export default function Lyrics({
   const paused = (session.mode === 'demo' || session.mode === 'perform') && session.paused
   const words = cue?.words ?? []
   const preview = !playing || (session.mode === 'perform' && session.countIn > 0)
+  if (!edit && !hasLyrics && song.source === 'original') return null
   return (
     <div className="lyrics">
       <span>{raw && raw === song.practiceText ? '原创练唱词' : '歌词'}</span>
@@ -70,6 +71,7 @@ export default function Lyrics({
       {(!playing || paused) && row && (
         <Button
           type="text"
+          aria-label={action}
           disabled={!ready}
           icon={<EditOutlined aria-hidden="true" />}
           onClick={() => setEdit(true)}
