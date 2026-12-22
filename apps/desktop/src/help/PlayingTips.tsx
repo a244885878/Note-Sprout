@@ -29,17 +29,15 @@ export function BandTip({ enabled, recorded }: BandProps) {
         {[true, false].map((on) => (
           <div key={String(on)} aria-current={enabled === on}>
             <strong>{on ? '开启' : '关闭'}</strong>
-            <div>
-              <b>{on ? '主旋律' : '弹唱伴奏'}</b>
-              <p>
-                {on
-                  ? recorded
-                    ? '你弹人声旋律，伴奏来自原曲分轨。'
-                    : '你弹旋律，乐队负责节奏与和声。'
-                  : '乐队停止伴奏，你弹和弦、自己唱。'}
-              </p>
-            </div>
+            <b>{on ? '主旋律' : '弹唱伴奏'}</b>
             {enabled === on && <CheckCircleFilled aria-label="当前设置" />}
+            <p>
+              {on
+                ? recorded
+                  ? '你弹人声旋律，伴奏来自原曲分轨。'
+                  : '你弹旋律，乐队负责节奏与和声。'
+                : '你边弹和弦边唱，乐队不再伴奏。'}
+            </p>
           </div>
         ))}
       </div>

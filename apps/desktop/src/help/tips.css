@@ -171,12 +171,27 @@
 }
 .band-options > div {
   grid-template-columns: auto 1fr 1em;
-  align-items: baseline;
-  column-gap: 0.95em;
+  row-gap: 0.3em;
   padding-inline: 0.85em;
 }
+.band-options strong {
+  padding: 0.2em 0.62em;
+  border-radius: 0.5em;
+  font-size: 0.9em;
+  line-height: 1.45;
+  background: #ede9e0;
+  color: #605849;
+}
+.band-options [aria-current='true'] strong {
+  background: var(--accent);
+  color: white;
+}
+.band-options b {
+  font-size: 1.06em;
+}
 .band-options p {
-  margin-block-start: 0.16em;
+  grid-column: 1 / -1;
+  color: #50594f;
 }
 .band-options [aria-current='true'],
 .dynamics-options [aria-current='true'] {
