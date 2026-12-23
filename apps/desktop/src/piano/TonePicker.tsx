@@ -1,5 +1,5 @@
 import type { Recommendation } from './recommendation'
-import { useRef, useState, type ComponentRef } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import { CheckOutlined, DownOutlined } from '@ant-design/icons'
 import { Button, Dropdown, Segmented, Tag } from 'antd'
 import { toneFamilies, toneLabels, type Tone } from './timbres'
@@ -71,22 +71,29 @@ export default function TonePicker({
   const [open, setOpen] = useState(false)
   const [space, setSpace] = useState<number>()
   const trigger = useRef<ComponentRef<typeof Button>>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const measure = () => {
+      const rect = trigger.current?.getBoundingClientRect()
+      if (rect) setSpace(Math.max(rect.top, window.innerHeight - rect.bottom) - 18)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure)
+    }
+  }, [open])
   return (
     <div className="tone">
-      <span>音色</span>
       <Dropdown
         classNames={{ root: 'tempo-menu tone-menu' }}
         trigger={['click']}
         placement="topLeft"
         autoFocus
         open={open}
-        onOpenChange={(visible) => {
-          if (visible) {
-            const rect = trigger.current?.getBoundingClientRect()
-            if (rect) setSpace(Math.max(rect.top, window.innerHeight - rect.bottom) - 18)
-          }
-          setOpen(visible)
-        }}
+        onOpenChange={setOpen}
         popupRender={(menu) =>
           recommendation ? (
             <div className="recommended-tone" style={{ maxHeight: space }}>
@@ -131,6 +138,7 @@ export default function TonePicker({
           )
         }
         menu={{
+          style: recommendation ? undefined : { maxHeight: space },
           selectable: true,
           selectedKeys: [tone],
           onClick: () => {

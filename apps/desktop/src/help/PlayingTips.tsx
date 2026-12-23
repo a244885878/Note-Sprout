@@ -51,7 +51,6 @@ export function BandHelp({ enabled, recorded }: BandProps) {
   return (
     <Popover
       placement="top"
-      trigger={['hover', 'click']}
       classNames={{ root: 'playing-tip', container: 'tip-panel' }}
       open={open}
       onOpenChange={setOpen}

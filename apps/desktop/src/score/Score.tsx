@@ -58,6 +58,8 @@ export default function Score({
   const margin = ((perPage - visible.length) * 248) / 2
   const spacer = margin > 0 && <div style={{ flex: margin }} aria-hidden="true" />
   const cursor = current === undefined ? undefined : notes[current]
+  const sprout = cursor && !chords && !cursor.shift && cursor.degree < 19
+  const cursorTop = sprout ? 17 : 5
   const next = current === undefined ? undefined : score.nextNote(current)?.index
   return (
     <div className="score" aria-label={`《${title}》五线谱`}>
@@ -75,13 +77,21 @@ export default function Score({
               <rect
                 className="cursor"
                 x={xAt(cursor.offset) - 13}
-                y="5"
+                y={cursorTop}
                 width="26"
-                height="151"
+                height={156 - cursorTop}
                 rx="6"
               />
-              {!chords && !cursor.shift && (
-                <path className="cue-arrow" d={`M${xAt(cursor.offset) - 5} 9h10l-5 5Z`} />
+              {sprout && (
+                <g
+                  className="cursor-sprout"
+                  transform={`translate(${xAt(cursor.offset)} ${cursorTop})`}
+                  aria-hidden="true"
+                >
+                  <path fill="#638449" d="M-1 0 Q-1 -6 3 -10 L4 -9 Q1 -6 1 0 Z" />
+                  <path fill="#8cae40" d="M1 -6 Q1 -18 17 -20 Q15 -7 3 -6 L12 -15 Z" />
+                  <path fill="#acc953" d="M-1 -3 Q-13 -3 -17 -15 Q-4 -15 -1 -5 L-12 -11 Z" />
+                </g>
               )}
             </>
           )}

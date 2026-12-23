@@ -4,7 +4,7 @@ import { keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
 import Keyboard from '../src/piano/Keyboard'
 import { compileScore } from '../src/library/score'
 
-function render(octave: number, split = false, full = false, hints = true) {
+function render(octave: number, split = false, full = false, hints = true, compact = false) {
   const mapping = keyboardMap(octave)
   return renderToStaticMarkup(
     <Keyboard
@@ -12,6 +12,7 @@ function render(octave: number, split = false, full = false, hints = true) {
       active={[]}
       input={() => {}}
       split={split}
+      compact={compact}
       full={full}
       hints={hints}
       target={mapping[0]!.midi}
@@ -27,6 +28,16 @@ test('单排放大覆盖各个音区的全部映射键，当前音和下一音�
     expect(html.match(/class="keycap"/g)).toHaveLength(keyboardMap(octave).length)
     expect(html.match(/aria-current="step"/g)).toHaveLength(1)
     expect(html.match(/data-next="true"/g)).toHaveLength(1)
+  }
+})
+
+test('窄屏单排放大保留完整映射，关闭提示不会改变可弹范围', () => {
+  for (let octave = minOctave; octave <= maxOctave; octave++) {
+    const html = render(octave, false, false, true, true)
+    const withoutHints = render(octave, false, false, false, true)
+    expect(html.match(/class="key natural"/g)).toHaveLength(17)
+    expect(html.match(/class="keycap"/g)).toHaveLength(keyboardMap(octave).length)
+    expect(withoutHints.match(/data-midi="\d+"/g)).toEqual(html.match(/data-midi="\d+"/g))
   }
 })
 

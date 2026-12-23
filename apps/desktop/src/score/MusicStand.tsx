@@ -78,10 +78,7 @@ export default function MusicStand({
                   第 {notes[index]!.measure + 1} / {measures.length} 小节
                 </span>
               </div>
-              <div
-                className="measure-line"
-                style={{ backgroundSize: 100 / Math.min(16, measures.length) + '% 100%' }}
-              >
+              <div className="measure-line">
                 <i
                   style={{
                     width:

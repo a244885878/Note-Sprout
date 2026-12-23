@@ -2,12 +2,7 @@
   box-sizing: border-box;
 }
 :root {
-  font:
-    16px/1.55 -apple-system,
-    BlinkMacSystemFont,
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  line-height: 1.55;
   background: #fbfaf5;
   color: #303f36;
   --accent: #38694f;
@@ -360,6 +355,7 @@ footer {
   border-radius: 10px;
 }
 #converter .focus label {
+  color: #34483e;
   font-weight: 550;
 }
 #converter .ant-btn:focus-visible {

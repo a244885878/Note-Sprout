@@ -113,6 +113,17 @@ export default function SongControls({
               ]}
             />
           )}
+          {session.mode === 'perform' && session.countIn > 0 && (
+            <div className="count-in" aria-hidden="true" data-paused={!!session.paused}>
+              <span>{session.paused ? '已暂停' : '预备'}</span>
+              <strong key={session.countIn}>{session.countIn}</strong>
+              <div>
+                {[4, 3, 2, 1].map((n) => (
+                  <i key={n} data-lit={n >= session.countIn} />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <Flex className="actions">
           {actions.map(({ mode, name, stop, icon }) => {
@@ -175,17 +186,6 @@ export default function SongControls({
           })}
         </Flex>
       </div>
-      {session.mode === 'perform' && session.countIn > 0 && (
-        <div className="count-in" aria-hidden="true" data-paused={!!session.paused}>
-          <span>{session.paused ? '已暂停' : '预备'}</span>
-          <strong key={session.countIn}>{session.countIn}</strong>
-          <div>
-            {[4, 3, 2, 1].map((n) => (
-              <i key={n} data-lit={n >= session.countIn} />
-            ))}
-          </div>
-        </div>
-      )}
     </>
   )
 }

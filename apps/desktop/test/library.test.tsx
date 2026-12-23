@@ -4,6 +4,7 @@ import { lyricClock } from '../src/lyrics/timeline'
 import { arrange } from '../src/library/arrangement'
 import { catalog, matches } from '../src/library/catalog'
 import { position, playNote, scoreVelocity } from '../src/piano/session'
+import SongPicker from '../src/library/SongPicker'
 import MusicStand from '../src/score/MusicStand'
 
 // 只用合成的测试资料，不依赖开发者的私人曲库。
@@ -16,6 +17,20 @@ const input = {
   sections: [part, { name: '尾声', bars: ['G 5-432---', 'C 1-------'] }],
 }
 const song = arrange(input)
+test.each([
+  ['示例 - 雨点', '示例', '雨点'],
+  ['示例—雨点-重奏', '示例', '雨点-重奏'],
+  ['示例之外-雨点', '示例', '示例之外-雨点'],
+  ['示例-雨点', '作者未知', '示例-雨点'],
+  ['示例-', '示例', '示例-'],
+])('选曲标题只分离已知的作者前缀，保留原始曲名 %s', (title, author, visible) => {
+  const markup = renderToStaticMarkup(
+    <SongPicker song={{ ...song, title, author }} choose={() => {}} manage={() => {}} />,
+  )
+  expect(markup).toContain(`aria-label="选曲，当前${title}"`)
+  expect(markup).toContain(`<span>${visible}</span>`)
+  expect(markup.includes('class="song-author"')).toBe(author !== '作者未知')
+})
 test('曲名、作者、搜索别名与来源标签都可搜索，坏文件和重复项不影响其他谱', () => {
   const { songs, invalid } = catalog([
     null,
@@ -90,5 +105,6 @@ test('同小节显示相同的私人歌词，弹唱另显示和弦，曲谱版�
     expect(markup).toContain('学习用谱 · 非商用')
     expect(markup).toContain('弹唱伴奏')
     expect(markup.includes('chord-symbol')).toBe(arrangement === 'vocal')
+    expect(markup.includes('cursor-sprout')).toBe(arrangement === 'solo')
   }
 })

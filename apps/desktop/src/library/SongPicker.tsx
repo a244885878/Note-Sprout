@@ -147,14 +147,25 @@ export default function SongPicker({
       choose(sprout)
   }, [entries, ready, song, choose])
   const [open, setOpen] = useState(false)
+  const [searchId, setSearchId] = useState(0)
   const [rights, setRights] = useState(false)
   const trigger = useId()
+  const author = song.source === 'personal' && song.author !== '作者未知' ? song.author.trim() : ''
+  // 仅在作者字段能确认前缀时拆分文件名，曲库索引、搜索和读屏仍用完整曲名。
+  const suffix = author && song.title.startsWith(author) ? song.title.slice(author.length) : ''
+  const title = suffix.match(/^\s*[-–—]\s*(\S.*)$/)?.[1] ?? song.title
   return (
     <div className="piece-title">
-      <Typography.Title level={2} id="piece-name">
+      <Typography.Title
+        level={2}
+        id="piece-name"
+        className={title.length > 8 ? 'long-title' : undefined}
+      >
         <Popover
           open={open}
           onOpenChange={(value) => {
+            // 在退出动画结束前再次打开时，也要清空上次的搜索并聚焦输入框。
+            if (value) setSearchId((id) => id + 1)
             setOpen(value)
             setRights(false)
           }}
@@ -165,6 +176,7 @@ export default function SongPicker({
           classNames={{ root: 'song-popover' }}
           content={
             <Search
+              key={searchId}
               current={song}
               manage={(next) => {
                 setOpen(false)
@@ -187,13 +199,14 @@ export default function SongPicker({
             aria-expanded={open}
             aria-haspopup="listbox"
           >
-            <span>{song.title}</span>
+            <span>{title}</span>
             <DownOutlined aria-hidden="true" />
           </Button>
         </Popover>
       </Typography.Title>
+      {author && <span className="song-author">{author}</span>}
       {song.source === 'original' ? (
-        <Tooltip title="音芽原创 · 自己作曲">
+        <Tooltip title="音芽原创 · 自己作曲" trigger={['hover', 'click']}>
           <span className="seal">
             <Source song={song} stamp />
           </span>
@@ -209,7 +222,6 @@ export default function SongPicker({
             setOpen(false)
           }}
           placement="bottom"
-          trigger={['click', 'hover']}
           classNames={{ root: 'song-popover' }}
           content={
             <div className="rights-copy">

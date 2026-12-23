@@ -1,21 +1,18 @@
 .paper {
   position: relative;
   /* 换曲时保留歌词行，避免五线谱缩放、琴键上下跳动。 */
-  --lyric-row: max(2.65rem, calc(36px + 0.5rem));
+  --lyric-row: max(3.4rem, 46px);
   --score-height: max(7rem, calc(var(--staff) - var(--lyric-row)));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(var(--lyric-row), auto);
-  margin-top: calc(-1 * var(--lip));
-  border-radius: 1.7rem 1.7rem 0 0;
-  background: linear-gradient(175deg, #fffffa 4%, var(--paper) 62%, #fcf8ee);
-  box-shadow: 0 -5px 21px #76592b0e;
-  padding-inline: var(--edge);
-  padding-bottom: 0.45rem;
+  background: var(--paper);
+  box-shadow: inset 0 1px #6f60330a;
+  padding: 0 var(--edge) 0.25rem;
 }
 .paper .lyrics {
-  margin-bottom: 0;
-  padding: 0 0 0.5rem;
+  margin: 0;
+  padding: 0 0 0.3rem;
 }
 .notation {
   display: grid;
@@ -51,32 +48,27 @@
   flex: 94;
 }
 .staff {
-  stroke: #a5a79c;
+  stroke: #8d9389;
   stroke-width: 1;
 }
 .measure text {
-  font:
-    650 15px Menlo,
-    ui-monospace,
-    'SFMono-Regular',
-    Consolas,
-    monospace;
+  font: 650 15px var(--font-key);
   fill: #63695e;
 }
 .past-note {
-  color: #78957e;
+  color: #607c66;
 }
 .current-note {
   color: var(--apricot);
 }
 .measure .cursor {
-  fill: #ffdfad;
+  fill: #ffddac;
 }
 .measure .next-note {
-  fill: #d6e9cb;
+  fill: #deebd8;
 }
 .measure .next-note + text {
-  fill: #37553d;
+  fill: #30513a;
 }
 .measure .current-note text {
   fill: var(--apricot);
@@ -102,7 +94,7 @@
 }
 .reading {
   position: relative;
-  min-height: clamp(4.2rem, 9.6dvh, 6.5rem);
+  min-height: clamp(4.65rem, 9.3dvh, 6.5rem);
 }
 .cue,
 .cue > span,
@@ -160,7 +152,8 @@
   gap: 0.7rem;
 }
 .measure-info {
-  min-width: 11.7rem;
+  min-width: 12.75rem;
+  font-variant-numeric: tabular-nums;
 }
 .measure-info > div:first-child {
   display: flex;
@@ -197,27 +190,17 @@
   height: 0.92rem;
 }
 .measure-line {
-  height: 5px;
-  margin-top: 0.45rem;
-  position: relative;
-  border-radius: 5px;
-  background: #e5e5d8;
+  height: 0.36rem;
+  margin-top: 0.42rem;
+  border-radius: 1rem;
+  background: #ebeae3;
   overflow: hidden;
-}
-.measure .cue-arrow {
-  fill: var(--apricot);
 }
 .measure-line i {
   display: block;
   height: 100%;
-  background: #477558;
-}
-.measure-line::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to right, transparent calc(100% - 4px), var(--paper) 0);
-  background-size: inherit;
+  background: #548162;
+  border-radius: inherit;
 }
 .tracker .rewind {
   font-size: 0.9rem;
@@ -266,14 +249,14 @@
   }
 }
 @media (max-height: 740px) {
-  .paper .reading {
-    min-height: 3.45rem;
+  .paper .cue {
+    font-size: 1rem;
   }
 }
 @media (max-width: 750px) {
   .paper .reading {
     padding-bottom: 3rem;
-    min-height: 6.3rem;
+    min-height: 7.4rem;
   }
   .paper .cue {
     inset: 3rem 0 0;

@@ -47,11 +47,13 @@ test.each([false, true])('示范播完后返回首页，不残留末音和起点
   expect(after).toContain('示范结束')
   expect(after).toContain(`1 / ${total} 页`)
   expect(after).not.toContain('class="current-note"')
+  expect(after).not.toContain('cursor-sprout')
   expect(after).not.toContain('aria-label="回到开头"')
 })
 
 test('选中任何起点都可还原，演奏期间隐藏操作，练习和演奏结束可回看末页', () => {
   expect(sheet(idle)).not.toContain('aria-label="回到开头"')
+  expect(sheet(idle)).toContain('暂未上传歌词')
   for (const index of [0, 2, notes.length - 1]) {
     expect(sheet({ mode: 'idle', index })).toContain('aria-label="回到开头"')
     expect(sheet({ mode: 'practice', index })).not.toContain('aria-label="回到开头"')

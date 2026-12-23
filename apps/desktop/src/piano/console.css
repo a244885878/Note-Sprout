@@ -2,156 +2,170 @@
   display: flex;
   flex-direction: column;
   flex: 1;
+  color: #233e30;
   background:
-    linear-gradient(115deg, #fff2c909, transparent 30%, #fffdc709 78%, transparent),
-    linear-gradient(174deg, #50665b, #435950 36%, #334740);
+    linear-gradient(110deg, #fffef93d, transparent 50%, #fffef92b),
+    linear-gradient(176deg, #e3ece2, #d6e3d9 38%, #c6d6cc);
   box-shadow:
-    inset 0 1px #526f61,
-    inset 0 4px #50675b,
-    inset 0 5px #8da18e50,
-    0 -2px 8px #685a3517;
-  color: #fffef9;
+    inset 0 1px #f4f8ef,
+    0 -1px #546e5914;
 }
 .instrument .rail {
   display: grid;
   align-items: center;
-  /* 左侧开关随曲目变化，预留最小列宽，避免推移音区。 */
+  /* 固定两侧预留宽度，换曲和显示推荐时，键盘映射都居中。 */
   grid-template-columns: minmax(30.75rem, 1fr) auto 1fr;
-  padding: 0.55rem var(--edge) 0.35rem;
-  min-height: clamp(3.8rem, 8dvh, 5rem);
-  font-size: 0.96rem;
-  font-weight: 500;
+  padding: 0.4rem var(--edge) 0.5rem;
+  min-height: clamp(3.55rem, 7dvh, 4.5rem);
+  font-size: 0.98rem;
+  font-weight: 550;
   gap: 0.5rem;
 }
 .instrument .rail .ant-btn {
   height: 2.5rem;
   font-size: inherit;
-  font-weight: 500;
+  font-weight: inherit;
   color: inherit;
   border: 0;
   background: transparent;
   box-shadow: none;
+  transition:
+    background-color 140ms,
+    color 140ms;
 }
 .instrument .rail .ant-btn:not(:disabled):is(:hover, :focus-visible, [aria-expanded='true']) {
   border: 0;
-  background: var(--rail-hover, #ffffff20);
-  color: #fff;
+  background: #3764471a;
+  color: #183e26;
+}
+.instrument .rail .ant-btn:not(:disabled):active {
+  background: #37644729;
 }
 .instrument .rail .ant-btn:focus-visible {
-  outline: 2px solid #deecbe;
+  outline: 2px solid var(--accent);
 }
 .instrument .rail .ant-switch {
+  background: #6a786f;
+  box-shadow: inset 0 1px 2px #20482d38;
   transition-property: background-color, box-shadow;
 }
 .instrument .rail .ant-switch.ant-switch-checked {
-  background: #b0d19b;
-  box-shadow: inset 0 1px 3px #1c43265c;
+  background: #56834a;
 }
-.instrument .rail .ant-switch:not(.ant-switch-checked) {
-  background: #84918b;
+.instrument .rail .ant-switch:hover {
+  background: #53635a;
+}
+.instrument .rail .ant-switch.ant-switch-checked:hover {
+  background: #3d713d;
 }
 .rail label {
   cursor: pointer;
   padding-block: 0.6rem;
 }
+.instruments,
+.band-switch {
+  display: flex;
+  align-items: center;
+}
+.instruments {
+  gap: 0.95rem;
+}
+.instrument .tone {
+  margin-inline-start: -0.48rem;
+}
 .instrument .tone .ant-btn {
-  --rail-hover: transparent;
-  width: 8.6rem;
-  gap: 0.55rem;
-  padding-inline: 0.6rem;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  width: 8.55rem;
+  gap: 0.46rem;
+  padding-inline: 0.48rem;
   border-radius: 0.5rem;
-  transition: background-color 140ms ease-out;
 }
-@media (hover: hover) and (pointer: fine) {
-  .instrument .tone .ant-btn {
-    --rail-hover: #203e3359;
-  }
+.tone .anticon {
+  font-size: 0.76em;
 }
-.instrument .rail .tone .ant-btn:not(:disabled):is(:active, [aria-expanded='true']) {
-  border: 0;
-  background: #30483e;
-  color: #edf1cf;
-}
-@media (prefers-reduced-motion: reduce) {
-  .instrument .rail .tone .ant-btn {
-    transition: none;
-  }
+.tone .ant-btn > svg {
+  width: 1.52rem;
+  height: 1.52rem;
 }
 .instrument .rail :is(.tone-label, .range-values) {
   display: grid;
-  gap: 0.1rem;
+  gap: 0.16rem;
   justify-items: center;
-  line-height: 1.12;
+  line-height: 1.1;
   white-space: nowrap;
 }
 .instrument .rail :is(.tone-label, .range-values) small {
-  color: #d8eac6;
-  font-size: 0.74rem;
+  color: #445c4b;
+  font-size: max(0.73rem, 11px);
   font-weight: 500;
-  letter-spacing: 0.02em;
-}
-.instrument .tone > span {
-  display: none;
+  letter-spacing: 0.01em;
 }
 .dynamics,
-.instrument .band-switch {
-  padding-left: 0.92rem;
+.band-switch {
+  padding-left: 1rem;
   position: relative;
   white-space: nowrap;
-  border: 0;
 }
 .dynamics::before,
 .band-switch::before,
-.hints .split::after {
+.hints label::before {
   position: absolute;
   content: '';
   left: 0;
   height: 1.2rem;
   width: 1px;
-  background: #dcdac446;
+  background: #53685852;
 }
 .instrument .rail :is(.dynamics, .band-switch) .ant-btn {
   width: 1.9rem;
   margin-right: 0.25rem;
-  color: #d5e2d8;
+  color: #475e4e;
 }
 .hints {
   justify-self: end;
   gap: 0.82rem;
 }
-.hints .split::after {
-  left: auto;
-  right: -0.5rem;
+.hints label {
+  position: relative;
+  padding-left: 0.78rem;
+}
+.hints label::before {
+  top: calc(50% - 0.6rem);
 }
 .hints .split {
-  margin-right: 0.55rem;
   padding-inline: 0.46rem;
 }
 .instrument .rail .octaves .range {
-  border-radius: 0.52rem;
+  border-radius: 0.68rem;
   box-shadow:
-    inset 0 1px 2px #0d291e7a,
-    0 1px #f9fdde30;
-  background: #364b43;
-  color: #edf1cf;
-  width: 13rem;
+    inset 0 1px #ffffffde,
+    0 0 0 1px #5d775520,
+    0 2px 3px #243d3021;
+  background: #f5f8f0d9;
+  width: 13.5rem;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.035em;
+  letter-spacing: 0.025em;
   gap: 0.75rem;
   font-weight: 600;
 }
+.instrument .rail .octaves .range:not(:disabled):hover {
+  background: #fffefa;
+}
 .mapped {
-  color: #e0eddf;
-  font-size: 0.87rem;
-  font-weight: 500;
+  font-size: 0.9rem;
+  font-weight: 550;
 }
 .rail .octaves .ant-btn-icon-only {
   width: 2.7rem;
 }
-.rail .octaves .ant-btn-icon-only:disabled {
-  color: #c6d5cc;
+.instrument .rail .octaves .ant-btn-icon-only:disabled {
+  color: #78877a;
 }
 @media (max-width: 1210px) {
+  .instrument .tone {
+    margin-inline-start: 0;
+  }
   .rail .mapped {
     display: none;
   }
@@ -216,9 +230,6 @@
   .rail .instruments .ant-btn-icon-only {
     margin: 0;
   }
-  .rail .ant-switch {
-    transform: scale(0.94);
-  }
 }
 @media (max-width: 475px) {
   .instrument .rail .ant-btn {
@@ -234,10 +245,10 @@
     justify-content: center;
     row-gap: 0;
   }
-  .rail .hints .split {
-    margin: 0;
+  .rail .hints label {
+    padding-left: 0;
   }
-  .rail .hints .split::after {
+  .rail .hints label::before {
     display: none;
   }
 }
@@ -275,5 +286,16 @@
   .instrument .rail :is(.band-switch, .dynamics) .ant-btn {
     width: 1.7rem;
     margin: 0;
+  }
+}
+@media (max-width: 355px) {
+  .instrument .rail .octaves .range {
+    width: 5.75rem;
+  }
+  .rail .hints .split .ant-btn-icon {
+    display: none;
+  }
+  .instrument .rail .hints .ant-btn-icon-only {
+    width: 2rem;
   }
 }

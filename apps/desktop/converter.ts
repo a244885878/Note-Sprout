@@ -10,6 +10,20 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const directory = join(root, 'local-resources/scores')
 const read = (name: string) => readFileSync(join(tool, name), 'utf8')
 
+function embeddedFonts() {
+  const src = join(root, 'apps/desktop/src')
+  const css = readFileSync(join(src, 'typography.css'), 'utf8')
+  const license = readFileSync(join(root, 'apps/desktop/public/font-licenses.txt'), 'utf8')
+  return (
+    `/* ${license} */\n` +
+    css.replace(
+      /url\(['"]?\.\/assets\/fonts\/([\w-]+\.woff2)['"]?\)/g,
+      (_, name: string) =>
+        `url(data:font/woff2;base64,${readFileSync(join(src, 'assets/fonts', name)).toString('base64')})`,
+    )
+  )
+}
+
 // 在线入口和下载文件共用一个产物，脚本、样式、音高分析线程均内联，支持 file://。
 async function standalone(local: boolean) {
   const result = await build({
@@ -40,10 +54,13 @@ async function standalone(local: boolean) {
   const code = bundle.output[0].code
   return read('index.html')
     .replace('data-local="false"', 'data-local="' + local + '"')
-    .replace('/* css */', () =>
-      read('style.css').replace('WINDOWSILL', () =>
-        readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
-      ),
+    .replace(
+      '/* css */',
+      () =>
+        embeddedFonts() +
+        read('style.css').replace('WINDOWSILL', () =>
+          readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
+        ),
     )
     .replace('/* js */', () => code.replace(/<\/script/gi, '<\\/script'))
 }

@@ -74,7 +74,7 @@
   place-items: center;
   width: 1.61em;
   font-size: 1.02em;
-  color: #7a796b;
+  color: #616455;
 }
 .tip-panel kbd {
   display: inline-grid;
@@ -88,11 +88,7 @@
     0 2px 0 #c4bdac,
     0 3px 4px #453b2717;
   color: var(--ink);
-  font:
-    650 1.24em/1 ui-monospace,
-    'SFMono-Regular',
-    Consolas,
-    monospace;
+  font: 650 1.24em/1 var(--font-key);
 }
 .tip-panel kbd[data-black='true'] {
   background: linear-gradient(#464c48, #262c28);
@@ -214,6 +210,34 @@
   width: 3px;
   background: currentColor;
   border-radius: 3px;
+}
+/* 琴键区的按钮可能恰好在视口中间，浮层在按钮任一侧都应能完整展开。 */
+.band-help,
+.dynamics-help {
+  max-block-size: calc(50dvh - 2.5rem);
+}
+@media (min-width: 600px) and (max-height: 560px) {
+  .band-help,
+  .dynamics-help {
+    inline-size: min(42em, calc(100vw - 2rem));
+    padding: 0.65em 1em;
+    line-height: 1.38;
+  }
+  .tip-panel :is(.band-help, .dynamics-help) h2 {
+    margin-bottom: 0.25em;
+  }
+  .band-options,
+  .dynamics-options {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 0.36em;
+  }
+  .band-options > div,
+  .dynamics-options > div {
+    padding-block: 0.41em;
+  }
+  :is(.band-help, .dynamics-help) .tip-footnote {
+    margin-top: 0.36em;
+  }
 }
 @container (width < 22em) {
   .key-example {

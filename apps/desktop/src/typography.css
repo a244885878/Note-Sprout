@@ -1,0 +1,40 @@
+/* 首屏字体随应用预载。慢连接优先保留第一次排版，避免演奏时替换字形。 */
+@font-face {
+  font-family: Nunito;
+  src: url('./assets/fonts/nunito-latin.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: optional;
+}
+@font-face {
+  font-family: 'NoteSprout Round';
+  src: url('./assets/fonts/notesprout-round.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: optional;
+}
+:root {
+  --font-system:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC',
+    sans-serif;
+  --font-content: Nunito, var(--font-system);
+  --font-title: 'Songti SC', STSong, 'Noto Serif CJK SC', SimSun, serif;
+  --font-key: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-family: Nunito, 'NoteSprout Round', var(--font-system);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+/* 歌名、歌词和文件内容不限字库，避免同一句话中混用圆体与回退字体。 */
+.song-entry .row-main strong,
+.song-entry .row-main small,
+.library-search [role='option'] strong,
+.lyrics p[aria-label],
+.lyrics .lyric-gap > span,
+input.ant-input,
+textarea.ant-input {
+  font-family: var(--font-content);
+}
+@media (pointer: coarse) {
+  :is(.ant-modal-root, .ant-popover, main)
+    :is(input.ant-input, textarea.ant-input, .ant-input-number-input, .ant-select-input) {
+    font-size: max(1rem, 16px);
+  }
+}

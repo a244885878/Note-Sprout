@@ -1,5 +1,5 @@
 import { pianoKeys, type keyboardMap } from '@notesprout/music-theory'
-import type { CSSProperties, PointerEvent } from 'react'
+import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from 'react'
 import './keyboard.css'
 
 interface Props {
@@ -7,6 +7,7 @@ interface Props {
   target?: number
   next?: number
   full?: boolean
+  compact?: boolean
   hints: boolean
   mapping: ReturnType<typeof keyboardMap>
   split: boolean
@@ -27,10 +28,12 @@ function makeRow(keys: typeof pianoKeys) {
 const single = [makeRow(pianoKeys)]
 // 练琴时保留映射区两侧的琴键，始终从白键开始并结束，不切断黑键。
 const white = pianoKeys.filter((key) => !key.black)
-function focusRow(start: number) {
+function focusRow(start: number, compact: boolean) {
   const index = white.findIndex((key) => key.midi >= start)
-  const first = Math.max(0, Math.min(white.length - 29, index - 3))
-  return makeRow(pianoKeys.slice(white[first]!.midi - 21, white[first + 28]!.midi - 20))
+  // 窄屏给 17 个映射白键留足宽度，桌面额外保留两侧的琴键。
+  const width = compact ? 17 : 29
+  const first = Math.max(0, Math.min(white.length - width, index - (compact ? 0 : 3)))
+  return makeRow(pianoKeys.slice(white[first]!.midi - 21, white[first + width - 1]!.midi - 20))
 }
 const double = [makeRow(pianoKeys.slice(0, 44)), makeRow(pianoKeys.slice(44))]
 
@@ -41,9 +44,29 @@ export default function Keyboard({
   input,
   mapping,
   split,
+  compact = false,
   full = true,
   next,
 }: Props) {
+  const keyboard = useRef<HTMLDivElement>(null)
+  const start = mapping[0]!.midi
+  const end = mapping.at(-1)!.midi
+  useLayoutEffect(() => {
+    const keys = keyboard.current
+    if (!keys || split || !full) return
+    // 单排全键盘只有在窄屏才需要横向滚动。仅在换区和尺寸变化时重新对齐。
+    const center = () => {
+      if (keys.scrollWidth <= keys.clientWidth) return
+      const left = keys.querySelector<HTMLElement>(`[data-midi="${start}"]`)
+      const right = keys.querySelector<HTMLElement>(`[data-midi="${end}"]`)
+      if (left && right)
+        keys.scrollLeft =
+          (left.offsetLeft + right.offsetLeft + right.offsetWidth - keys.clientWidth) / 2
+    }
+    center()
+    window.addEventListener('resize', center)
+    return () => window.removeEventListener('resize', center)
+  }, [split, full, start, end])
   const labels = new Map(mapping.map((key) => [key.midi, key.label]))
   const release = (event: PointerEvent) => input('pointer' + event.pointerId)
   const hit = (event: PointerEvent) => {
@@ -87,6 +110,7 @@ export default function Keyboard({
   }
   return (
     <div
+      ref={keyboard}
       className="keyboard"
       role="group"
       aria-label="琴键"
@@ -106,7 +130,7 @@ export default function Keyboard({
       onLostPointerCapture={release}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {(split ? double : full ? single : [focusRow(mapping[0]!.midi)]).map(({ count, layout }) => (
+      {(split ? double : full ? single : [focusRow(start, compact)]).map(({ count, layout }) => (
         <div
           className="key-row"
           key={count + '-' + layout[0]!.midi}

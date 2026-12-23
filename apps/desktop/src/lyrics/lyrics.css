@@ -168,10 +168,29 @@
   }
 }
 .lyrics p .missing {
-  font-size: 0.93rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.68rem;
+  font-size: 1rem;
   font-weight: 400;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: var(--muted);
+}
+.lyrics .missing::before,
+.lyrics .missing::after {
+  content: '';
+  width: min(5rem, 12vw);
+  height: 1px;
+  background: #dcded5;
+  margin-inline: 0.65rem;
+}
+@media (max-width: 640px) {
+  .lyrics .missing::before,
+  .lyrics .missing::after {
+    margin-inline: 0;
+    width: 6vw;
+  }
 }
 
 .lyric-gap {

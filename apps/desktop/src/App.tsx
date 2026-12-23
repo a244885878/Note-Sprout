@@ -96,7 +96,6 @@ export default function App() {
                 <label htmlFor="auto-dynamics">自动力度</label>
                 <Popover
                   placement="top"
-                  trigger={['click', 'hover']}
                   open={help}
                   onOpenChange={setHelp}
                   classNames={{ root: 'playing-tip', container: 'tip-panel' }}
@@ -188,6 +187,7 @@ export default function App() {
               active={piano.active}
               mapping={piano.mapping}
               split={split}
+              compact={compact}
               full={full}
               next={piano.upcoming?.octave === piano.octave ? piano.upcoming.key.midi : undefined}
               target={piano.target?.midi}

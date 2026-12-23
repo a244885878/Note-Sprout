@@ -42,6 +42,15 @@ export default function Header({ pressedKeys, volume, updateVolume, openLibrary 
           <img width="32" height="34" src={logo} alt="" />
           音芽 <span>NoteSprout</span>
         </h1>
+        <Button
+          type="text"
+          className="library-button"
+          aria-label="我的曲库"
+          onClick={openLibrary}
+          icon={<ReadOutlined />}
+        >
+          我的曲库
+        </Button>
         <Tooltip title="作者的 GitHub · a244885878">
           <Button
             type="text"
@@ -54,15 +63,6 @@ export default function Header({ pressedKeys, volume, updateVolume, openLibrary 
             aria-label="作者的 GitHub 主页（在新标签页打开）"
           />
         </Tooltip>
-        <Button
-          type="text"
-          className="library-button"
-          aria-label="我的曲库"
-          onClick={openLibrary}
-          icon={<ReadOutlined />}
-        >
-          我的曲库
-        </Button>
         <div className="controls">
           <div className="volume">
             <Tooltip title={mute}>

@@ -28,7 +28,7 @@
   display: inline-block;
   font-weight: 650;
   margin-right: 0.3em;
-  color: #875418;
+  color: #984511;
 }
 .touch-level[data-touch='轻弹'] {
   font-weight: 500;
@@ -63,7 +63,7 @@
 .instruction em,
 .target {
   font-style: normal;
-  color: #713e24;
+  color: #913e12;
   font-weight: 600;
 }
 .target {
@@ -80,18 +80,16 @@
 .playing-guide kbd {
   display: inline-grid;
   place-items: center;
-  height: 1.65em;
+  height: 1.63em;
   padding-bottom: 0.1em;
-  border-radius: 0.42em;
-  background: linear-gradient(#ba5425, #9f401b);
+  border-radius: 0.43em;
+  background: linear-gradient(#ea8c3b, #ce5f18 26%, #bf5414 82%);
   box-shadow:
-    inset 0 -0.13em #843717,
-    0 2px 4px #713e2421;
+    inset 0 1px #ffffff69,
+    inset 0 -0.11em #a3430b,
+    0 2px 4px #94390f22;
   color: white;
-  font:
-    700 1.8em/1 Menlo,
-    ui-monospace,
-    monospace;
+  font: 700 1.9em/1 var(--font-key);
 }
 .next {
   gap: 0.52em;
@@ -101,13 +99,13 @@
   color: #89897d;
 }
 .next kbd {
-  background: #d7e9cf;
-  color: #264e35;
-  font-size: 1.42em;
-  min-width: 1.75em;
-  height: 1.6em;
-  border-radius: 0.4em;
-  box-shadow: inset 0 -0.12em #b8d0b0;
+  background: linear-gradient(#e9f2e6, #dcebd8);
+  color: #335e40;
+  font-size: 1.52em;
+  min-width: 1.8em;
+  height: 1.66em;
+  border-radius: 0.46em;
+  box-shadow: inset 0 -0.11em #b5ccb0;
 }
 .hold {
   color: var(--accent);

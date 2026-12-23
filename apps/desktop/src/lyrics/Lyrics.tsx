@@ -1,6 +1,6 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { Button } from 'antd'
-import { EditOutlined } from '@ant-design/icons'
+import { EditOutlined, FileTextOutlined } from '@ant-design/icons'
 import type { Session } from '../piano/session'
 import type { Selection } from '../score/SongControls'
 import { cueAt, instrumentalLabel, lyricGap, lyricTimeline } from './timeline'
@@ -39,7 +39,6 @@ export default function Lyrics({
   const paused = (session.mode === 'demo' || session.mode === 'perform') && session.paused
   const words = cue?.words ?? []
   const preview = !playing || (session.mode === 'perform' && session.countIn > 0)
-  if (!edit && !hasLyrics && song.source === 'original') return null
   return (
     <div className="lyrics">
       <span>{raw && raw === song.practiceText ? '原创练唱词' : '歌词'}</span>
@@ -50,7 +49,10 @@ export default function Lyrics({
             <small>第 {gap.measure} 小节待补词</small>
           </span>
         ) : cue?.missing ? (
-          <span className="missing">暂未上传歌词</span>
+          <span className="missing">
+            <FileTextOutlined aria-hidden="true" />
+            暂未上传歌词
+          </span>
         ) : words.length ? (
           words.map((word, i) => (
             <span

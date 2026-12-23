@@ -1,7 +1,7 @@
 .case {
   display: flex;
   flex: 1;
-  padding: 0 clamp(0.5rem, 1.66vw, 2rem) 0.88rem;
+  padding: 0 clamp(0.42rem, 1.25vw, 2rem) 0.88rem;
 }
 .keyboard {
   display: grid;
@@ -20,13 +20,14 @@
   position: relative;
   isolation: isolate;
   min-height: 10rem;
-  background: #878776;
+  background: #979489;
   border-radius: 0.25rem;
   box-shadow:
-    0 -3px #aa674a,
-    0 -5px #1c2b25,
-    0 3px 7px #0d191675,
-    0 0 0 3px #15261f;
+    0 -0.22rem #8a302b,
+    0 -0.26rem #66352c,
+    0 0.11rem #516558,
+    0 0.22rem 0.34rem #1a302841,
+    0 0 0 1px #65776a;
 }
 .key-row::after {
   content: '';
@@ -52,190 +53,191 @@
   appearance: none;
   border: 0;
   touch-action: none;
-  transition: transform 60ms ease;
 }
 .key:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid #255d45;
   outline-offset: -3px;
 }
+.key:is(.accidental, [aria-current], [aria-pressed='true']):focus-visible {
+  outline-color: white;
+}
 .natural {
+  --keycap-position: max(1.72rem, 18%);
+  --keycap-size: 0.94rem;
   flex: 1;
-  margin-inline: min(0.06vw, 0.9px);
-  border-radius: 0 0 0.2rem 0.2rem;
-  background: linear-gradient(#edeae0, #f9f7ee 12%, #fffef9 63%, #f5f3ea);
+  margin-inline: min(0.052vw, 0.86px);
+  border-radius: 0 0 0.25rem 0.25rem;
+  background: linear-gradient(#efebe1, #fffcf6 12%, #fffdf9 60%, #f8f6f0);
   box-shadow:
-    inset 0 -0.38rem #d3cebf,
-    inset 0 -0.52rem #fffefa,
-    inset 0 0 0.16rem #4b412f26;
+    inset 0 -0.34rem #d3cfc3,
+    inset 0 -0.45rem #fff,
+    inset 0 0 0.18rem #493e2d24;
 }
 .accidental {
+  --keycap-position: 1.15rem;
+  --keycap-size: 0.8rem;
   z-index: 1;
   position: absolute;
   transform: translateX(-50%);
-  height: 61.5%;
-  width: calc(62% / var(--white-keys));
-  background: linear-gradient(to right, #111612, #2b312c 12%, #252a26 82%, #161a18);
+  height: 60%;
+  width: calc(58% / var(--white-keys));
+  background: linear-gradient(to right, #151715, #292d2b 14%, #222523 84%, #141615);
   color: white;
-  border-radius: 0 0 0.16rem 0.16rem;
+  border-radius: 0 0 0.2rem 0.2rem;
   box-shadow:
-    inset 0 -0.56rem #181b1a,
-    inset 0 -0.63rem #76796d,
-    0 0.22rem 0.32rem #19191085;
+    inset 0 -0.5rem #161917,
+    inset 0 -0.58rem #71736c,
+    0 0.22rem 0.34rem #19191073;
 }
 .note-name {
   position: absolute;
-  bottom: 0.72rem;
-  color: #606b61;
-  font:
-    500 clamp(9px, 0.77vw, 0.85rem)/1 Arial,
-    sans-serif;
+  bottom: 0.73rem;
+  color: #535f56;
+  font: 550 clamp(9px, 0.78vw, 0.86rem)/1 var(--font-content);
 }
 .keycap {
   position: absolute;
-  bottom: max(1.6rem, 17%);
-  color: #404e44;
-  font:
-    600 0.92rem/1 Menlo,
-    ui-monospace,
-    'SFMono-Regular',
-    Consolas,
-    monospace;
+  bottom: var(--keycap-position);
+  color: #304738;
+  font: 650 var(--keycap-size)/1 var(--font-key);
 }
 .accidental .keycap {
-  bottom: 1.05rem;
   color: inherit;
-  font-size: 0.8rem;
-}
-
-.keyboard[data-focus='true'] .keycap {
-  font-size: 1.18rem;
-}
-.keyboard[data-focus='true'] .accidental .keycap {
-  font-size: 0.97rem;
-  bottom: 1.3rem;
   font-weight: 500;
 }
+.keyboard[data-focus='true'] .natural {
+  --keycap-size: 1.3rem;
+  --keycap-position: max(2rem, 19%);
+}
+.keyboard[data-focus='true'] .accidental {
+  --keycap-size: 1rem;
+  --keycap-position: 1.3rem;
+}
 .keyboard[data-focus='true'] .note-name {
-  font-size: 0.8rem;
-  bottom: 0.86rem;
+  font-size: 0.9rem;
+  bottom: 0.92rem;
 }
-.key[data-next] {
-  background: linear-gradient(#cedfc5, #f6f9ee 18%, #c3ddb3 94%);
+.natural[data-next] {
+  background: linear-gradient(#d6e7d3, #f7fcf3 24%, #dbe9d4 93%);
   box-shadow:
-    inset 0 -0.38rem #98b28d,
-    inset 0 -0.5rem #e1eccc;
+    inset 0 -0.34rem #a6bca0,
+    inset 0 -0.45rem #f4f9ee;
 }
-.key[data-next] span {
-  color: #305941;
+.natural[data-next] span {
+  color: #294b35;
 }
 .accidental[data-next] {
-  background: linear-gradient(#263c31, #456c55);
+  background: linear-gradient(#2b4a36, #487352);
   box-shadow:
-    inset 0 -0.55rem #274332,
+    inset 0 -0.5rem #274332,
+    inset 0 -0.6rem #a7cc98,
     0 0.2rem 0.28rem #292e2380;
-}
-.accidental[data-next] span {
-  color: #fff;
 }
 .key[aria-current]::after {
   content: '';
   position: absolute;
-  bottom: 30%;
-  border-inline: 0.32rem solid transparent;
-  border-top: 0.4rem solid #fff4e9;
+  bottom: calc(var(--keycap-position) + var(--keycap-size) + 0.16rem);
+  border-inline: min(0.35rem, 1.2vw) solid transparent;
+  border-top: 0.4rem solid white;
+  filter: drop-shadow(0 1px 1px #7b321c66);
 }
-.accidental[aria-current]::after {
-  bottom: 55%;
+@media (hover: hover) {
+  .natural:hover {
+    background-color: #f7eddc;
+    background-blend-mode: multiply;
+  }
+  .accidental:hover:not([aria-current], [aria-pressed='true'], [data-next]) {
+    background: linear-gradient(to right, #1e2622, #454f47 15%, #384139 86%, #1f2621);
+  }
 }
-.key[aria-current] {
-  background: linear-gradient(#ffefc2, #ffd68e 30%, #c97533 54%, #ae4d20 83%);
+.key:is([aria-current], [aria-pressed='true']) {
+  /* 短琴键上也让深色覆盖整行白字和指示三角。 */
+  --label-start: calc(100% - var(--keycap-position) - var(--keycap-size) - 0.56rem);
+}
+.natural:is([aria-current], [aria-pressed='true']) {
+  background: linear-gradient(
+    #fff0c5,
+    #ffdb93 30%,
+    #e48130 min(55%, var(--label-start) - 12%),
+    #b75216 min(73%, var(--label-start)),
+    #a94512
+  );
   box-shadow:
-    inset 0 -0.38rem #883814,
-    inset 0 -0.48rem #efad78,
-    inset 0 0 6px #a3571a8a;
+    inset 0 -0.34rem #883814,
+    inset 0 -0.45rem #f5aa6f,
+    inset 0 0 6px #9b551a5c;
 }
-.accidental[aria-current] {
-  background: linear-gradient(#9c5528, #cd7736 48%, #96481f);
+.accidental:is([aria-current], [aria-pressed='true']) {
+  background: linear-gradient(#b4591c, #dc7a2a 30%, #a94817 min(69%, var(--label-start)));
   box-shadow:
-    inset 0 -0.55rem #773914,
+    inset 0 -0.5rem #773914,
+    inset 0 -0.58rem #ed9f66,
     0 0.2rem 0.35rem #4c231585;
 }
-.key[aria-current] span {
-  color: #fff;
+.key:is([aria-current], [aria-pressed='true']) span {
+  color: white;
+}
+/* 按下时只收窄键沿，不移动命中区域，以免连滑时反复触发相邻琴键。 */
+.key[aria-pressed='true'] {
+  box-shadow:
+    inset 0 -0.2rem #843813,
+    inset 0 -0.28rem #ea9963,
+    inset 0 0.2rem 0.65rem #88432447;
+}
+.keyboard[data-split='true'] .key-row {
+  min-height: 7.5rem;
+}
+.keyboard[data-split='true'] .natural {
+  --keycap-position: max(1.45rem, 17%);
+}
+.keyboard[data-split='true'] .note-name {
+  bottom: 0.55rem;
+  font-size: min(0.76rem, 1.6vw);
+}
+@media (max-height: 835px) {
+  .case {
+    padding-bottom: 0.55rem;
+  }
+  .keyboard[data-split='true'] .key-row {
+    min-height: 7rem;
+  }
 }
 @media (max-height: 780px) {
   .key-row {
     min-height: 9rem;
   }
-  .keyboard[data-focus='true'] .natural .keycap {
-    font-size: 1rem;
+  .keyboard[data-focus='true'] .natural {
+    --keycap-size: 1.05rem;
+    --keycap-position: max(1.61rem, 18%);
   }
   .keyboard[data-focus='true'] .note-name {
-    bottom: 0.67rem;
+    bottom: 0.65rem;
     font-size: 0.75rem;
   }
 }
-@media (hover: hover) {
-  .natural:hover:not([aria-current]) {
-    background-color: #f8eed9;
-    background-blend-mode: multiply;
-  }
-  .accidental:hover {
-    filter: brightness(1.4);
-  }
-}
-.key[aria-pressed='true'] {
-  transition: none;
-  transform: translateY(0.17rem);
-  background: linear-gradient(#eeb575, #a64e26 80%);
-  box-shadow:
-    inset 0 -0.2rem #883e1d,
-    inset 0 0.2rem 0.65rem #88432447;
-}
-.key[aria-pressed='true'] span {
-  color: white;
-}
-.key[aria-pressed='true']::after {
-  border-top-color: white;
-}
-.accidental[aria-pressed='true'] {
-  transform: translate(-50%, 0.17rem);
-}
-.keyboard[data-split='true'] .key-row {
-  min-height: 7.5rem;
-}
-.keyboard[data-split='true'] .natural .keycap {
-  bottom: max(1.5rem, 17%);
-}
-.keyboard[data-split='true'] .note-name {
-  bottom: 0.56rem;
-}
-.keyboard[data-split='true'] .natural[aria-current]::after {
-  bottom: 33%;
-}
 @media (max-width: 1100px) {
-  .keyboard[data-split='false'] .accidental .keycap {
-    font-size: 0.63rem;
+  .keyboard[data-split='false'] .accidental {
+    --keycap-size: 0.68rem;
   }
   .keyboard[data-split='false'] .note-name {
-    font-size: 8px;
+    font-size: 9px;
   }
 }
 @media (max-width: 620px) {
   .keyboard .note-name,
   .keyboard[data-focus='true'] .note-name {
-    font-size: 8px;
+    font-size: clamp(8px, 2.15vw, 10px);
   }
-  .keyboard .keycap,
-  .keyboard[data-focus='true'] .keycap {
-    font-size: 0.77rem;
+  .keyboard .natural,
+  .keyboard[data-focus='true'] .natural {
+    --keycap-size: 0.8rem;
   }
-  .keyboard .accidental .keycap,
-  .keyboard[data-focus='true'] .accidental .keycap {
-    font-size: 0.6rem;
+  .keyboard .accidental,
+  .keyboard[data-focus='true'] .accidental {
+    --keycap-size: 0.63rem;
   }
   .keyboard:not([data-focus='true'])[data-split='false'] .key-row {
-    min-width: 38rem;
+    min-width: min(64rem, 285vw);
   }
   .keyboard:not([data-focus='true'])[data-split='false'] {
     overflow-x: auto;
@@ -244,10 +246,5 @@
   }
   .keyboard:not([data-focus='true'])[data-split='false'] .key {
     touch-action: pan-x;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .key {
-    transition: none;
   }
 }
