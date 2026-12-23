@@ -7,6 +7,7 @@ export type Saved = {
   data?: Definition
   raw: string
   revision: number
+  deleted?: true
 }
 function open() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -60,13 +61,23 @@ export async function commit(change: Saved, file?: File, remove = false, backing
       const previous = scores.get(change.id)
       previous.onsuccess = () => {
         const prior = previous.result as Saved | undefined
-        if ((prior?.revision ?? 0) !== change.revision - 1) {
+        if (prior?.deleted || (prior?.revision ?? 0) !== change.revision - 1) {
           tx.abort()
           return
         }
         try {
           if (remove) {
-            scores.delete(change.id)
+            if (change.data) {
+              scores.delete(change.id)
+            } else {
+              // 本地谱会随页面再次载入。只保留删除标记，不占用曲名或保留歌词。
+              scores.put({
+                id: change.id,
+                revision: change.revision,
+                deleted: true,
+                raw: '',
+              } satisfies Saved)
+            }
             audio.delete(change.id)
             audio.delete('backing:' + change.id)
           } else {

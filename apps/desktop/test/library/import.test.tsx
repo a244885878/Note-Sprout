@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
-import { buildSong, prepare, type Definition } from '../../src/importer/definition'
+import { buildSong, legacyKey, prepare, type Definition } from '../../src/importer/definition'
 import { fromMelody } from '../../src/importer/melody'
 import { readMusic, readWords, sample } from '../../src/importer/read'
-import { lyricLabel } from '../../src/collection/context'
+import { canRemove, defaults, lyricLabel, restoreEntries } from '../../src/collection/context'
 import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
 import ImportProgress from '../../src/collection/ImportProgress'
 import Guide from '../../src/score/Guide'
@@ -84,6 +84,31 @@ test('示例曲谱可导入，歌词可以同传，拒绝重复曲目和错误�
   const row = { id: 'local', song: buildSong(json), revision: 1, raw: '' }
   expect(lyricLabel(row)).toBe('无歌词')
   expect(lyricLabel({ ...row, raw: words })).toBe('有歌词')
+})
+
+test('本地谱删除后刷新不再出现，保留内置示范并允许同名重新导入', () => {
+  const example = defaults[0]!
+  const local = { id: legacyKey(song), song, raw: '', revision: 0 }
+  const catalog = [example, local]
+  expect(canRemove(example)).toBe(false)
+  expect(canRemove(local)).toBe(true)
+  const edited = { id: local.id, revision: 1, raw: '旧歌词' }
+  expect(restoreEntries(catalog, [edited]).rows[1]?.raw).toBe('旧歌词')
+
+  const removed = { id: local.id, revision: 2, deleted: true as const, raw: '' }
+  const { rows, invalid } = restoreEntries(catalog, [removed])
+  expect(invalid).toBe(0)
+  expect(rows).toEqual([example])
+  const name = prepare(
+    tune,
+    '',
+    rows.map((row) => row.song.title),
+  )
+  const imported = { id: 'new', name, data: tune, raw: '', revision: 1 }
+  const restored = restoreEntries(catalog, [removed, imported]).rows
+  expect(restored).toHaveLength(2)
+  expect(restored[1]).toMatchObject({ id: 'new', raw: '', song: { title: tune.title } })
+  expect(canRemove(restored[1]!)).toBe(true)
 })
 
 test('拒绝空白、乱码、损坏、超限和超出琴键范围的导入', async () => {

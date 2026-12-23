@@ -1,11 +1,13 @@
 import { createContext, useContext } from 'react'
 import { library, type Song } from '../library/catalog'
-import { legacyKey, type Definition } from '../importer/definition'
+import { buildSong, legacyKey, legacyLyrics, type Definition } from '../importer/definition'
 import { embedded, measureWords, isInstrumental } from '../lyrics/source'
+import { parseLines } from '../lyrics/timeline'
 import type { Saved } from './cache'
 export interface Entry extends Saved {
   song: Song
 }
+export const canRemove = (row: Entry) => row.song.source === 'personal'
 export const hasWords = (row: Entry) => !!row.raw || embedded(row.song)
 export function lyricLabel(row: Entry) {
   if (!hasWords(row)) return '无歌词'
@@ -19,6 +21,37 @@ export function lyricLabel(row: Entry) {
 export const defaults = library.songs.map(
   (song) => ({ song, id: legacyKey(song), revision: 0, raw: '' }) as Entry,
 )
+
+export function restoreEntries(catalog: Entry[], records: Saved[]) {
+  const songs: Entry[] = []
+  let invalid = 0
+  for (const record of records) {
+    if (record.deleted || !record.data) continue
+    try {
+      const song = buildSong(record.data, record.id)
+      if (record.raw) parseLines(record.raw, song)
+      songs.push({ ...record, song })
+    } catch {
+      invalid++
+    }
+  }
+  const byId = new Map(records.map((item) => [item.id, item]))
+  const fixed = catalog
+    .filter((row) => !canRemove(row) || !byId.get(row.id)?.deleted)
+    .map((row) => {
+      const stored = byId.get(row.id)
+      if (!stored) return { ...row, raw: legacyLyrics(row.song) }
+      try {
+        if (stored.raw) parseLines(stored.raw, row.song)
+        return { ...row, raw: stored.raw, revision: stored.revision }
+      } catch {
+        invalid++
+        return { ...row, revision: stored.revision }
+      }
+    })
+  return { rows: [...fixed, ...songs], invalid }
+}
+
 type Model = {
   entries: Entry[]
   ready: boolean

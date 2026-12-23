@@ -34,7 +34,6 @@
 .file-block .pick-music.ant-btn {
   height: auto;
   white-space: normal;
-  border: 0;
   border-radius: inherit;
   background: transparent;
   color: inherit;
@@ -46,6 +45,11 @@
   text-align: start;
   gap: 1rem;
   padding: 1.38rem 0.85rem;
+}
+/* 上传区只画外层虚线框，保留 Ant 按钮在各状态下相同的透明边框。 */
+.file-block .pick-music.ant-btn:not(:disabled):is(:hover, :active) {
+  color: inherit;
+  background: transparent;
 }
 .pick-music > .anticon {
   display: grid;
@@ -237,7 +241,7 @@
   padding-inline: 1.2rem;
 }
 @media (hover: hover) and (pointer: fine) {
-  .file-block .pick-music.ant-btn:not(:disabled):hover {
+  .file-block[data-drag='false'] .pick-music.ant-btn:not(:disabled):hover {
     background: #eef5e9;
   }
 }

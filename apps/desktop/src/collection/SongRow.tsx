@@ -8,7 +8,7 @@ import {
   ReadOutlined,
 } from '@ant-design/icons'
 import { originalFile } from './cache'
-import { useCollection, lyricLabel, PreviewVolume, type Entry } from './context'
+import { useCollection, canRemove, lyricLabel, PreviewVolume, type Entry } from './context'
 
 function Original({ id }: { id: string }) {
   const [url, setUrl] = useState<string>()
@@ -149,17 +149,23 @@ export default function SongRow({
             '选用'
           )}
         </Button>
-        {data && (
+        {canRemove(entry) && (
           <Popconfirm
+            classNames={{ root: 'delete-song-confirm' }}
+            placement="topRight"
             title={'删除《' + song.title + '》？'}
-            description="同时删除本机缓存的曲谱、歌词和音频。原文件不受影响。"
+            description={
+              data
+                ? '同时删除本机缓存的曲谱、歌词和音频。原文件不受影响。'
+                : '从当前浏览器的曲库移除这首曲子，并删除已编辑的歌词。原谱文件保留，可重新导入。'
+            }
             okText="确认删除"
             cancelText="取消"
             okButtonProps={{ danger: true, loading: saving }}
             onConfirm={deleteSong}
           >
             <Button
-              disabled={!ready}
+              disabled={!ready || saving}
               type="text"
               className="delete-song"
               icon={<DeleteOutlined aria-hidden="true" />}

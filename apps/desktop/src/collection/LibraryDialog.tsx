@@ -9,7 +9,7 @@ import {
 import { Alert, Button, Empty, Input, Modal, Segmented } from 'antd'
 import { matches, type Song } from '../library/catalog'
 import LyricEditor from '../lyrics/LyricEditor'
-import { useCollection, hasWords, type Entry } from './context'
+import { useCollection, canRemove, hasWords, type Entry } from './context'
 import SongRow from './SongRow'
 import ImportForm from './ImportForm'
 import './library.css'
@@ -119,11 +119,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                 添加曲子
               </Button>
             </div>
-            <div
-              className="shelf-list"
-              ref={list}
-              data-removable={entries.some((entry) => !!entry.data)}
-            >
+            <div className="shelf-list" ref={list} data-removable={entries.some(canRemove)}>
               {rows.map((entry) => (
                 <SongRow
                   key={entry.id}

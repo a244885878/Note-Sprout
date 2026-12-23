@@ -1,36 +1,11 @@
 import { saveChoice } from '../piano/recommendation'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
-import { buildSong, prepare, legacyLyrics, type Definition } from '../importer/definition'
+import { buildSong, prepare, type Definition } from '../importer/definition'
 import { parseLines } from '../lyrics/timeline'
-import { commit, listSaved, storageError, type Saved } from './cache'
-import { Collection, defaults, unavailable, type Entry } from './context'
-function hydrate(records: Saved[]) {
-  const songs: Entry[] = []
-  let invalid = 0
-  for (const record of records) {
-    if (!record.data) continue
-    try {
-      const song = buildSong(record.data, record.id)
-      if (record.raw) parseLines(record.raw, song)
-      songs.push({ ...record, song })
-    } catch {
-      invalid++
-    }
-  }
-  const byId = new Map(records.map((item) => [item.id, item]))
-  const fixed = defaults.map((row) => {
-    const stored = byId.get(row.id)
-    if (!stored) return { ...row, raw: legacyLyrics(row.song) }
-    try {
-      if (stored.raw) parseLines(stored.raw, row.song)
-      return { ...row, raw: stored.raw, revision: stored.revision }
-    } catch {
-      invalid++
-      return { ...row, revision: stored.revision }
-    }
-  })
-  return { rows: [...fixed, ...songs], invalid }
-}
+import { commit, listSaved, storageError } from './cache'
+import { Collection, canRemove, defaults, restoreEntries, unavailable, type Entry } from './context'
+
+const builtIn = defaults.filter((row) => !canRemove(row))
 
 export default function CollectionProvider({ children }: { children: ReactNode }) {
   const [rows, setRows] = useState(defaults)
@@ -43,7 +18,7 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     try {
       const records = await listSaved()
       if (attempt !== generation.current) return
-      const state = hydrate(records)
+      const state = restoreEntries(defaults, records)
       setRows(state.rows)
       setReady(true)
       setIssue(state.invalid ? '有本地曲谱格式异常，已跳过，原数据仍保留。' : '')
@@ -97,10 +72,18 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     return song
   }
   async function remove(row: Entry) {
-    if (!row.data) throw new Error('只能删除从网页导入的曲目。')
+    if (!canRemove(row)) throw new Error('内置示范曲不可删除。')
     await write(row, true)
-    saveChoice(row.id + '.solo')
-    saveChoice(row.id + '.vocal')
+    if (row.data) {
+      saveChoice(row.id + '.solo')
+      saveChoice(row.id + '.vocal')
+    } else {
+      try {
+        localStorage.removeItem(row.id)
+      } catch {
+        // 旧版歌词存储不可用时，IndexedDB 的删除标记仍然有效。
+      }
+    }
   }
   async function saveWords(row: Entry, raw: string) {
     if (raw) parseLines(raw, row.song)
@@ -113,7 +96,8 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     add,
     saveWords,
     remove,
-    entries: rows,
+    // 首次读取完成前，避免已删除的本地谱短暂出现在选曲列表里。
+    entries: !ready && !issue ? builtIn : rows,
   }
   return <Collection.Provider value={value}>{children}</Collection.Provider>
 }

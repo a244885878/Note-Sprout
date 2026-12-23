@@ -306,6 +306,10 @@
 .shelf-row .delete-song.ant-btn {
   color: #746d62;
 }
+.ant-popconfirm.delete-song-confirm {
+  max-width: min(22rem, calc(100vw - 4rem));
+  overflow-wrap: anywhere;
+}
 .original-audio {
   padding: 0.3rem 0 0 4rem;
 }

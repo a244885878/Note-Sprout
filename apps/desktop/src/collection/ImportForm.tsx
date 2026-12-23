@@ -135,7 +135,10 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           e.preventDefault()
           if (!disabled) setDrag(true)
         }}
-        onDragLeave={() => setDrag(false)}
+        onDragLeave={(e) => {
+          if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
+          setDrag(false)
+        }}
         onDropCapture={(e) => {
           e.stopPropagation()
           e.preventDefault()
