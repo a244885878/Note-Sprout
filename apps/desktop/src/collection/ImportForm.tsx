@@ -253,7 +253,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
             <p className="draft-note">
               <strong>自动推荐 · {recommendation.label}</strong> 常用音域 {recommendation.melody}。
               {recommendation.reason}
-              可在键盘上方调整音色和音区。
+              选曲时自动匹配音区，保留当前乐器。
             </p>
           )}
           {item.backing && (

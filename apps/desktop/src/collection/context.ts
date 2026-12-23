@@ -1,3 +1,4 @@
+import type { Tone } from '../piano/timbres'
 import { createContext, useContext } from 'react'
 import { library, type Song } from '../library/catalog'
 import { cachedAudioAuthor } from '../importer/audioInfo'
@@ -77,7 +78,10 @@ type Model = {
 export async function unavailable(): Promise<never> {
   throw new Error('请等待曲库载入。')
 }
-export const PreviewVolume = createContext(0.65)
+export const PreviewSettings = createContext<{ volume: number; tone: Tone }>({
+  volume: 0.65,
+  tone: 'piano',
+})
 export const Collection = createContext<Model>({
   entries: defaults,
   ready: false,

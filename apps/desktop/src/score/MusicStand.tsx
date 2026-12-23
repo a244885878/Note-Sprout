@@ -30,6 +30,9 @@ export default function MusicStand({
   const complete = session.mode === 'complete'
   const current = complete ? undefined : session.index
   const playing = !complete && session.mode !== 'idle'
+  // 旧谱重算后音符数量和顺序都可能改变，加载提示出现前也不能保存旧索引。
+  const restoring = song.legacyVoice && controls.unavailable && !controls.backingError
+  const canBrowse = !playing && !restoring
   const perPage = compact ? 2 : 4
   const reviewing = complete && session.finished !== 'demo'
   const index = reviewing ? notes.length - 1 : (current ?? 0)
@@ -105,6 +108,7 @@ export default function MusicStand({
           <div role="status" className="cue">
             <Guide
               suggestion={controls.suggestion}
+              oldScore={controls.oldScore}
               preparing={controls.preparing}
               backingError={controls.backingError}
               score={score}
@@ -120,7 +124,7 @@ export default function MusicStand({
                 type="text"
                 aria-label="上一页"
                 icon={<LeftOutlined />}
-                disabled={playing || page === 0}
+                disabled={!canBrowse || page === 0}
                 onClick={() => turn(-1)}
               />
             </Tooltip>
@@ -132,7 +136,7 @@ export default function MusicStand({
                 type="text"
                 aria-label="下一页"
                 icon={<RightOutlined />}
-                disabled={playing || page + 1 === total}
+                disabled={!canBrowse || page + 1 === total}
                 onClick={() => turn(1)}
               />
             </Tooltip>
@@ -148,7 +152,7 @@ export default function MusicStand({
             hints={hints}
             first={first}
             perPage={perPage}
-            browse={playing ? undefined : browse}
+            browse={canBrowse ? browse : undefined}
           />
         </div>
 

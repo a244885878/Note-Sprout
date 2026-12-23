@@ -51,20 +51,18 @@ export default function TonePicker({
   tone,
   onChange,
   recommendation,
-  automatic,
   register = 0,
   bounds,
   changeRegister,
-  restore,
+  applyRecommendation,
   locked,
 }: {
   tone: Tone
   recommendation?: Recommendation
-  automatic?: boolean
   register?: number
   bounds?: number[]
   changeRegister?: (next: number) => void
-  restore?: () => void
+  applyRecommendation?: () => void
   locked?: boolean
   onChange: (tone: Tone) => void
 }) {
@@ -112,12 +110,12 @@ export default function TonePicker({
                   size="small"
                   disabled={locked}
                   onClick={() => {
-                    restore?.()
+                    applyRecommendation?.()
                     setOpen(false)
                     trigger.current?.focus({ preventScroll: true })
                   }}
                 >
-                  {locked ? '停止后可恢复' : '恢复推荐'}
+                  {locked ? '停止后可用' : '采用推荐'}
                 </Button>
               </div>
               <div className="tone-register">
@@ -177,12 +175,12 @@ export default function TonePicker({
           type="text"
           aria-haspopup="menu"
           aria-expanded={open}
-          aria-label={'选择音色，当前' + toneLabels[tone] + (automatic ? '，自动推荐' : '')}
+          aria-label={'选择音色，当前' + toneLabels[tone]}
         >
           <InstrumentIcon tone={tone} />
           <span className="tone-label">
             {toneLabels[tone]}
-            {recommendation && <small>{automatic ? '自动推荐' : '手动选择'}</small>}
+            {recommendation?.tone === tone && <small>推荐音色</small>}
           </span>
           <DownOutlined />
         </Button>

@@ -25,13 +25,14 @@ export function useBacking(song: Song, volume: number) {
     const preparing = window.setTimeout(() => {
       if (active) setState({ selection })
     }, 180)
+    let restored: Recovered | undefined
     const failed = () => {
       window.clearTimeout(preparing)
-      if (active) setState({ selection, error: true })
+      // 播放器故障不应回退已经还原的曲谱，否则当前音符索引可能失效。
+      if (active) setState({ selection, error: true, restored })
     }
     player.onerror = failed
     const abort = new AbortController()
-    let restored: Recovered | undefined
     player.oncanplay = () => {
       window.clearTimeout(preparing)
       if (active) setState({ selection, audio: player, restored })

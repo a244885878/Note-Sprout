@@ -9,7 +9,7 @@ import { BandHelp, DynamicsTip } from './help/PlayingTips'
 import Keyboard from '@/piano/Keyboard'
 import { usePiano } from '@/piano/usePiano'
 import MusicStand from '@/score/MusicStand'
-import { PreviewVolume } from './collection/context'
+import { PreviewSettings } from './collection/context'
 
 const compactScreen = window.matchMedia('(max-width: 1100px)')
 const narrowScore = window.matchMedia(
@@ -37,7 +37,7 @@ export default function App() {
     setView(view)
   }
   const [hints, setHints] = useState(true)
-  const { automatic, recommendation } = piano
+  const { automaticRange, recommendation } = piano
   return (
     <>
       <Header
@@ -53,7 +53,7 @@ export default function App() {
         openLibrary={() => openLibrary('list')}
       />
       <main className="workspace">
-        <PreviewVolume.Provider value={piano.volume / 100}>
+        <PreviewSettings.Provider value={{ volume: piano.volume / 100, tone: piano.tone }}>
           <MusicStand
             selection={piano.selection}
             session={piano.session}
@@ -70,7 +70,7 @@ export default function App() {
               close={() => setView(undefined)}
             />
           )}
-        </PreviewVolume.Provider>
+        </PreviewSettings.Provider>
         {piano.error && (
           <Alert
             type="error"
@@ -85,8 +85,7 @@ export default function App() {
                 tone={piano.tone}
                 onChange={piano.changeTone}
                 recommendation={recommendation}
-                automatic={automatic}
-                restore={piano.restoreInstrument}
+                applyRecommendation={piano.applyRecommendation}
                 register={piano.register}
                 bounds={piano.bounds}
                 changeRegister={piano.changeRegister}
@@ -135,7 +134,7 @@ export default function App() {
             <Octaves
               mapping={piano.mapping}
               shift={piano.shift}
-              melody={automatic ? recommendation?.melody : undefined}
+              melody={automaticRange ? recommendation?.melody : undefined}
               octave={piano.octave}
               locked={piano.locked}
             />

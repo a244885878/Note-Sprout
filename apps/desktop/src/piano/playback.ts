@@ -14,6 +14,8 @@ type Audio = {
   playDemo?: ReturnType<typeof createSynth>['playDemo']
 }
 type Voice = { start: number; end: number; release: Release }
+// 示范钢琴会连住短辅音并保留制音尾声，在此期间暂停、切曲仍能关掉声源。
+const demoTail = 0.54
 type Snapshot = ReturnType<typeof position>
 
 // 用原速下经过的秒数保存进度，包含预备拍和音符内部的小数部分。
@@ -76,7 +78,7 @@ export function createPlayback(
       const duration = note.seconds / speed
       const remaining = duration - offset
       if (('midi' in note || !note.rest) && remaining > 0.01) {
-        const length = remaining + (demo ? 0.26 : 0.9)
+        const length = remaining + (demo ? demoTail : 0.9)
         const velocity = note.velocity * (remaining / duration)
         const release =
           demo && audio.playDemo
@@ -176,7 +178,7 @@ export function createPlayback(
         const offset = at - note.start
         if (offset >= 0 && offset < note.seconds && voice.release.retime) {
           voice.release.retime(now, offset, speed)
-          voice.end = now + (note.seconds - offset) / speed + 0.26
+          voice.end = now + (note.seconds - offset) / speed + demoTail
         }
       }
     }

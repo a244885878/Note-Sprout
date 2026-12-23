@@ -1,4 +1,6 @@
-import { instrument } from './instrument'
+import type { Expression } from '../library/expression'
+import { phraseRoom } from './room'
+import { instrument, toneCutoff } from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import { createRhythmSection } from '../band/voices'
 import { createLegato, type DemoTrack, type Release } from './legato'
@@ -9,108 +11,155 @@ export { toneLabels, type Tone } from './timbres'
 export function createSynth(tone: Tone) {
   const context = new AudioContext({ latencyHint: 'interactive' })
   const output = context.createGain()
-  output.connect(context.createDynamicsCompressor()).connect(context.destination)
+  const compressor = context.createDynamicsCompressor()
+  compressor.threshold.value = -12
+  compressor.knee.value = 10
+  compressor.ratio.value = 8
+  compressor.attack.value = 0.003
+  compressor.release.value = 0.18
+  // 压缩器的预读不能拦住所有多指齐奏瞬态，最后一级只软化逼近满幅的波峰。
+  const limiter = context.createWaveShaper()
+  limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+    const x = (i - 2048) / 2048
+    return Math.abs(x) <= 0.75
+      ? x
+      : Math.sign(x) * (0.75 + 0.2 * Math.tanh((Math.abs(x) - 0.75) / 0.2))
+  })
+  output.connect(compressor).connect(limiter).connect(context.destination)
   const playBand = createRhythmSection(context, output)
-  const legato = createLegato(context, output)
-  const waves = new Map<Tone, PeriodicWave>()
-  function wave(type: Tone) {
-    let cached = waves.get(type)
-    if (!cached) {
-      const { partials } = timbres[type]
-      cached = context.createPeriodicWave(
-        new Float32Array(partials.length + 1),
-        Float32Array.of(0, ...partials),
-      )
-      waves.set(type, cached)
-    }
-    return cached
-  }
+  const master = context.createGain()
+  master.gain.value = 0.6
+  master.connect(output)
+  const room = phraseRoom(context, master)
+  let pianoRoom: AudioNode | undefined
+  const legato = createLegato(context, room)
 
   function voice(
     midi: number,
     start: number,
-    length: number,
+    held: number,
     velocity: number,
-    manual: boolean,
-    ring?: number,
-  ) {
-    const { source: osc, hz, unit } = instrument(context, tone, wave(tone))
+    options: {
+      manual?: boolean
+      curve?: Expression
+      speed?: number
+      vocal?: boolean
+      pianoNote?: { seconds: number; gap: number; overlap: number; offset: number }
+    } = {},
+  ): Release {
+    const { manual = false, curve, speed = 1, pianoNote } = options
+    const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity)
+    const { gain, attack, decay } = timbres[tone]
     const envelope = context.createGain()
     const gate = context.createGain()
-    const { attack, gain, sustain, duration, vibrato, brightness, strike } = timbres[tone]
-    const end = start + length
-    const pitch = frequency(midi)
-    const peak = gain * (velocity / 80) ** 1.5
-    const rise = Math.min(attack, length * 0.28)
-    hz.value = pitch / unit
-    envelope.gain.setValueAtTime(0, start)
-    envelope.gain.linearRampToValueAtTime(peak, start + rise)
-    const nodes = [osc]
-    if (sustain) {
-      const level = peak * sustain
-      if (duration) envelope.gain.exponentialRampToValueAtTime(level, end - 0.04)
-      else envelope.gain.linearRampToValueAtTime(level, end - 0.04)
-    }
-    if (vibrato) {
-      const motion = context.createOscillator()
-      const depth = context.createGain()
-      motion.frequency.value = vibrato[0]
-      depth.gain.setValueAtTime(0, start)
-      depth.gain.linearRampToValueAtTime(vibrato[1], start + 0.38)
-      motion.connect(depth).connect(osc.detune)
-      nodes.push(motion)
-    }
-    if (brightness) {
-      const [from, to, floor, seconds] = brightness
-      const body = context.createBiquadFilter()
-      body.type = 'lowpass'
-      body.frequency.setValueAtTime(Math.min(12000, pitch * from), start)
-      body.frequency.exponentialRampToValueAtTime(
-        Math.min(12000, Math.max(pitch * to, floor)),
-        start + seconds,
+    // 分轨的人声力度来自持续元音。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
+    const pianoLead = tone === 'piano' && (options.vocal || curve?.step === 0.01)
+    const trim = pianoLead ? 0.52 / Math.max(1, (velocity / 84) ** 0.65) : 1
+    // 人声主旋律的钢琴轻触时收暗琴槌声。其他声部仍走原来的短反射。
+    if (pianoLead) {
+      pianoRoom ??= phraseRoom(context, master, true)
+      body.frequency.value = Math.min(
+        body.frequency.value,
+        Math.max(unit * 3, 850 + 4800 * (velocity / 110) ** 2),
       )
-      osc.connect(body).connect(envelope)
-    } else osc.connect(envelope)
-    // 高频敲击分量仅短暂响起。跳过超出可用频带的泛音，避免高音区出现混叠。
-    if (strike && pitch * strike[0] < Math.min(12500, context.sampleRate / 2)) {
-      const overtone = context.createOscillator()
-      const tap = context.createGain()
-      overtone.frequency.value = pitch * strike[0]
-      tap.gain.setValueAtTime(strike[1], start)
-      tap.gain.exponentialRampToValueAtTime(0.0001, start + strike[2])
-      overtone.connect(tap).connect(envelope)
-      nodes.push(overtone)
     }
-    // 分轨曲谱的键盘和拨弦音先自然衰减，松键后再收尾，避免短音过早消失。
-    if (ring && !sustain && length > ring) {
-      const decay = Math.max(0.08, 0.65 * Math.exp(-1.8 * ring))
-      envelope.gain.exponentialRampToValueAtTime(peak * decay, start + ring)
+    const release = pianoLead ? 0.3 : timbres[tone].release
+    const peak = gain * trim * (velocity / 80) ** 1.25
+    // 续播时从琴弦已振动的位置淡入，跳过琴槌。循环段内只需从延音起点播放。
+    const elapsed = pianoNote && pianoNote.offset > 0.001 ? pianoNote.offset / speed : 0
+    const base = frequency(midi) / unit
+    // 录音进入循环前已有自然衰减，避免长音被两次衰减。
+    const sustainTime = pianoLead && source.loop ? source.loopStart / base : 0.28
+    const levelAt = (at: number) =>
+      peak * Math.exp((-5 * Math.max(0, at - start + elapsed - sustainTime)) / (decay ?? 60))
+    let tail = 0
+    source.playbackRate.value = base
+    const follow = manual && !decay && curve
+    const voiced = follow && curve.step === 0.01
+    const rise = Math.min(elapsed ? 0.01 : pianoLead ? 0.006 : attack, held * 0.3)
+    envelope.gain.setValueAtTime(0, start)
+    // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
+    if (follow) {
+      const rate = source.playbackRate
+      const finish = start + (curve.cents.length * curve.step) / speed
+      curve.cents.forEach((cents, i) => {
+        const at = start + (i * curve.step) / speed
+        const value = base * 2 ** (cents / 1200)
+        if (i === 0) rate.setValueAtTime(value, start)
+        else rate.linearRampToValueAtTime(value, at)
+        if (!voiced) return
+        const level = peak * curve.levels[i]! ** 0.8
+        const color = (curve.brightness?.[i] ?? 50) / 100
+        const cutoff = toneCutoff(tone, true, value * unit, Math.min(1, level / gain), color)
+        if (i === 0) body.frequency.setValueAtTime(cutoff, at)
+        else body.frequency.linearRampToValueAtTime(cutoff, at)
+        if (!i || at > start + rise)
+          envelope.gain.linearRampToValueAtTime(level, Math.max(start + rise, at))
+      })
+      rate.linearRampToValueAtTime(base, finish + 0.06)
+      if (voiced) envelope.gain.linearRampToValueAtTime(peak, finish + 0.18)
     }
-    envelope.gain.exponentialRampToValueAtTime(0.0001, end)
+    if (!voiced)
+      envelope.gain.linearRampToValueAtTime(elapsed ? levelAt(start + rise) : peak, start + rise)
+    function finishAt(at: number, remaining: number, rate: number) {
+      // 清辅音不等于钢琴休止。短气隙内连到下一键，同音留出抬指的时间。
+      const ring =
+        pianoNote && pianoNote.gap <= 0.18
+          ? Math.max(-remaining * 0.24, Math.min(0.24, (pianoNote.gap + pianoNote.overlap) / rate))
+          : 0
+      const end = Math.max(
+        start + rise,
+        Math.min(start + (decay ?? 60) - elapsed, at + remaining + ring),
+      )
+      tail = end + release
+      if (decay) {
+        const sustain = Math.min(end, start + sustainTime - elapsed)
+        if (sustain >= start + rise && sustain >= at) envelope.gain.setValueAtTime(peak, sustain)
+        if (end > sustain) envelope.gain.exponentialRampToValueAtTime(levelAt(end), end)
+      } else envelope.gain.setValueAtTime(peak, end)
+      if (pianoLead) envelope.gain.exponentialRampToValueAtTime(levelAt(end) * 0.19, end + 0.085)
+      envelope.gain.exponentialRampToValueAtTime(0.00001, tail)
+    }
+    finishAt(start, held, speed)
+    envelope.connect(gate).connect(pianoLead ? pianoRoom! : room)
+    const nodes: AudioScheduledSourceNode[] = [source]
     if (tone === 'vibraphone') {
-      // 颤音琴的共鸣管开合调制音量，音高不变。
       const rotor = context.createOscillator()
       const depth = context.createGain()
-      const resonance = context.createGain()
       rotor.frequency.value = 5.2
-      depth.gain.value = 0.21
-      resonance.gain.value = 0.79
+      depth.gain.value = 0.14
+      // 调制独立增益，不能在包络衰减后重新打开声音。
+      const resonance = context.createGain()
+      resonance.gain.value = 0.86
       rotor.connect(depth).connect(resonance.gain)
-      envelope.connect(resonance).connect(gate)
+      body.connect(resonance).connect(envelope)
       nodes.push(rotor)
-    } else envelope.connect(gate)
-    gate.connect(output)
-    nodes.forEach((source) => {
-      source.start(start)
-      source.stop(end)
+    } else body.connect(envelope)
+    nodes.forEach((node) => {
+      if (node === source) {
+        const skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0
+        begin(start, voiced && tone === 'saxophone' ? 0.055 : skip)
+      } else node.start(start)
+      node.stop(tail)
     })
-    return () => {
+    const lift: Release = () => {
       const now = context.currentTime
-      if (now >= end) return
-      const fade = Math.max(now, start + Math.max(0.025, manual ? rise : 0))
-      gate.gain.setTargetAtTime(0, fade, 0.022)
-      nodes.forEach((source) => source.stop(now < start ? now : Math.min(end, fade + 0.12)))
+      if (now >= tail) return
+      const fade = manual ? Math.max(now, start + Math.max(attack, 0.025)) : now
+      const seconds = manual && !voiced ? release : 0.045
+      gate.gain.setTargetAtTime(0, fade, seconds / 6)
+      nodes.forEach((node) => node.stop(now < start ? now : Math.min(tail, fade + seconds)))
     }
+    if (pianoNote) {
+      // 变速只重排制音时刻，沿用同一采样和原来的自然衰减斜率。
+      lift.retime = (at, offset, rate) => {
+        if (at >= tail) return
+        envelope.gain.cancelScheduledValues(Math.max(start + rise, at) + 1e-6)
+        finishAt(at, (pianoNote.seconds - offset) / rate, rate)
+        source.stop(tail)
+      }
+    }
+    return lift
   }
 
   // 仅重建尚未起音的预排声部，已按住的琴键和乐队保留原音色。
@@ -154,31 +203,44 @@ export function createSynth(tone: Tone) {
     heldSeconds = length,
   ) {
     return schedule(start, () => {
-      const { sustain, duration } = timbres[tone]
-      // 管乐、弓弦等跟随谱面收音，敲击和拨弦保留自然余音。
-      const seconds = sustain
-        ? Math.max(0.1, heldSeconds + 0.03)
-        : Math.min(duration ?? length, length)
-      return voice(midi, start, seconds, velocity, false)
+      const ringing = timbres[tone].decay && tone !== 'bass'
+      const held = ringing
+        ? Math.min(length, heldSeconds + (tone === 'acoustic' ? 0.56 : 0.34))
+        : heldSeconds
+      return voice(midi, start, held, velocity)
     })
   }
 
   function playDemo(track: DemoTrack, index: number, start: number, offset = 0, speed = 1) {
     return schedule(start, () => {
-      const { sustain, duration } = timbres[tone]
-      if (sustain && !duration) return legato(tone, wave(tone), track, index, start, offset, speed)
+      if (!timbres[tone].decay) return legato(tone, track, index, start, offset, speed)
       const note = track[index]!
       const held = (note.seconds - offset) / speed
+      if (tone === 'piano' && note.expression?.step === 0.01) {
+        const next = track[index + 1]
+        const gap = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
+        // 同键先抬指，半音和全音只短接，协和音程可稍多留琴弦共鸣。
+        const interval = next ? Math.abs(next.midi - note.midi) % 12 : 0
+        const overlap =
+          !next || next.midi === note.midi
+            ? -0.04
+            : Math.min(
+                next.seconds * 0.42,
+                [0, 3, 4, 5, 7, 8, 9].includes(interval) ? 0.072 : interval === 2 ? 0.012 : 0,
+              )
+        return voice(note.midi, start, held, note.velocity, {
+          curve: note.expression,
+          speed,
+          pianoNote: { seconds: note.seconds, gap, offset, overlap },
+        })
+      }
       const strength = note.velocity * (1 - offset / note.seconds)
-      const length = Math.min(duration ?? Infinity, held + (sustain ? 0.06 : 0.26))
-      return voice(note.midi, start, length, strength, false, held)
+      return voice(note.midi, start, held + 0.07, strength)
     })
   }
 
-  function playKey(midi: number, velocity = 80) {
-    const { duration, sustain } = timbres[tone]
-    const length = duration ?? (sustain ? 60 : 3)
-    return voice(midi, context.currentTime, length, velocity, true)
+  function playKey(midi: number, velocity = 80, curve?: Expression, speed = 1, vocal = false) {
+    return voice(midi, context.currentTime, 60, velocity, { manual: true, curve, speed, vocal })
   }
   return { context, play, playDemo, playKey, playBand, changeTone, volume: output.gain }
 }

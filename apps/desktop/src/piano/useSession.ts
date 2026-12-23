@@ -51,7 +51,14 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
         else if (before.heldBy) practice.current.release()
       }
       setSession(next)
-      if (midi !== undefined) return scoreVelocity(before, midi, score)
+      if (midi === undefined) return
+      const velocity = scoreVelocity(before, midi, score)
+      if (velocity === undefined || before.mode === 'complete' || before.index === undefined) return
+      const at = notes[before.index]!.start * score.eighth
+      const expression = score.precise
+        ? score.demo?.find((n) => Math.abs(n.start - at) < 1e-6)?.expression
+        : undefined
+      return { velocity, expression }
     },
     [setSession, score, notes],
   )
@@ -64,17 +71,18 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
   }
 
   function start(mode: Mode, audio: ReturnType<typeof createSynth>, paused = false) {
-    const from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
+    let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
     const band = recording
       ? recordedBand(recording, score.eighth)
       : track && createBand(track, audio.playBand, true)
     if (mode === 'practice') {
-      const index = notes.findIndex((n, i) => i >= from && !n.rest)
+      // 翻页或选中跨小节的延音时，从同一个音的按键位置开始跟练。
+      while (from > 0 && notes[from]?.tied) from--
+      const index = notes.findIndex((n, i) => i >= from && !n.rest && !n.tied)
       if (index < 0) return setSession({ mode: 'complete', finished: 'practice' })
-      practice.current = band
-        ? createPracticeBand(band, audio.context, score.eighth, speed, clock.publish)
-        : null
+      // 弹唱时也让逐字歌词跟随手指按住的时长，松手时停在下一个目标音。
+      practice.current = createPracticeBand(band, audio.context, score.eighth, speed, clock.publish)
       setSession({ mode, index })
       return
     }

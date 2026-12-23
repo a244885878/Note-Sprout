@@ -6,6 +6,20 @@ import './score.css'
 const staff = [36, 50, 64, 78, 92]
 const yAt = (degree: number) => 106 - (degree - 7) * 7
 const xAt = (offset: number) => 22 + offset * 29
+// 时间以逐音事件为准。极短换气只在引导中显示，谱上给密集音留出按键与触控空间。
+function spaceNotes(bar: ScoreData['notes']) {
+  const shown = bar.filter((note) => !note.rest || note.duration >= 0.48)
+  const spacing = Math.min(1, 7 / Math.max(1, shown.length - 1))
+  let previous = -spacing
+  return shown.map((note, i) => {
+    const latest = 7 - (shown.length - i - 1) * spacing
+    const offset = Math.min(latest, Math.max(previous + spacing, note.offset))
+    previous = offset
+    const duration = Math.max(1, Math.round(Math.min(note.duration, 8 - note.offset)))
+    return { ...note, offset, duration }
+  })
+}
+
 function Clef() {
   return (
     <svg className="signature" viewBox="0 0 94 160" aria-hidden="true">
@@ -53,11 +67,14 @@ export default function Score({
 }: Props) {
   const { notes, measures } = score
   const barCount = measures.length
-  const visible = measures.slice(first, first + perPage)
+  const visible = measures
+    .slice(first, first + perPage)
+    .map((bar) => (score.precise ? spaceNotes(bar) : bar))
   // 每小节的 viewBox 宽 248。将空缺小节均分到两侧，翻页时保持谱号和音符大小不变。
   const margin = ((perPage - visible.length) * 248) / 2
   const spacer = margin > 0 && <div style={{ flex: margin }} aria-hidden="true" />
-  const cursor = current === undefined ? undefined : notes[current]
+  const cursor =
+    current === undefined ? undefined : visible.flat().find((note) => note.index === current)
   const sprout = cursor && !chords && !cursor.shift && cursor.degree < 19
   const cursorTop = sprout ? 17 : 5
   const next = current === undefined ? undefined : score.nextNote(current)?.index
@@ -107,7 +124,7 @@ export default function Score({
           {measure[0]!.measure === barCount - 1 && (
             <path d="M241 36v56m5 0V36" stroke="currentColor" strokeWidth="2.5" />
           )}
-          {measure.map(({ key, degree, duration, offset, index, shift, rest }) => {
+          {measure.map(({ key, degree, duration, offset, index, shift, rest, tied }, ordinal) => {
             const x = xAt(offset)
             const y = yAt(degree)
             const selected = index === current
@@ -151,6 +168,7 @@ export default function Score({
             const firstOfPair = offset % 2 === 0
             const neighbor = notes[firstOfPair ? index + 1 : index - 1]
             const paired =
+              !score.precise &&
               duration === 1 &&
               !neighbor?.rest &&
               neighbor?.duration === 1 &&
@@ -177,6 +195,15 @@ export default function Score({
                       strokeWidth="1.6"
                     />
                   ))}
+                {tied && (
+                  <path
+                    d="M-19 7 Q-10 14 0 7"
+                    stroke="currentColor"
+                    fill="none"
+                    strokeWidth="1.5"
+                    aria-label="延音"
+                  />
+                )}
                 {accidental && (
                   <text className="sharp-sign" x="-16" y="6">
                     {accidental}
@@ -216,15 +243,19 @@ export default function Score({
                 )}
                 {hints && (
                   <text textAnchor="middle" y={150 - y}>
-                    {key.label}
+                    {tied ? '延' : key.label}
                   </text>
                 )}
                 {browse && (
                   <rect
                     className="note-hit"
-                    x="-14"
+                    x={score.precise ? -10 : -14}
                     y={4 - y}
-                    width={duration * 29 - 2}
+                    width={
+                      score.precise
+                        ? xAt(measure[ordinal + 1]?.offset ?? 8) - x - 1
+                        : duration * 29 - 2
+                    }
                     height="152"
                     rx="6"
                     role="button"

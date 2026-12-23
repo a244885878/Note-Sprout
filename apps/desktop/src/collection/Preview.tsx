@@ -4,12 +4,12 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { CustomerServiceOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
 import { createSynth } from '../piano/sound'
-import { PreviewVolume } from './context'
+import { PreviewSettings } from './context'
 import type { Song } from '../library/catalog'
 
 // 预听至多十二秒，离开表单或重新选曲时停止并释放资源。
 export default function Preview({ song }: { song: Song }) {
-  const volume = useContext(PreviewVolume)
+  const { volume, tone } = useContext(PreviewSettings)
   const playing = useRef<AudioContext | null>(null)
   const [active, setActive] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -30,7 +30,7 @@ export default function Preview({ song }: { song: Song }) {
     setFailed(false)
     let context: AudioContext | undefined
     try {
-      const { tone, register } = recommendScore(song.solo)
+      const { register } = recommendScore(song.solo)
       const player = createSynth(tone)
       context = player.context
       playing.current = context

@@ -1,29 +1,75 @@
-import loop from '../assets/tenor-loop.wav?inline'
+import bank from '../assets/FluidR3.bin?url&inline'
 import type { Tone } from './timbres'
 
-// VCSL (CC0) 次中音萨克斯 D3 延音，重采样到每周期 100 帧并交叉淡化循环点。
-// 随包内联的固定单声道 PCM16，24 kHz。只在首次使用该音色时解包。
-const loops = new WeakMap<BaseAudioContext, AudioBuffer>()
-function tenor(context: BaseAudioContext) {
-  const hit = loops.get(context)
+// FluidR3 GM 3.1 (MIT)。静态站点与离线转谱工具使用同一份 PCM16，
+// 每个采样按 3 字节对齐，避免在首次按键时解码整个音色库。
+type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, drift: number]
+const rate = 24000
+const start = bank.indexOf(',') + 1
+const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
+const zones = JSON.parse(atob(bank.slice(start + 8, data))) as Record<Tone, Zone[]>
+const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
+
+export function zoneFor(tone: Tone, midi: number) {
+  return zones[tone].reduce((a, b) => (Math.abs(midi - a[0]) <= Math.abs(midi - b[0]) ? a : b))
+}
+
+// 手弹与示范共用音色变化范围。萨克斯的高次泛音突出，避免把齿音放大成刺耳的峰。
+export function toneCutoff(
+  tone: Tone,
+  expressive: boolean,
+  pitch: number,
+  strength: number,
+  brightness: number,
+) {
+  return tone === 'saxophone' && expressive
+    ? Math.max(750, pitch * 2.3) + strength * 730 + brightness * 1150
+    : Math.max(1200, pitch * 2.5) + strength * 2000 + brightness * 3800
+}
+
+function decode(context: BaseAudioContext, zone: Zone) {
+  let buffers = cache.get(context)
+  if (!buffers) cache.set(context, (buffers = new Map()))
+  const hit = buffers.get(zone)
   if (hit) return hit
-  const bytes = atob(loop.slice(loop.indexOf(',') + 1))
-  const data = new DataView(Uint8Array.from(bytes, (c) => c.charCodeAt(0)).buffer, 44)
-  const audio = context.createBuffer(1, data.byteLength / 2, 24000)
+  const [, , offset, frames] = zone
+  const from = data + (offset * 4) / 3
+  const bytes = atob(bank.slice(from, from + Math.ceil((frames * 2) / 3) * 4))
+  const audio = context.createBuffer(1, frames, rate)
   const mono = audio.getChannelData(0)
-  for (let i = 0; i < mono.length; i++) mono[i] = data.getInt16(i * 2, true) / 32768
-  loops.set(context, audio)
+  for (let i = 0; i < frames; i++) {
+    const pcm = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8)
+    mono[i] = ((pcm << 16) >> 16) / 32768
+  }
+  buffers.set(zone, audio)
   return audio
 }
 
-export function instrument(context: BaseAudioContext, tone: Tone, wave: PeriodicWave) {
-  if (tone === 'saxophone' && context.createBufferSource) {
-    const source = context.createBufferSource()
-    source.buffer = tenor(context)
+export function instrument(context: BaseAudioContext, tone: Tone, midi: number, velocity: number) {
+  const zone = zoneFor(tone, midi)
+  const [key, unit, , frames, loop, drift] = zone
+  const source = context.createBufferSource()
+  source.buffer = decode(context, zone)
+  if (loop) {
     source.loop = true
-    return { source, hz: source.playbackRate, unit: 240 }
+    source.loopStart = loop / rate
+    source.loopEnd = frames / rate
   }
-  const source = context.createOscillator()
-  source.setPeriodicWave(wave)
-  return { source, hz: source.frequency, unit: 1 }
+  const body = context.createBiquadFilter()
+  body.type = 'lowpass'
+  body.Q.value = -3
+  // 保留录音的瞬态，轻触键更暗。高音区保护基音，避免低通把高音整个削掉。
+  const cutoff =
+    tone === 'acoustic' ? 950 + 5400 * (velocity / 110) ** 2 : 1000 + 8500 * (velocity / 110) ** 2
+  body.frequency.value = Math.min(context.sampleRate * 0.46, Math.max(unit * 2, cutoff))
+  source.connect(body)
+  function start(at: number, skip = 0) {
+    if (drift) {
+      const ratio = unit / (440 * 2 ** ((midi - 69) / 12))
+      source.detune.setValueAtTime(0, at + Math.max(0, 0.36 - skip) * ratio)
+      source.detune.linearRampToValueAtTime(drift, at + (0.91 - skip) * ratio)
+    }
+    source.start(at, skip)
+  }
+  return { source, start, body, key, unit, hz: source.playbackRate }
 }

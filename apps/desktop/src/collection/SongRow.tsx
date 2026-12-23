@@ -14,13 +14,13 @@ import {
   canRemove,
   lyricLabel,
   removalNote,
-  PreviewVolume,
+  PreviewSettings,
   type Entry,
 } from './context'
 
 function Original({ id }: { id: string }) {
   const [url, setUrl] = useState<string>()
-  const volume = useContext(PreviewVolume)
+  const { volume } = useContext(PreviewSettings)
   const player = useRef<HTMLAudioElement>(null)
   useLayoutEffect(() => {
     const audio = player.current

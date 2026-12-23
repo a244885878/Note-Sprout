@@ -18,7 +18,8 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
   }
   function reset(start = 0) {
     cancel()
-    next = start
+    // 逐音选点可能落在两个八分格之间。合成伴奏从下一格排起，时钟仍保留小数位置。
+    next = Math.ceil(start - 1e-8)
   }
   function schedule(now: number, slot: number, seconds: number, until = track.length) {
     if (!enabled) return
@@ -48,7 +49,7 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
 }
 
 export function createPracticeBand(
-  band: ReturnType<typeof createBand>,
+  band: ReturnType<typeof createBand> | undefined,
   clock: Pick<AudioContext, 'currentTime'>,
   eighth: number,
   speed: number,
@@ -63,15 +64,15 @@ export function createPracticeBand(
     const slot = position()
     publishTime?.(Math.min(slot, until - 0.001) * eighth)
     if (slot >= until) {
-      band.cancel(clock.currentTime)
+      band?.cancel(clock.currentTime)
       return
     }
-    band.schedule(clock.currentTime, slot, eighth / speed, until)
+    band?.schedule(clock.currentTime, slot, eighth / speed, until)
     frame = requestAnimationFrame(update)
   }
   function release() {
     cancelAnimationFrame(frame)
-    band.cancel(clock.currentTime)
+    band?.cancel(clock.currentTime)
     until = 0
   }
   function follow(start: number, duration: number) {
@@ -85,7 +86,7 @@ export function createPracticeBand(
     if (until) {
       from = position()
       anchor = clock.currentTime
-      band.cancel(anchor)
+      band?.cancel(anchor)
     }
     speed = next
   }
@@ -93,10 +94,10 @@ export function createPracticeBand(
     follow,
     release,
     setSpeed,
-    switchBand: band.switchBand,
+    switchBand: (enabled: boolean) => band?.switchBand(enabled),
     stop() {
       release()
-      band.reset()
+      band?.reset()
     },
   }
 }

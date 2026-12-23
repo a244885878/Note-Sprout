@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { useInstrument } from '../../src/piano/useInstrument'
 import { afterEach, expect, test, vi } from 'vitest'
 import { arrange } from '../../src/library/arrangement'
 import { vocalNotes } from '../../src/transcribe/vocals'
@@ -122,7 +125,7 @@ test('转谱工具保留示范轨，人工改音只重写对应小节，拒绝�
   }
 })
 
-test('按旋律选音色与音区，跨区只改按键不移调，按歌曲和声部分别记忆', () => {
+test('按旋律推荐音色与音区，按歌曲和声部只记忆音区，忽略旧版音色', () => {
   const low = recommend([{ seconds: 1, midi: 48 }])
   expect(low).toMatchObject({ tone: 'cello', octave: -1 })
   expect(recommend([{ seconds: 1, midi: 79 }]).tone).toBe('flute')
@@ -139,12 +142,17 @@ test('按旋律选音色与音区，跨区只改按键不移调，按歌曲和�
     setItem: (key: string, v: string) => store.set(key, v),
     removeItem: (key: string) => store.delete(key),
   })
-  saveChoice('a.solo', { tone: 'piano', octave: 1 })
-  expect(readChoice('a.solo', low)).toEqual({ tone: 'piano', octave: 1 })
-  expect(readChoice('b.solo', low)).toBe(low)
-  expect(readChoice('a.vocal', low)).toBe(low)
+  store.set(
+    'notesprout.instrument.a.solo',
+    JSON.stringify({ tone: 'harp', octave: 1, register: -1 }),
+  )
+  expect(readChoice('a.solo')).toStrictEqual({ octave: 1, register: -1 })
+  saveChoice('a.solo', { octave: 0, register: 1 })
+  expect(JSON.parse(store.get('notesprout.instrument.a.solo')!)).toEqual({ octave: 0, register: 1 })
+  expect(readChoice('b.solo')).toBeUndefined()
+  expect(readChoice('a.vocal')).toBeUndefined()
   saveChoice('a.solo')
-  expect(readChoice('a.solo', low)).toBe(low)
+  expect(readChoice('a.solo')).toBeUndefined()
 })
 
 test('手动换八度同步改变谱面与发声音高，不改原谱、时间或伴奏，拒绝超出琴键的音', () => {
@@ -157,4 +165,17 @@ test('手动换八度同步改变谱面与发声音高，不改原谱、时间�
   const edge = arrange({ ...sheet, phrasing: [[0, 200, 108, 60]] }).solo
   expect(fits(edge, 1)).toBe(false)
   expect(transpose(edge, 1)).toBe(edge)
+})
+
+test('初次选择曲谱仅匹配音区，主旋律与弹唱即使推荐其他音色也默认使用钢琴', () => {
+  const { solo, vocal } = arrange(sheet)
+  function Probe({ chords }: { chords: boolean }) {
+    const view = useInstrument(chords ? vocal : solo, 'local', chords)
+    expect(view.tone).toBe('piano')
+    expect(view.recommendation?.tone).not.toBe('piano')
+    expect(view.octave).toBe(view.recommendation?.octave)
+    expect(view.register).toBe(view.recommendation?.register)
+    return null
+  }
+  for (const chords of [false, true]) renderToStaticMarkup(createElement(Probe, { chords }))
 })

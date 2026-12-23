@@ -47,7 +47,7 @@ export function playNote(
     // 其他手指松开不应使当前音提前结束。持键时间只引导，不作为通关门槛。
     if (session.heldBy !== source || midi !== undefined) return session
     let index = session.index + 1
-    while (notes[index]?.rest) index++
+    while (notes[index]?.rest || notes[index]?.tied) index++
     return index < notes.length
       ? { mode: 'practice', index }
       : { mode: 'complete', finished: 'practice' }
@@ -62,10 +62,16 @@ export function position(
   mode: TimedMode,
   elapsed: number,
   firstSlot = 0,
-  { eighth, slotIndex, totalSlots }: ScoreData = original,
+  { eighth, slotIndex, totalSlots, precise, notes }: ScoreData = original,
 ): Timed | Complete {
   const local = Math.floor(Math.max(0, elapsed) / eighth) - (mode === 'perform' ? slotsPerBar : 0)
   const slot = firstSlot + Math.max(0, local)
   if (slot >= totalSlots) return { mode: 'complete', finished: mode }
-  return { mode, index: slotIndex[slot]!, countIn: local < 0 ? Math.ceil(-local / 2) : 0 }
+  const countIn = local < 0 ? Math.ceil(-local / 2) : 0
+  if (!precise) return { mode, index: slotIndex[slot]!, countIn }
+  const at = firstSlot + Math.max(0, elapsed / eighth - (mode === 'perform' ? slotsPerBar : 0))
+  if (at >= totalSlots) return { mode: 'complete', finished: mode }
+  let index = slotIndex[Math.floor(at)]!
+  while (notes[index + 1] && notes[index + 1]!.start <= at + 1e-8) index++
+  return { mode, index, countIn }
 }

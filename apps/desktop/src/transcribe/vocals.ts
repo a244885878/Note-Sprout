@@ -1,3 +1,4 @@
+import { articulate } from './articulation'
 import { leadPitch, attachStarts } from './lead'
 import { analysisRate, pitchAt, type Onset } from './pitch'
 
@@ -162,5 +163,9 @@ export function vocalLine(pcm: Float32Array, detected?: Float32Array) {
     )
   })
   if (detected) attachStarts(filtered, pcm, pitch, levels, floor)
-  return { notes: filtered, pitch, levels }
+  return {
+    notes: detected ? articulate(filtered, pitch, levels, detected) : filtered,
+    pitch,
+    levels,
+  }
 }

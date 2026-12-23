@@ -152,7 +152,7 @@ export function DynamicsTip({ enabled }: { enabled: boolean }) {
               ))}
             </span>
             <strong>{on ? '开启' : '关闭'}</strong>
-            <span>{on ? '跟着提示弹，轻重随曲谱变化' : '每次按键的力度都一样'}</span>
+            <span>{on ? '随谱调节轻重，管弦长音跟随滑音' : '每次按键的力度都一样'}</span>
             {enabled === on && <CheckCircleFilled aria-label="当前设置" />}
           </div>
         ))}

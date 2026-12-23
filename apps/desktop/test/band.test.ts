@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { arrange } from '../src/library/arrangement'
+import { performanceScore } from '../src/library/performanceScore'
 import { arrangeBand } from '../src/band/parts'
 import { createBand, createPracticeBand, type PlayBand } from '../src/band/transport'
 import { createPlayback } from '../src/piano/playback'
@@ -143,4 +144,40 @@ test('示范按原谱和鼓点同步变速，暂停时所有已排声部同时�
   run.pause()
   expect(main.mock.results[0]?.value).toHaveBeenCalledOnce()
   expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
+})
+
+test('逐音选点偏离网格时主音立即起奏，合成乐队只从下一个八分格跟进', () => {
+  const { band, clock, play, tick } = setup()
+  const main = vi.fn(() => vi.fn())
+  const score = performanceScore({
+    ...song.solo,
+    demo: [{ start: 2.412, seconds: 0.36, midi: 65, velocity: 80 }],
+  })
+  const from = score.notes.findIndex((n) => !n.rest)
+  expect(score.notes[from]!.start).toBeCloseTo(8.04)
+  const run = createPlayback('demo', from, 1, { context: clock, play: main }, vi.fn(), score, band)
+  expect(main.mock.calls).toHaveLength(1)
+  expect(play).not.toHaveBeenCalled()
+  tick(0.11)
+  expect(play).toHaveBeenCalledExactlyOnceWith(track[9]![0], expect.closeTo(0.318), 0.3)
+  run.pause()
+  run.resume()
+  expect(play.mock.calls.at(-1)?.[1]).toBeCloseTo(0.318)
+  run.stop()
+})
+
+test('弹唱练习不播放乐队，按住时歌词时钟从所选音开始并在音尾停止', () => {
+  const { clock, tick, play } = setup()
+  const publish = vi.fn()
+  const practice = createPracticeBand(undefined, clock, 0.25, 1, publish)
+  practice.follow(12, 2)
+  expect(publish).toHaveBeenLastCalledWith(3)
+  tick(0.2)
+  expect(publish).toHaveBeenLastCalledWith(3.2)
+  tick(0.7)
+  expect(publish).toHaveBeenLastCalledWith(expect.closeTo(3.5, 3))
+  practice.release()
+  tick(1)
+  expect(publish).toHaveBeenCalledTimes(3)
+  expect(play).not.toHaveBeenCalled()
 })

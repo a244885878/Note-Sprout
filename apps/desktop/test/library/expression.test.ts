@@ -24,7 +24,7 @@ const sheet = { bpm: 120, sections: [{ name: '练习', bars: ['C 12345671', 'G 1
 test('原速示范保留音内的颤音和渐强，移八度只改变基音，弹唱伴奏不套用人声', () => {
   const track = take()
   const song = buildSong({ ...metadata, sheet: { ...sheet, ...track } }, 'import')
-  expect(song.legacyVoice).toBe(false)
+  expect(song.legacyVoice).toBe(true)
   expect(song.vocal?.demo).toBeUndefined()
   expect(song.solo.demo).toHaveLength(2)
   const first = song.solo.demo![0]!

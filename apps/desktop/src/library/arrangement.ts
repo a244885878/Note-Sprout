@@ -35,6 +35,7 @@ export type Harmony = {
   chords: [Chord, Chord]
   lyric?: string
   strum?: number[]
+  beatOffset?: number
 }
 export type Arrangement = 'solo' | 'vocal'
 const scale: Record<string, number> = {
@@ -63,6 +64,7 @@ function readBar(row: unknown): {
   pitches: (number | null)[]
   strengths?: number[]
   strum?: number[]
+  beatOffset?: number
 } {
   if (typeof row === 'string') {
     const [symbol, line, extra] = row.trim().split(/\s+/)
@@ -71,7 +73,7 @@ function readBar(row: unknown): {
     return { symbol, pitches: Array.from(line, (digit) => scale[digit] ?? null) }
   }
   if (!row || typeof row !== 'object') throw new Error('请检查小节格式')
-  const { symbol, pitches, strengths, strum } = row as Record<string, unknown>
+  const { symbol, pitches, strengths, strum, beatOffset } = row as Record<string, unknown>
   if (
     typeof symbol !== 'string' ||
     !Array.isArray(pitches) ||
@@ -91,7 +93,15 @@ function readBar(row: unknown): {
       !strum.every((n) => Number.isInteger(n) && n >= -1 && n <= 127))
   )
     throw new Error('请检查弹唱节奏')
-  return { symbol, pitches, strengths, strum }
+  if (
+    beatOffset !== undefined &&
+    (typeof beatOffset !== 'number' ||
+      !Number.isInteger(beatOffset) ||
+      beatOffset < 0 ||
+      beatOffset > 3)
+  )
+    throw new Error('请检查弹唱起拍')
+  return { symbol, pitches, strengths, strum, beatOffset }
 }
 
 // 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
@@ -133,7 +143,7 @@ export function arrange(input: unknown) {
     )
       throw new Error('每小节对应一行歌词')
     for (const [index, row] of part.bars.entries()) {
-      const { symbol, pitches, strengths, strum } = readBar(row)
+      const { symbol, pitches, strengths, strum, beatOffset } = readBar(row)
       if (symbol.split('/').length > 2) throw new Error('请检查小节的和弦和旋律')
       const [left, right] = symbol.split('/')
       const a = chord(left!),
@@ -141,7 +151,7 @@ export function arrange(input: unknown) {
       const lyric: unknown = part.lyrics?.[index]
       if (lyric !== undefined && (typeof lyric !== 'string' || lyric.length > 32))
         throw new Error('请检查歌词')
-      harmony.push({ section: part.name, chorus, chords: [a, b], lyric, strum })
+      harmony.push({ section: part.name, chorus, chords: [a, b], lyric, strum, beatOffset })
       const velocities =
         strengths ??
         pitches.flatMap((midi, i) =>
@@ -216,16 +226,34 @@ export function makeScores(
     [70, 57, 52, 60],
   ]
   // 分轨自带的拨弦节奏优先，按实际换和弦的位置重置低音。保留手写谱的原织体。
-  harmony.forEach(({ strum, chords }, index) => {
+  harmony.forEach(({ strum, chords, beatOffset, chorus }, index) => {
     if (!strum) return
     const strengths: number[] = []
     let picked = 0
     const pitches = strum.map((v, slot) => {
-      if (slot === 4 && chords[0] !== chords[1]) picked = 0
+      const beat = slot - (beatOffset ?? 0)
+      if (beat === 4 && chords[0] !== chords[1]) picked = 0
       if (v === -1) return null
       strengths.push(v || 1)
       if (!v) return 0
-      const chord = voicings[chords[slot < 4 ? 0 : 1]]
+      const name = chords[beat < 4 ? 0 : 1]
+      const chord = voicings[name]
+      if (beatOffset !== undefined) {
+        // 以低音为中心使用邻近的三、五度。强奏段向上展开，再沿和弦音回到下一小节。
+        // 分解和弦始终是单手的实际按键，关闭乐队后不添加任何其他声部。
+        const root = chord[0] + 12
+        const third = root + (name.endsWith('m') ? 3 : 4)
+        const fifth = root + 7
+        const next = harmony[index + 1]?.chords[0]
+        const nextRoot = next ? voicings[next][0] + 12 : root
+        const landing = third - nextRoot > 7 ? root : nextRoot > third ? fifth : third
+        const line = chorus
+          ? [root, third, fifth, root + 12, fifth, landing]
+          : landing === fifth
+            ? [root, fifth, third, fifth]
+            : [root, third, fifth, landing]
+        return line[picked++ % line.length]!
+      }
       const line = [chord[0] + 12, chord[2], chord[3], chord[1]]
       return line[picked++ % 4]!
     })

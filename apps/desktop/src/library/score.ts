@@ -6,6 +6,52 @@ export const slotsPerBar = 8
 const whiteKeys = pianoKeys.filter((key) => !key.black)
 const middleC = whiteKeys.findIndex((key) => key.midi === 60)
 
+export function scoreNote(
+  midi: number,
+  octave: number,
+  velocity: number | undefined,
+  index: number,
+  measure: number,
+  offset: number,
+  duration: number,
+  eighth: number,
+  tied = false,
+) {
+  // 谱面跨出高音谱表时用八度记号，琴键、声音和提示保留实际音高。
+  const rest = midi === 0
+  const pitch = rest ? 60 : midi
+  let display = pitch
+  while (display < 55) display += 12
+  while (display > 81) display -= 12
+  const natural = display - Number(pianoKeys[pitch - 21]?.black)
+  const degree = whiteKeys.findIndex((key) => key.midi === natural) - middleC + 7
+  const key = keyboardMap(octave).find((key) => key.midi === pitch)
+  if (
+    !key ||
+    velocity === undefined ||
+    !Number.isInteger(velocity) ||
+    velocity < 1 ||
+    velocity > 127
+  )
+    throw new Error('请检查音域与力度标记')
+  return {
+    index,
+    tied,
+    key,
+    octave,
+    degree,
+    rest,
+    shift: (pitch - display) / 12,
+    measure,
+    offset,
+    velocity,
+    duration,
+    start: measure * slotsPerBar + offset,
+    seconds: duration * eighth,
+    touch: velocity < 60 ? '轻弹' : velocity < 85 ? '自然弹' : '稍用力',
+  }
+}
+
 export function compileScore(
   bars: readonly Bar[],
   bpm: number,
@@ -23,44 +69,19 @@ export function compileScore(
     let onset = 0
     return pitches.flatMap((midi, offset) => {
       if (midi === null) return []
-      // 谱面跨出高音谱表时用八度记号，琴键、声音和提示保留实际音高。
-      const rest = midi === 0
-      const pitch = rest ? 60 : midi
-      let display = pitch
-      while (display < 55) display += 12
-      while (display > 81) display -= 12
-      const natural = display - Number(pianoKeys[pitch - 21]?.black)
-      const degree = whiteKeys.findIndex((key) => key.midi === natural) - middleC + 7
-      const index = cursor++
-      const octave = rest ? 0 : octaves[played++]!
-      const key = keyboardMap(octave).find((key) => key.midi === pitch)
-      const velocity = strengths[onset++]
-      if (
-        !key ||
-        velocity === undefined ||
-        !Number.isInteger(velocity) ||
-        velocity < 1 ||
-        velocity > 127
-      )
-        throw new Error('请检查音域与力度标记')
       const next = pitches.findIndex((value, i) => i > offset && value !== null)
       const duration = (next < 0 ? pitches.length : next) - offset
       return [
-        {
-          index,
-          key,
-          octave,
-          degree,
-          rest,
-          shift: (pitch - display) / 12,
+        scoreNote(
+          midi,
+          midi ? octaves[played++]! : 0,
+          strengths[onset++],
+          cursor++,
           measure,
           offset,
-          velocity,
           duration,
-          start: measure * slotsPerBar + offset,
-          seconds: duration * eighth,
-          touch: velocity < 60 ? '轻弹' : velocity < 85 ? '自然弹' : '稍用力',
-        },
+          eighth,
+        ),
       ]
     })
   })
@@ -89,4 +110,7 @@ export function compileScore(
   }
 }
 
-export type ScoreData = ReturnType<typeof compileScore> & { preferredOctave?: number }
+export type ScoreData = ReturnType<typeof compileScore> & {
+  preferredOctave?: number
+  precise?: boolean
+}

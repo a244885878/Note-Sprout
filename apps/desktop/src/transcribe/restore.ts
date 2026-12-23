@@ -1,3 +1,4 @@
+import { analysisVersion } from './version'
 import { originalFile } from '../collection/cache'
 import type { Song } from '../library/catalog'
 import { arrange } from '../library/arrangement'
@@ -35,11 +36,19 @@ export async function restoreScore(song: Song, backing: Blob, signal: AbortSigna
     const detector = new URL('./pitch/detect.mjs', location.href).href
     // 旧库只有混合伴奏，用低音和中音两个频带估计和弦，共享同一缓冲。
     worker.postMessage(
-      { voice, detector, bass: band, harmony: band, rhythm: band, tempo: song.solo.bpm },
+      {
+        voice,
+        detector,
+        bass: band,
+        harmony: band,
+        rhythm: band,
+        tempo: song.solo.bpm,
+        isolatedChords: song.harmony?.map((bar) => bar.chords),
+      },
       [voice.buffer, band.buffer],
     )
   })
-  if (!take || signal.aborted) return
+  if (!take || signal.aborted || take.sheet.vocalAnalysis !== analysisVersion) return
   const { solo, vocal, harmony } = arrange({
     ...take.sheet,
     title: song.title,
@@ -47,6 +56,6 @@ export async function restoreScore(song: Song, backing: Blob, signal: AbortSigna
   })
   if (solo.totalSlots !== song.solo.totalSlots) return
   const score = { solo, vocal, harmony }
-  if (take.sheet.vocalAnalysis === 'swift-1') restored.set(song, score)
+  restored.set(song, score)
   return score
 }

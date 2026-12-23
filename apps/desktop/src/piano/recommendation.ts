@@ -105,28 +105,24 @@ export function recommendScore(score: ScoreData, chords = false) {
 }
 
 export type Recommendation = ReturnType<typeof recommend>
-export type Choice = Pick<Recommendation, 'tone' | 'octave'> & { register?: number }
+export type RangeChoice = { octave: number; register?: number }
 const storageKey = (id: string) => 'notesprout.instrument.' + id
-export function readChoice(id: string, fallback: Choice): Choice
-export function readChoice(id: string): Choice | undefined
-export function readChoice(id: string, fallback?: Choice): Choice | undefined {
+export function readChoice(id: string): RangeChoice | undefined {
   try {
-    const data = JSON.parse(localStorage.getItem(storageKey(id)) ?? 'null') as Choice | null
+    const data = JSON.parse(localStorage.getItem(storageKey(id)) ?? 'null') as RangeChoice | null
+    // 旧版把音色和音区一起保存。读取时只取音区，避免切歌带回之前的乐器。
     if (
       data &&
-      typeof data.tone === 'string' &&
-      Object.hasOwn(toneLabels, data.tone) &&
       (data.register === undefined || [-1, 0, 1].includes(data.register)) &&
       ranges.some((r) => r.octave === data.octave)
     )
-      return data
+      return { octave: data.octave, register: data.register }
   } catch {
-    /* 存储不可用时仍可演奏。 */
+    /* 存储不可用时自动匹配当前乐谱。 */
   }
-  return fallback
 }
 
-export function saveChoice(id: string, value?: Choice) {
+export function saveChoice(id: string, value?: RangeChoice) {
   try {
     if (value) localStorage.setItem(storageKey(id), JSON.stringify(value))
     else localStorage.removeItem(storageKey(id))

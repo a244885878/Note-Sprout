@@ -1,5 +1,4 @@
 import { demoTrack } from '../../../apps/desktop/src/library/phrasing'
-import { recommend } from '../../../apps/desktop/src/piano/recommendation'
 import { createSynth } from '../../../apps/desktop/src/piano/sound'
 import { voicings } from '../../../apps/desktop/src/library/arrangement'
 import type { Draft } from './score'
@@ -30,7 +29,7 @@ export async function play(
 ) {
   stop()
   const track = draft.phrasing && !single ? demoTrack(draft.phrasing, draft.expression) : undefined
-  const player = createSynth(track ? recommend(track, false, true).tone : 'piano')
+  const player = createSynth('piano')
   synth = player
   player.volume.value = 0.55
   await player.context.resume()

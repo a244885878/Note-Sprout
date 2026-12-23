@@ -139,6 +139,12 @@ export function usePiano() {
     }
   }, [stopAll, tone, volume])
 
+  // 整段跟练和演奏使用同一钢琴余量，抢拍、错键或关闭自动力度都不会突然变响。
+  const vocal = useMemo(
+    () => !!score.precise && !!score.demo?.some((n) => n.expression?.step === 0.01),
+    [score],
+  )
+  const playingVocal = vocal && (session.mode === 'practice' || session.mode === 'perform')
   const input = useCallback(
     (source: string, midi?: number) => {
       const previous = playing.current.get(source)
@@ -151,14 +157,20 @@ export function usePiano() {
       if (midi !== undefined) {
         const audio = enable()
         if (audio) {
-          const velocity = press(source, midi)
-          const release = audio.playKey(midi, autoDynamics ? velocity : undefined)
+          const target = press(source, midi)
+          const release = audio.playKey(
+            midi,
+            autoDynamics ? target?.velocity : undefined,
+            autoDynamics ? target?.expression : undefined,
+            speed,
+            playingVocal,
+          )
           playing.current.set(source, { midi, release })
         }
       }
       setKeys(Array.from(playing.current.values(), (voice) => voice.midi))
     },
-    [autoDynamics, enable, press],
+    [autoDynamics, enable, press, speed, playingVocal],
   )
 
   function toggle(mode: Mode) {
@@ -196,10 +208,10 @@ export function usePiano() {
     instrument.setRegister(next)
   }
 
-  function restoreInstrument() {
+  function applyRecommendation() {
     if (locked || !recommendation || !preferenceId) return
     if (preview !== undefined) stop()
-    instrument.restore()
+    instrument.applyRecommendation()
   }
 
   useEffect(() => {
@@ -273,11 +285,11 @@ export function usePiano() {
     controls: {
       unavailable: !!unavailable,
       preparing: !!unavailable && backing.preparing,
+      oldScore: !!song.legacyVoice && !!backing.audio && !backing.restored,
       backingError: !!unavailable && !!backing.error,
-      suggestion:
-        instrument.automatic && recommendation
-          ? toneLabels[tone] + ' · 常用音域 ' + recommendation.melody
-          : undefined,
+      suggestion: recommendation
+        ? toneLabels[recommendation.tone] + ' · 常用音域 ' + recommendation.melody
+        : undefined,
       restart: restartMode,
       speed,
       changeSpeed,
@@ -303,8 +315,8 @@ export function usePiano() {
     tone,
     changeTone,
     recommendation,
-    automatic: instrument.automatic,
-    restoreInstrument,
+    automaticRange: instrument.automaticRange,
+    applyRecommendation,
     register,
     bounds,
     changeRegister,

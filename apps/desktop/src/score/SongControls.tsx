@@ -26,6 +26,7 @@ const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' 
 
 export interface Controls {
   unavailable?: boolean
+  oldScore?: boolean
   preparing?: boolean
   backingError?: boolean
   suggestion?: string

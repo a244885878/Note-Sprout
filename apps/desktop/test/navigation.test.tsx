@@ -7,7 +7,12 @@ import { idle, position, type Session } from '../src/piano/session'
 import MusicStand from '../src/score/MusicStand'
 import type { Controls } from '../src/score/SongControls'
 
-function sheet(session: Session, compact = false, overrides: Partial<Controls> = {}) {
+function sheet(
+  session: Session,
+  compact = false,
+  overrides: Partial<Controls> = {},
+  legacyVoice = false,
+) {
   const controls: Controls = {
     speed: 1,
     openLibrary: () => {},
@@ -20,7 +25,7 @@ function sheet(session: Session, compact = false, overrides: Partial<Controls> =
   return renderToStaticMarkup(
     <MusicStand
       selection={{
-        song: sprout,
+        song: legacyVoice ? { ...sprout, backing: true, legacyVoice } : sprout,
         score: sprout.solo,
         arrangement: 'solo',
         choose: () => {},
@@ -86,6 +91,23 @@ test('切歌等待伴奏时三个入口显示加载，只有读取失败才禁�
     expect(error).not.toContain('ant-btn-loading')
     expect(available).toBeDefined()
     expect(available).not.toMatch(/ant-btn-loading|aria-busy="true"| disabled=/)
+  }
+})
+
+test('仅在还原旧谱期间锁住选点和翻页，普通伴奏加载或旧谱还原结束后可浏览', () => {
+  const next = /<button [^>]*aria-label="下一页"[^>]*>/
+  for (const preparing of [false, true]) {
+    const pending = sheet(idle, false, { unavailable: true, preparing }, true)
+    expect(pending.match(next)?.[0]).toContain(' disabled=')
+    expect(pending).not.toContain('class="note-hit"')
+  }
+  for (const available of [
+    sheet(idle, false, { unavailable: true, preparing: true }),
+    sheet(idle, false, {}, true),
+    sheet(idle, false, { unavailable: true, backingError: true }, true),
+  ]) {
+    expect(available.match(next)?.[0]).not.toContain(' disabled=')
+    expect(available).toContain('class="note-hit"')
   }
 })
 

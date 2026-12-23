@@ -1,5 +1,4 @@
-import { phraseRoom } from './room'
-import { instrument } from './instrument'
+import { instrument, toneCutoff } from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import type { DemoEvent } from '../library/phrasing'
 import { timbres, type Tone } from './timbres'
@@ -17,19 +16,26 @@ function valueAt(samples: number[], frame: number) {
 
 // 每个乐句共用一根持续振荡的弦或气柱，换音时保留相位。真休止和大跳重新起音。
 export function createLegato(context: AudioContext, output: AudioNode) {
-  let room: AudioNode | undefined
-  function open(track: DemoTrack, tone: Tone, wave: PeriodicWave, start: number) {
-    const { source, hz, unit } = instrument(context, tone, wave)
+  function open(track: DemoTrack, tone: Tone, start: number, index: number, joined: boolean) {
+    const note = track[index]!
+    const {
+      source,
+      start: begin,
+      hz,
+      unit,
+      key,
+      body: color,
+    } = instrument(context, tone, note.midi, note.velocity)
     const volume = context.createGain()
     const gate = context.createGain()
-    const color =
-      timbres[tone].brightness || tone === 'saxophone' ? context.createBiquadFilter() : undefined
-    if (color) source.connect(color).connect(volume)
-    else source.connect(volume)
-    room ??= phraseRoom(context, output)
-    volume.connect(gate).connect(room)
-    source.start(start)
+    color.connect(volume).connect(gate).connect(output)
+    // 跨采样分区的连音只换音身，避免把弓头或吐音重新奏一遍。
+    // 短音沿用人声包络，略过萨克斯录音开头尚未稳定的簧片噪声。
+    const short = tone === 'saxophone' && note.expression?.step === 0.01 && note.seconds < 0.28
+    const skip = joined ? Math.min(0.13, source.loopStart * 0.7) : short ? 0.055 : 0
+    begin(start, skip)
     return {
+      key,
       source,
       hz,
       unit,
@@ -50,7 +56,6 @@ export function createLegato(context: AudioContext, output: AudioNode) {
 
   return function play(
     tone: Tone,
-    wave: PeriodicWave,
     track: DemoTrack,
     index: number,
     start: number,
@@ -62,14 +67,15 @@ export function createLegato(context: AudioContext, output: AudioNode) {
     const expressive = curve?.step === 0.01
     // 示范与媒体伴奏共用录音时间。抵消输出压缩器的 6 ms 预读，以及循环采样
     // playbackRate 每个渲染块更新一次的平均等待时间。手弹和琴谱时钟不提前。
-    const ahead = expressive ? 0.006 + (tone === 'saxophone' ? 64 / context.sampleRate : 0) : 0
+    // 响度帧对应 10 ms 窗口中心，扣除约 2 ms 的采样起音。
+    const ahead = expressive ? 0.006 + 64 / context.sampleRate - 0.003 : 0
     start = Math.max(context.currentTime, start - ahead)
     const pitch = frequency(note.midi)
-    const { attack, gain, sustain, vibrato, brightness } = timbres[tone]
-    const peak = gain * (note.velocity / 80) ** 1.5
+    const { attack, gain } = timbres[tone]
+    const peak = gain * (note.velocity / 80) ** 1.25
     const interval = Math.abs(note.midi - (track[index - 1]?.midi ?? note.midi))
     const rest = active ? (start - active.end) * speed : Infinity
-    const previous =
+    const adjacent =
       active &&
       active.track === track &&
       active.index === index - 1 &&
@@ -81,19 +87,16 @@ export function createLegato(context: AudioContext, output: AudioNode) {
       rest <= 0.09 + 1e-6
         ? active
         : undefined
-    const phrase = previous ?? open(track, tone, wave, start)
+    // 限制同一段录音的移调范围，避免一个乐句越走越远后音色失真。
+    const previous = adjacent && Math.abs(note.midi - adjacent.key) <= 4 ? adjacent : undefined
+    const phrase = previous ?? open(track, tone, start, index, !!adjacent || offset > 0)
     const { source, level, color, gate } = phrase
     const { hz, unit } = phrase
     function target(seconds: number) {
       const frame = curve ? seconds / curve.step : 0
-      const cents = curve
-        ? valueAt(curve.cents, frame)
-        : vibrato
-          ? vibrato[1] * Math.sin(2 * Math.PI * vibrato[0] * seconds) * Math.min(1, seconds / 0.38)
-          : 0
-      const shape = curve
-        ? valueAt(curve.levels, frame)
-        : 1 - ((1 - (sustain ?? 1)) * seconds) / note.seconds
+      const cents = curve ? valueAt(curve.cents, frame) : 0
+      const raw = curve ? valueAt(curve.levels, frame) : 1
+      const shape = expressive ? raw ** 0.8 : raw
       const color = curve?.brightness ? valueAt(curve.brightness, frame) / 100 : 0.5
       return { pitch: pitch * 2 ** (cents / 1200), level: peak * shape, color }
     }
@@ -109,7 +112,7 @@ export function createLegato(context: AudioContext, output: AudioNode) {
         phrase.cut = Infinity
         hz.cancelScheduledValues(at)
         level.cancelScheduledValues(at)
-        color?.frequency.cancelScheduledValues(at)
+        color.frequency.cancelScheduledValues(at)
         hz.setValueAtTime(initial.pitch / unit, at)
         level.setValueAtTime(initial.level, at)
       } else if (previous) {
@@ -127,18 +130,7 @@ export function createLegato(context: AudioContext, output: AudioNode) {
         hz.setValueAtTime(initial.pitch / unit, at)
         level.setValueAtTime(0, at)
       }
-      // 弱吹时收起高频，渐强时再打开，避免长音从头到尾保持同一种明亮度。
-      if (tone === 'saxophone' && color && !previous) {
-        color.frequency.setValueAtTime(Math.max(480, initial.pitch * 1.75), at)
-      }
-      if (brightness && color) {
-        const [first, last, floor, delay] = brightness
-        if (!previous && !retime) color.frequency.setValueAtTime(Math.min(12000, pitch * first), at)
-        color.frequency.linearRampToValueAtTime(
-          Math.min(12000, Math.max(pitch * last, floor)),
-          at + Math.min(delay, remaining),
-        )
-      }
+      if (!previous || retime) color.frequency.setValueAtTime(Math.max(1400, initial.pitch * 3), at)
       // 分轨曲线已有原唱的起音和滑音，长包络会吃掉字头，换音也只需平滑一帧。
       const rise = expressive
         ? previous || from
@@ -157,18 +149,19 @@ export function createLegato(context: AudioContext, output: AudioNode) {
         next && next.midi === note.midi && next.start - note.start - note.seconds < 0.045
       function ramp(time: number, weight = 1) {
         const point = target(Math.min(note.seconds, from + (time - at) * rate))
-        if (tone === 'saxophone' && color) {
-          const strength = Math.min(1, point.level / gain)
-          color.frequency.linearRampToValueAtTime(
-            Math.max(570, point.pitch * (1.7 + strength * 2.3 + point.color * 10)),
-            time,
-          )
-        }
+        const strength = Math.min(1, point.level / gain)
+        color.frequency.linearRampToValueAtTime(
+          Math.min(
+            context.sampleRate * 0.46,
+            toneCutoff(tone, expressive, point.pitch, strength, point.color),
+          ),
+          time,
+        )
         hz.linearRampToValueAtTime(point.pitch / unit, time)
         level.linearRampToValueAtTime(point.level * weight, time)
       }
       // 按原声帧的时间排入曲线。断点续播可从两帧之间开始，后面的音高峰谷不跟着平移。
-      const step = curve?.step ?? (vibrato ? 0.02 : note.seconds)
+      const step = curve?.step ?? note.seconds
       let frame = Math.floor(from / step) + 1
       if (!previous && !retime) {
         for (; frame * step < from + (join - at) * rate; frame++) {
@@ -183,10 +176,13 @@ export function createLegato(context: AudioContext, output: AudioNode) {
       }
       const last = target(note.seconds)
       phrase.lastPitch = last.pitch
-      phrase.lastLevel = last.level * (expressive ? 1 : repeat ? 0.72 : 0.94)
+      phrase.lastLevel = last.level * (repeat ? 0.64 : expressive ? 1 : 0.94)
       hz.linearRampToValueAtTime(phrase.lastPitch / unit, end)
       level.linearRampToValueAtTime(phrase.lastLevel, end)
-      level.linearRampToValueAtTime(0, end + 0.065)
+      // 下一音需要切换采样时，长尾会和新基音同时发声。句尾仍保留自然释放。
+      const gap = next ? (next.start - note.start - note.seconds) / rate : Infinity
+      const tail = expressive ? Math.min(0.065, Math.max(0, gap) + 0.012) : 0.065
+      level.linearRampToValueAtTime(0, end + tail)
       source.stop(end + 0.065)
       phrase.index = index
       phrase.end = end

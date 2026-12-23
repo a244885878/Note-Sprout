@@ -61,6 +61,10 @@ export function guideNotes(
   index: number,
 ) {
   const note = score.notes[index]!
+  if (score.precise) {
+    const next = score.nextNote(index)
+    return { note: note.rest && next ? { ...note, octave: next.octave } : note, next }
+  }
   if (session.mode !== 'demo' || session.event === undefined || !score.demo)
     return { note, next: score.nextNote(index) }
   const event = session.event

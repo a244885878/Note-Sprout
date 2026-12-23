@@ -46,8 +46,16 @@ export function contour(
     gain.push(Math.round(100 * Math.min(1.2, 0.08 + 0.94 * relative ** 1.15)) / 100)
   }
   while (cents.length < end - start) cents.push(cents.at(-1) ?? 0)
-  const smooth = cents.map((n, i) =>
-    Math.round(((cents[i - 1] ?? n) + 2 * n + (cents[i + 1] ?? n)) / 4),
-  )
+  const smooth = cents.map((n, i) => {
+    const value = ((cents[i - 1] ?? n) + 2 * n + (cents[i + 1] ?? n)) / 4
+    // 辅音和漏进来的伴唱易产生一两帧的跳音。只有邻帧也支持的大滑音才完整保留。
+    const side = Math.sign(value)
+    if (Math.abs(value) < 70 || (pitch[start + i] && gain[i]! > 0.55 && Math.abs(value) <= 145))
+      return Math.round(value)
+    let support = 0
+    for (let j = Math.max(0, i - 4); j <= Math.min(cents.length - 1, i + 4); j++)
+      if (cents[j]! * side > Math.abs(value) * 0.65 && pitch[start + j]) support++
+    return Math.round(value * Math.min(1, 0.24 + 0.15 * support))
+  })
   return { step: 0.01, cents: smooth, levels: gain, brightness }
 }
