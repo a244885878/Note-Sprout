@@ -67,6 +67,14 @@ pnpm dev
 
 首次部署分轨功能前，在项目根目录执行 `pnpm prepare:voice`（或传入已下载的指定模型路径），再执行 `pnpm prepare:lyrics` 准备中文歌词模型，最后执行 `pnpm build`。大模型资源在 Git 忽略目录中，换构建机需要重新准备。**只发布 `apps/desktop/dist/` 里的完整内容**，保留 `downloads/NoteSprout-Converter.html`、`voice.mjs`、`model.mjs`、`engine/`、`pitch/` 和 `alignment/`。可部署到子目录，无需后端、Python 或独立安装。站点需要允许此 HTML 内的内联脚本、样式和本机 Blob 分析线程。详见[工具说明](tools/converter/README.md)。
 
+## 分支和自动部署
+
+日常开发使用 `dev`。推送 `dev` 不会更新线上站点。确认要发布时，再把 `dev` 合并到 `main` 并推送。
+
+推送 `main` 会触发 [Pages 工作流](.github/workflows/pages.yml)。工作流使用仓库指定的 Node.js 和 pnpm 版本，准备分轨与歌词模型，运行 `pnpm check`，核对公开构建所需文件，最后将 `apps/desktop/dist/` 发布到[音芽演奏室](https://a244885878.github.io/Note-Sprout/)。构建或检查失败时保留上一版站点，可在 [Actions](https://github.com/a244885878/Note-Sprout/actions/workflows/pages.yml) 查看日志并重试。
+
+[线上版本](https://a244885878.github.io/Note-Sprout/build.json) 记录最近一次成功发布的提交，便于和 `main` 对照。仓库的 Settings → Pages → Source 选择 GitHub Actions。模型缓存随准备脚本、许可文件和锁文件更新。个人构建和本地曲库不参与发布。
+
 ## 本地练习谱
 
 公开版内置原创短曲《窗台上的芽》。本机可把有权使用的练习谱放到已忽略的 `local-resources/scores/`，再启动 `pnpm dev` 或执行 `pnpm build:personal`。格式与构建边界见[本地资源与开源边界](docs/技术/本地资源与开源边界.md)。

@@ -1,0 +1,73 @@
+name: 发布音芽到 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 串行发布，保留正在上线的版本，只等待最近一次推送。
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+
+      - name: 缓存公开模型和浏览器运行时
+        id: engine
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/public/engine
+          key: engine-v1-${{ hashFiles('tools/prepare-*.mjs', 'tools/voice-licenses/**', 'pnpm-lock.yaml') }}
+      - name: 准备并校验分轨与歌词模型
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          for task in prepare:voice prepare:lyrics; do
+            pnpm run "$task" || { sleep 10 && pnpm run "$task"; }
+          done
+      - name: 运行检查、测试和公开构建
+        run: pnpm check
+      - name: 核对站点、转谱工具和模型
+        working-directory: apps/desktop/dist
+        run: |
+          for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
+            pitch/detect.mjs pitch/swift-f0-*.onnx alignment/mandarin.mjs alignment/features.mjs \
+            engine/ort-wasm-simd-threaded.wasm engine/mandarin-tokens.txt \
+            engine/voice-{0..10}.bin engine/mandarin-{0..3}.bin; do
+            test -s "$file" || { echo "::error::缺少发布文件 $file"; exit 1; }
+          done
+          printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build.json
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: apps/desktop/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布静态站点
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
