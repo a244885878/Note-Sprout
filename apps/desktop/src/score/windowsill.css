@@ -113,15 +113,28 @@ main:has(.keyboard[data-split='true']) .sheet {
     inset 0 1px #ffffff22;
   background: linear-gradient(#4e7558, #355843);
 }
-.actions .ant-btn-primary:not(:disabled):hover {
+.actions .ant-btn-primary:not(:disabled, .ant-btn-loading):hover {
   background: linear-gradient(#426b4e, #2d503b);
 }
-.actions .ant-btn-primary:not(:disabled):active {
+.actions .ant-btn-primary:not(:disabled, .ant-btn-loading):active {
   background: #264b34;
   box-shadow: inset 0 2px 4px #14362255;
 }
 .actions .ant-btn .anticon {
   font-size: 1.25rem;
+}
+.actions .ant-btn.ant-btn-loading {
+  opacity: 1;
+  cursor: progress;
+}
+.actions .anticon-loading {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.075em color-mix(in srgb, currentColor 22%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .actions .ant-btn-loading .anticon-spin {
+    animation: none;
+  }
 }
 .actions .stop {
   display: block;
@@ -307,9 +320,19 @@ main:has(.keyboard[data-split='true']) .sheet {
   }
 }
 @media (max-width: 470px) {
-  .actions .ant-btn .anticon,
+  .actions .ant-btn .anticon:not(.anticon-loading),
   .song .song-author {
     display: none;
+  }
+  /* 窄屏用文字左侧的留白显示加载图标，切歌时保持标签原位。 */
+  .actions .ant-btn .ant-btn-loading-icon {
+    display: inline-flex;
+    justify-content: flex-end;
+    width: 0;
+  }
+  .actions .ant-btn .anticon-loading {
+    flex: none;
+    font-size: min(1em, 3.5vw);
   }
   .piece-title .rights.ant-btn {
     font-size: 0.8rem;

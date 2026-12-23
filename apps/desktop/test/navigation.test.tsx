@@ -5,15 +5,17 @@ import { lyricClock } from '../src/lyrics/timeline'
 import { sprout } from '../src/library/catalog'
 import { idle, position, type Session } from '../src/piano/session'
 import MusicStand from '../src/score/MusicStand'
+import type { Controls } from '../src/score/SongControls'
 
-function sheet(session: Session, compact = false, speed: 0.5 | 1 = 1) {
-  const controls = {
-    speed,
+function sheet(session: Session, compact = false, overrides: Partial<Controls> = {}) {
+  const controls: Controls = {
+    speed: 1,
     openLibrary: () => {},
     restart: () => {},
     toggle: () => {},
     togglePause: () => {},
     changeSpeed: () => {},
+    ...overrides,
   }
   return renderToStaticMarkup(
     <MusicStand
@@ -66,8 +68,29 @@ test('选中任何起点都可还原，演奏期间隐藏操作，练习和演�
   }
 })
 
+test('切歌等待伴奏时三个入口显示加载，只有读取失败才禁用', () => {
+  const pending = sheet(idle, false, { unavailable: true, preparing: true })
+  const failed = sheet(idle, false, { unavailable: true, backingError: true })
+  const ready = sheet(idle)
+  expect(pending).toContain('正在准备伴奏')
+  expect(failed).toContain('伴奏读取失败')
+  for (const name of ['播放示范', '跟谱练习', '正式演奏']) {
+    const button = new RegExp(`<button [^>]*aria-label="${name}"[^>]*>`)
+    const loading = pending.match(button)?.[0]
+    const error = failed.match(button)?.[0]
+    const available = ready.match(button)?.[0]
+    expect(loading).toContain('ant-btn-loading')
+    expect(loading).toContain('aria-busy="true"')
+    expect(loading).not.toContain(' disabled=')
+    expect(error).toContain(' disabled=')
+    expect(error).not.toContain('ant-btn-loading')
+    expect(available).toBeDefined()
+    expect(available).not.toMatch(/ant-btn-loading|aria-busy="true"| disabled=/)
+  }
+})
+
 test('半速下调速按钮、选音说明和谱面提示一致，预备时可暂停、继续或结束', () => {
-  const preview = sheet({ mode: 'idle', index: 2 }, false, 0.5)
+  const preview = sheet({ mode: 'idle', index: 2 }, false, { speed: 0.5 })
   expect(preview).toContain('47 BPM')
   expect(preview).toContain('速度 0.5 倍')
   expect(preview).toMatch(/data-touch="自然弹">.*自然弹<\/span> 约 1\.3 秒/)

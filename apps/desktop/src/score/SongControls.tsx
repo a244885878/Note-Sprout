@@ -175,7 +175,9 @@ export default function SongControls({
                 type={(playing ? selected : mode === 'practice') ? 'primary' : 'default'}
                 className={mode}
                 aria-disabled={controls.unavailable}
-                disabled={controls.preparing || controls.backingError}
+                aria-busy={controls.preparing}
+                loading={controls.preparing}
+                disabled={controls.backingError}
                 icon={selected ? stopIcon : icon}
                 aria-label={selected ? stop : name}
                 onClick={() => toggle(mode)}

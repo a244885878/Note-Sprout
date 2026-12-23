@@ -21,7 +21,7 @@ export function useBacking(song: Song, volume: number) {
     let active = true,
       url = ''
     const player = new Audio()
-    // 命中本地缓存时通常很快就绪，避免瞬间闪过灰色按钮和准备提示。
+    // 命中本地缓存时通常很快就绪，避免加载图标和准备提示一闪而过。
     const preparing = window.setTimeout(() => {
       if (active) setState({ selection })
     }, 180)
