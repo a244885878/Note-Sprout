@@ -6,10 +6,12 @@ import {
   instrumentalLabel,
   lyricGap,
   lyricClock,
+  lyricPosition,
   lyricTimeline,
   parseLines,
 } from '../../src/lyrics/timeline'
 import { createPlayback } from '../../src/piano/playback'
+import { playNote } from '../../src/piano/session'
 
 const song = arrange({
   title: '音阶',
@@ -19,6 +21,61 @@ const song = arrange({
   sections: [{ name: '练习', bars: ['C 12345-3-', 'F/G 4-65432-', 'C 1-------'] }],
 })
 afterEach(() => vi.unstubAllGlobals())
+
+test('示范从选中小节起奏，变速、暂停续播和暂停中换谱都依照原速时间切字', () => {
+  let frame: (() => void) | undefined
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+    frame = run
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    frame = undefined
+  })
+  const audio = { context: { currentTime: 0 }, play: () => () => {} }
+  const clock = lyricClock()
+  const cues = lyricTimeline(song, '[00:02]<00:02>春<00:02.50>风')
+  const tick = (time: number) => {
+    audio.context.currentTime = time
+    frame?.()
+    return cueAt(cues, clock.read())?.active
+  }
+  const from = song.solo.measures[1]![0]!.index
+  const demo = createPlayback('demo', from, 1, audio, vi.fn(), song.solo, undefined, clock.publish)
+  expect(tick(0.28)).toBe(0)
+  demo.setSpeed(1.25)
+  expect(tick(0.47)).toBe(0)
+  demo.pause()
+  expect(tick(4)).toBe(0)
+  demo.resume()
+  expect(tick(4.02)).toBe(1)
+  demo.stop()
+  const restart = createPlayback(
+    'demo',
+    0,
+    1,
+    audio,
+    vi.fn(),
+    song.vocal,
+    undefined,
+    clock.publish,
+    true,
+  )
+  expect(tick(7)).toBeUndefined()
+  expect(clock.read()).toBe(0)
+  restart.stop()
+})
+
+test('跟练按住时跟唱，提前松键后停在下一音，切回开头不沿用旧时钟', () => {
+  const score = song.vocal
+  const first = score.notes[0]!
+  const held = playNote({ mode: 'practice', index: 0 }, 'A', first.key.midi, score)
+  expect(lyricPosition(held, 0, 0.13)).toBe(0.13)
+  const next = playNote(held, 'A', undefined, score)
+  if (next.mode !== 'practice') throw new Error('应继续跟练')
+  const target = score.notes[next.index]!.start * score.eighth
+  expect(lyricPosition(next, target, 0.13)).toBe(target)
+  expect(lyricPosition({ mode: 'idle' }, 0, 3.2)).toBe(0)
+})
 
 test('练唱按小节落字，数字、缺词、英文、标点和间奏有各自的显示位置', () => {
   const cues = lyricTimeline(song, '今天呀，\n去看小花。')

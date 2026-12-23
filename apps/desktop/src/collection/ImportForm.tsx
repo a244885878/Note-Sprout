@@ -1,5 +1,5 @@
 import { recommendScore } from '../piano/recommendation'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Tag, Segmented, Tooltip } from 'antd'
 import {
   DownloadOutlined,
@@ -8,16 +8,24 @@ import {
   FolderOpenOutlined,
   SoundOutlined,
 } from '@ant-design/icons'
-import { musicFiles, lyricFiles, isLyric, readMusic, readWords, sample } from '../importer/read'
+import {
+  musicFiles,
+  lyricFiles,
+  isLyric,
+  importWords,
+  readMusic,
+  readWords,
+  sample,
+} from '../importer/read'
 import { buildSong, type Definition } from '../importer/definition'
 import type { Song } from '../library/catalog'
 import { useCollection } from './context'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
-import AlignLyrics from '../lyrics/alignment/AlignLyrics'
+import AlignLyrics, { type Alignment } from '../lyrics/alignment/AlignLyrics'
 import ImportLyrics from '../lyrics/ImportLyrics'
-import { embeddedText, savedText } from '../lyrics/source'
+import { savedText } from '../lyrics/source'
 import './import.css'
 
 type Props = {
@@ -29,11 +37,13 @@ type Props = {
 export default function ImportForm({ back, select, busy, setBusy }: Props) {
   const { add, ready } = useCollection()
   const attempt = useRef<AbortController | null>(null)
+  const alignment = useRef<Alignment>(null)
   const [item, setItem] = useState<{
     data: Definition
     file: File
     preview: Song
     backing?: Blob
+    audioLyrics?: string[]
   }>()
   const [progress, setProgress] = useState<number>()
   const [mode, setMode] = useState<'auto' | 'solo' | 'song'>('auto')
@@ -46,7 +56,10 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
   const recommendation = preview && recommendScore(preview.solo)
-  const words = raw ?? (preview && embeddedText(preview)) ?? ''
+  const words = useMemo(
+    () => (item ? importWords(item.preview, item.audioLyrics, raw) : (raw ?? '')),
+    [item, raw],
+  )
   useEffect(() => () => attempt.current?.abort(), [])
   function clearFile() {
     setRaw(undefined)
@@ -76,7 +89,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     try {
       if (file) {
         let backing: Blob | undefined
-        const data = await readMusic(file, request.signal, {
+        const { audioLyrics, ...data } = await readMusic(file, request.signal, {
           mode,
           progress: (value) => {
             if (!request.signal.aborted) setProgress(value)
@@ -87,7 +100,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         })
         if (request.signal.aborted) return
         const preview = buildSong({ ...data, author: data.author || '作者未知' })
-        setItem({ data, file, preview, backing })
+        setItem({ data, file, preview, backing, audioLyrics })
         setTitle(data.title)
         setAuthor(data.author)
       }
@@ -112,12 +125,15 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     setError('')
     try {
       const data = { ...item.data, title: title.trim(), author: author.trim() || '作者未知' }
+      const text = savedText(item.preview, words)
+      const aligned = text ? await alignment.current?.forSave() : undefined
       select(
         await add(
           data,
-          savedText(item.preview, words),
+          text,
           data.format === '音频' || item.backing ? item.file : undefined,
           item.backing,
+          aligned,
         ),
       )
     } catch (e) {
@@ -321,10 +337,18 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
       )}
       <div className="word-tools">
         <label htmlFor="new-lyrics">
-          歌词 <small>选填 · 推荐带时间标记的 LRC</small>
+          歌词{' '}
+          <small>
+            {preview?.format === '音频' && raw === undefined
+              ? words
+                ? '已读取内嵌歌词 · 可编辑'
+                : '未找到可用歌词，可导入 LRC'
+              : '选填 · 推荐带时间标记的 LRC'}
+          </small>
         </label>
         {item?.backing && (
           <AlignLyrics
+            ref={alignment}
             key={item.file.name + item.file.lastModified}
             source={{ file: item.file, backing: item.backing }}
             text={words}

@@ -10,12 +10,15 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
     first = start
     cancel()
   }
-  function schedule(_now: number, slot: number, seconds: number) {
+  function schedule(_now: number, slot: number, seconds: number, until?: number) {
     const at = slot * eighth
     if (slot < first || failed || at >= player.duration) return
     const rate = eighth / seconds
     if (player.playbackRate !== rate) player.playbackRate = rate
-    if (!player.seeking && (player.paused || Math.abs(player.currentTime - at) > 0.08))
+    // 逐音跟练的短音快结束时，再次跳转可能还未完成就要停声。
+    // 首次落键总要定位。示范与正式演奏没有 until，仍按原时间轴校准。
+    const ending = until !== undefined && (until - slot) * seconds <= 0.1
+    if (!player.seeking && (player.paused || (!ending && Math.abs(player.currentTime - at) > 0.08)))
       player.currentTime = at
     if (player.paused && !waiting) {
       waiting = true

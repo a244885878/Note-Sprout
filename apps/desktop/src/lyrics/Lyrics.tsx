@@ -3,9 +3,16 @@ import { Button } from 'antd'
 import { EditOutlined, FileTextOutlined } from '@ant-design/icons'
 import type { Session } from '../piano/session'
 import type { Selection } from '../score/SongControls'
-import { cueAt, instrumentalLabel, lyricGap, lyricTimeline } from './timeline'
+import {
+  cueAt,
+  entryPrompt,
+  instrumentalLabel,
+  lyricGap,
+  lyricPosition,
+  lyricTimeline,
+} from './timeline'
 import { hasWords, useCollection } from '../collection/context'
-import { sectionLabel } from './source'
+import { lyricSource, sectionLabel } from './source'
 import LyricEditor from './LyricEditor'
 import './lyrics.css'
 
@@ -18,32 +25,47 @@ export default function Lyrics({
   session: Session
   index: number
 }) {
-  const { song, score, clock } = selection
-  const melody = selection.restored?.solo ?? song.solo
+  const { song, score, clock, restored } = selection
+  const timing = useMemo(() => lyricSource(song, restored), [song, restored])
   const { entries, saveWords, ready } = useCollection()
   const row = entries.find((item) => (song.localId ? item.id === song.localId : item.song === song))
   const raw = row?.raw ?? ''
+  const timed = row?.aligned ?? raw
   const hasLyrics = row && hasWords(row)
   const action = hasLyrics ? '编辑歌词' : '添加歌词'
   const [edit, setEdit] = useState(false)
-  const cues = useMemo(() => lyricTimeline(song, raw, melody), [song, raw, melody])
-  const followsClock =
-    session.mode === 'demo' ||
-    session.mode === 'perform' ||
-    (session.mode === 'practice' && !!session.heldBy)
+  const cues = useMemo(() => lyricTimeline(timing, timed), [timing, timed])
   const playing = session.mode !== 'idle' && session.mode !== 'complete'
-  const read = () =>
-    cueAt(cues, followsClock ? clock.read() : score.notes[index]!.start * score.eighth)
+  const noteStart = score.notes[index]!.start * score.eighth
+  const time = () => lyricPosition(session, noteStart, clock.read())
+  const read = () => cueAt(cues, time())
   const cue = useSyncExternalStore(clock.subscribe, read, read)
   const gap = hasLyrics && cue ? lyricGap(cues, cue) : undefined
   const paused = (session.mode === 'demo' || session.mode === 'perform') && session.paused
   const words = cue?.words ?? []
+  const section = sectionLabel(timing, score.notes[index]!.measure)
   const preview = !playing || (session.mode === 'perform' && session.countIn > 0)
+  const prompt = useMemo(
+    () => (!hasLyrics && selection.arrangement === 'vocal' ? entryPrompt(timing) : undefined),
+    [timing, hasLyrics, selection.arrangement],
+  )
+  const readPrompt = () => (preview ? undefined : prompt?.(time()))
+  const entry = useSyncExternalStore(clock.subscribe, readPrompt, readPrompt)
   return (
     <div className="lyrics">
-      <span>{raw && raw === song.practiceText ? '原创练唱词' : '歌词'}</span>
+      <span>
+        {raw && raw === song.practiceText
+          ? '原创练唱词'
+          : row?.aligned
+            ? '歌词 · 已对齐'
+            : song.backing && raw && !/\[\d+:/.test(raw)
+              ? '歌词 · 估算'
+              : '歌词'}
+      </span>
       <p aria-label={words.length ? words.join('') : undefined}>
-        {gap ? (
+        {entry ? (
+          <span className="sing">{entry}</span>
+        ) : gap ? (
           <span className="lyric-gap">
             {gap.previous && <span>上句「{gap.previous}」</span>}
             <small>第 {gap.measure} 小节待补词</small>
@@ -51,7 +73,8 @@ export default function Lyrics({
         ) : cue?.missing ? (
           <span className="missing">
             <FileTextOutlined aria-hidden="true" />
-            暂未上传歌词
+            {section && section + ' · '}
+            {song.backing ? '暂无歌词，可添加 LRC 或 TXT' : '暂未上传歌词'}
           </span>
         ) : words.length ? (
           words.map((word, i) => (
@@ -66,9 +89,7 @@ export default function Lyrics({
             </span>
           ))
         ) : (
-          <span>
-            {sectionLabel(song, score.notes[index]!.measure) ?? instrumentalLabel(cues, cue)}
-          </span>
+          <span>{section ?? instrumentalLabel(cues, cue)}</span>
         )}
       </p>
       {(!playing || paused) && row && (
@@ -87,7 +108,8 @@ export default function Lyrics({
           raw={raw}
           measure={gap?.measure}
           song={song}
-          save={(text) => saveWords(row, text)}
+          aligned={row.aligned}
+          save={(text, aligned) => saveWords(row, text, aligned)}
           close={() => setEdit(false)}
         />
       )}

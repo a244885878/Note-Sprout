@@ -75,6 +75,7 @@ export default function MusicStand({
                     <i />
                     <i />
                   </span>
+                  {controls.oldScore && !controls.backingError && '旧谱 · '}
                   {label}
                 </b>
                 <span>

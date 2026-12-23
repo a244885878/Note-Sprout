@@ -27,29 +27,76 @@ export function interrupt(session: Session): Session {
   return { mode: 'idle', index: session.index }
 }
 
-// 同一音高在不同小节可能有不同力度。只跟随当前谱位，不替错音或额外声部改力度。
-export function scoreVelocity(session: Session, midi: number, { notes }: ScoreData = original) {
+// 返回落键对应的谱音，只用于取力度和表情，不改变谱位或触发发声。
+export function scoreTarget(
+  session: Session,
+  midi: number,
+  score: ScoreData,
+  seconds?: number,
+  speed = 1,
+) {
   if (session.mode === 'complete' || session.mode === 'demo' || session.index === undefined) return
   if (session.mode === 'perform' && (session.paused || session.countIn > 0)) return
   if (session.mode === 'practice' && session.heldBy) return
+  const { notes, eighth } = score
   const note = notes[session.index]
-  if (note && !note.rest && note.key.midi === midi) return note.velocity
+  if (!note) return
+  const current = !note.rest && note.key.midi === midi ? note : undefined
+  if (session.mode !== 'perform' || seconds === undefined) return current
+
+  // 音频时钟记录原速秒数。只在相邻按键边缘留出实际 50 ms，慢练不扩大容差。
+  const tolerance = 0.05 * speed
+  const next = score.nextNote(note.index)
+  const early = next && next.key.midi === midi ? Math.abs(next.start * eighth - seconds) : Infinity
+  // 连续同键临近下一次起音时，用下一次的力度，避免重音错落在弱拍。
+  if (current) {
+    if (early <= tolerance && early < seconds - note.start * eighth) return next
+    return current
+  }
+  let i = note.index - 1
+  while (notes[i]?.rest || notes[i]?.tied) i--
+  const previous = notes[i]
+  if (previous?.key.midi === midi) {
+    const late = Math.abs(seconds - (previous.start * eighth + previous.seconds))
+    if (late <= tolerance && late < early) return previous
+  }
+  if (early <= tolerance) return next
+}
+
+export function scoreVelocity(session: Session, midi: number, score: ScoreData = original) {
+  return scoreTarget(session, midi, score)?.velocity
+}
+
+// 同一口气内相邻的异键允许两指交接，长休止和同键重弹仍需先抬指。
+export function legatoNext(score: ScoreData, index: number) {
+  if (!score.precise) return
+  const current = score.notes[index]
+  const next = score.nextNote(index)
+  if (!current || current.rest || !next || current.key.midi === next.key.midi) return
+  const gap = (next.start - current.start - current.duration) * score.eighth
+  if (gap <= 0.08 + 1e-8) return next
 }
 
 export function playNote(
   session: Session,
   source: string,
   midi?: number,
-  { notes }: ScoreData = original,
+  score: ScoreData = original,
 ): Session {
   if (session.mode !== 'practice') return session
+  const { notes } = score
   if (session.heldBy) {
-    // 其他手指松开不应使当前音提前结束。持键时间只引导，不作为通关门槛。
-    if (session.heldBy !== source || midi !== undefined) return session
-    let index = session.index + 1
-    while (notes[index]?.rest || notes[index]?.tied) index++
-    return index < notes.length
-      ? { mode: 'practice', index }
+    if (midi !== undefined) {
+      if (source === session.heldBy) return session
+      const next = legatoNext(score, session.index)
+      if (!next || next.key.midi !== midi) return session
+      return { mode: 'practice', index: next.index, heldBy: source }
+    }
+    // 接指后松开旧键不能再前进一次。持键时间只引导，不作为通关门槛。
+    if (session.heldBy !== source) return session
+    const next = score.nextNote(session.index)
+    return next
+      ? { mode: 'practice', index: next.index }
       : { mode: 'complete', finished: 'practice' }
   }
   if (midi === undefined) return session

@@ -1,5 +1,44 @@
 import type { Onset } from './pitch'
 import { peak, traceLead } from './unison'
+
+// 前一音的滑尾有时被连在下一音开头，导致先敲键，后发声。必须先有一轮
+// 明显收音，再找到本键的清晰元音才移动。连续的滑音和弱起保持原位。
+export function vocalAttack(
+  note: Onset,
+  pitch: Float32Array,
+  levels: Float32Array,
+  confidence: (i: number) => number,
+) {
+  const start = Math.round(note.start * 100)
+  const end = Math.round(note.end * 100)
+  if (end - start < 22) return
+  // 气声或伴唱有时在主音之前形成一段离得很远的基频。原唱在滑入，
+  // 钢琴却会直接敲到终点。等滑入接近主音再落键，并给字头留 30 ms。
+  let far = 0
+  for (let i = start; i < Math.min(start + 22, end - 7); i++) {
+    if (!pitch[i]) continue
+    const delta = Math.abs(pitch[i]! - note.midi)
+    if (delta > 3.5) far++
+    if (delta > 1.2) continue
+    if (
+      far >= 8 &&
+      pitch.subarray(i, i + 8).filter((v) => Math.abs(v - note.midi) < 1.2).length >= 6
+    ) {
+      note.start = (i - 3) / 100
+      return
+    }
+    break
+  }
+  for (let i = start; i < Math.min(start + 20, end - 7); i++) {
+    if (Math.abs(pitch[i]! - note.midi) >= 1.6 || confidence(i) <= 0.51) continue
+    if (i - start < 6 || confidence(i) <= 0.58) return
+    const quiet = Math.min(...levels.subarray(start, i))
+    const loud = Math.max(...levels.subarray(i, i + 8))
+    if (levels[start]! > quiet * 2.1 && loud > Math.max(0.045, quiet * 2.6)) note.start = i / 100
+    return
+  }
+}
+
 // 模型每 16 ms 返回一组 MIDI 音高、置信度。对齐 10 ms 的响度帧；
 // 清辅音或和声造成不确定时用周期检测补证，不能拿相隔八度的两个估计做平均。
 export function leadPitch(

@@ -103,6 +103,46 @@ test('弱起、切分、暂停续播和跨小节长音按原速毫秒调度，�
   expect(play).not.toHaveBeenCalled()
 })
 
+test('画面停顿 650 毫秒时仍能听全弱起短音，画面恢复后不补敲，暂停能撤销预排音', () => {
+  const song = arrange({
+    ...sheet,
+    phrasing: [
+      [510, 575, 60, 67],
+      [580, 675, 62, 71],
+      [680, 850, 64, 80],
+    ],
+  })
+  const context = { currentTime: 0 }
+  const play = vi.fn(() => vi.fn())
+  let draw = () => {}
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => {
+    draw = frame
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const publish = vi.fn()
+  const player = createPlayback(
+    'demo',
+    0,
+    1,
+    { context, play },
+    vi.fn(),
+    song.solo,
+    undefined,
+    publish,
+  )
+  context.currentTime = 0.65
+  draw()
+  expect(play.mock.calls).toEqual([
+    [60, expect.closeTo(0.54), expect.any(Number), 67, expect.closeTo(0.065)],
+    [62, expect.closeTo(0.61), expect.any(Number), 71, expect.closeTo(0.095)],
+    [64, expect.closeTo(0.71), expect.any(Number), 80, expect.closeTo(0.17)],
+  ])
+  expect(publish).toHaveBeenLastCalledWith(expect.closeTo(0.62))
+  player.pause()
+  for (const call of play.mock.results) expect(call.value).toHaveBeenCalledOnce()
+})
+
 test('转谱工具保留示范轨，人工改音只重写对应小节，拒绝非法或重叠的音符', () => {
   const song = arrange(sheet)
   const draft = unpack(song)

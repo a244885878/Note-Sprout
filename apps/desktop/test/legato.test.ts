@@ -4,6 +4,7 @@ import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
 import { compileScore } from '../src/library/score'
 import { createPlayback } from '../src/piano/playback'
+import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 
 function param() {
@@ -133,7 +134,10 @@ test('变速时持续音从当前帧改排，不重击，暂停、继续和停�
   context.currentTime = 0.13
   player.setSpeed(0.5)
   expect(nodes).toHaveLength(1)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.795))
+  // 变速后第一音延长到 0.73 秒，第二音也在新的预排窗口内。
+  // 它们共用一根弦，最后的停声时间应覆盖两音和释放尾声。
+  expect(nodes[0]!.stop).toHaveBeenCalledWith(expect.closeTo(0.795))
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.595))
   context.currentTime = 0.33
   player.pause()
   expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.375))
@@ -248,32 +252,64 @@ const pianoCurve = {
   cents: Array<number>(20).fill(0),
 }
 
-test.each([
-  [240, 61, 1, 0.04],
-  [240, 62, 1, 0.052],
-  [240, 62, 0.5, 0.104],
-  [240, 64, 1, 0.112],
-  [200, 60, 1, -0.04],
-  [240, 60, 1, 0],
-  [330, 60, 1, 0.09],
-  [350, 62, 1, 0.162],
-  [410, 62, 1, 0],
-])(
-  '人声钢琴按下一音 %i ms、MIDI %i、%s 倍速衔接，重奏和换气不踏延音',
-  (next, midi, speed, ring) => {
-    const { synth, nodes } = instrument('piano')
-    const track = demoTrack(
-      [
-        [0, 200, 60, 80],
-        [next, next + 200, midi, 80],
-      ],
-      [pianoCurve, pianoCurve],
+test('分轨合奏只在高音量下为叠加留余量，默认音量、弹唱和自由琴键不变', () => {
+  expect(performanceVolume(0, true)).toBe(0)
+  expect(performanceVolume(65, true)).toBe(65)
+  for (let volume = 1; volume <= 100; volume++) {
+    expect(performanceVolume(volume, false)).toBe(volume)
+    expect(performanceVolume(volume, true)).toBeGreaterThan(performanceVolume(volume - 1, true))
+  }
+  expect(performanceVolume(100, true)).toBeLessThan(73)
+})
+
+test('转谱工具降采样后播放与跟弹仍使用同一套钢琴延音、力度与峰值余量', () => {
+  const { synth, gains, nodes } = instrument('piano')
+  const compressed = {
+    step: 0.04,
+    cents: [0, 0, 0, 0, 0],
+    levels: [1, 1, 1, 1, 1],
+    brightness: [60, 50, 40, 35, 30],
+  }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [200, 400, 62, 80],
+    ],
+    [compressed, compressed],
+  )
+  synth.playDemo(track, 0, 1)
+  synth.playKey(60, 80, compressed)
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.2 + 0.078 + 0.38, 5))
+  for (const i of [2, 4])
+    expect(gains[i]!.linearRampToValueAtTime.mock.calls[0]![0]).toBeCloseTo(
+      timbres.piano.gain * 0.66,
     )
-    synth.playDemo(track, 0, 1, 0, speed)
-    expect(nodes).toHaveLength(1)
-    expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.3, 5))
-  },
-)
+})
+
+test.each([
+  [240, 61, 1, 0.075],
+  [240, 62, 1, 0.118],
+  [240, 62, 0.5, 0.236],
+  [240, 64, 1, 0.192],
+  [200, 60, 1, 0],
+  [240, 60, 1, 0.04],
+  [330, 60, 1, 0.13],
+  [350, 62, 1, 0.228],
+  [410, 62, 1, (0.288 * 0.11) / 0.14],
+  [540, 62, 1, 0],
+])('钢琴随间隔与音程调整制音，下一音 %i ms、MIDI %i、%s 倍速', (next, midi, speed, ring) => {
+  const { synth, nodes } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [next, next + 200, midi, 80],
+    ],
+    [pianoCurve, pianoCurve],
+  )
+  synth.playDemo(track, 0, 1, 0, speed)
+  expect(nodes).toHaveLength(1)
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
+})
 
 test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再敲击琴槌', () => {
   const { synth, context, nodes, gains } = instrument('piano')
@@ -288,7 +324,7 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
   player.setSpeed(0.5)
   expect(nodes).toHaveLength(1)
   expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03, 0)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.08 + 0.15 / 0.5 + 0.3, 5))
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.08 + 0.15 / 0.5 + 0.38, 5))
   context.currentTime = 0.18
   player.pause()
   context.currentTime = 1
@@ -296,9 +332,74 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
   expect(nodes).toHaveLength(2)
   expect(nodes[1]!.start.mock.calls[0]![1]).toBeGreaterThan(0.045)
   expect(gains[4]!.linearRampToValueAtTime).toHaveBeenCalledWith(
-    expect.closeTo(timbres.piano.gain * 0.52),
+    expect.closeTo(timbres.piano.gain * 0.66),
     expect.closeTo(1.01, 5),
   )
-  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.1 / 0.5 + 0.3, 5))
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.1 / 0.5 + 0.38, 5))
   player.stop()
+})
+
+test.each([
+  [60, 1, 0.038],
+  [60, 2, 0.02],
+  [62, 1, 0.012],
+])('人声钢琴同键抬指先于邻键连奏，快弹仍保留短音主体，MIDI %i，%s 倍速', (midi, speed, lift) => {
+  const { synth, gains } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [200, 400, midi, 80],
+    ],
+    [pianoCurve, pianoCurve],
+  )
+  synth.playDemo(track, 0, 1, 0, speed)
+  expect(gains[2]!.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(1 + 0.2 / speed - lift, 5)
+})
+
+test('同键再击、级进和协和换指的旧弦依次放长，遇到长休止只留下渐弱的余音', () => {
+  function fade(midi: number, at: number) {
+    const { synth, gains } = instrument('piano')
+    const track = demoTrack(
+      [
+        [0, 200, 60, 80],
+        [at, at + 200, midi, 80],
+      ],
+      [pianoCurve, pianoCurve],
+    )
+    synth.playDemo(track, 0, 1)
+    return gains[2]!.exponentialRampToValueAtTime.mock.calls
+  }
+  const same = fade(60, 200)
+  const neighbor = fade(62, 200)
+  const third = fade(64, 200)
+  const rest = fade(62, 730)
+  expect(same[0]![0]).toBeLessThan(neighbor[0]![0])
+  expect(neighbor[0]![0]).toBeLessThan(third[0]![0])
+  expect(neighbor[0]![1]).toBeLessThan(third[0]![1])
+  expect(rest[0]![0]).toBeGreaterThan(third[0]![0])
+  expect(rest.at(-1)![1]).toBeLessThan(1.73)
+  for (const calls of [same, neighbor, third, rest]) {
+    expect(
+      calls.every(([gain, time], i) => !i || (time > calls[i - 1]![1] && gain < calls[i - 1]![0])),
+    ).toBe(true)
+  }
+})
+
+test('跟弹连续同键只收掉刚松开的同音余振，不影响其他手指或自由琴键', () => {
+  const { synth, context, gains } = instrument('piano')
+  const first = synth.playKey(60, 80, pianoCurve)
+  const second = synth.playKey(62, 80, pianoCurve)
+  context.currentTime = 0.15
+  first()
+  second()
+  context.currentTime = 0.18
+  synth.playKey(60, 80, pianoCurve)
+  expect(gains[3]!.setTargetAtTime).toHaveBeenLastCalledWith(0, 0.18, 0.004)
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledTimes(1)
+  context.currentTime = 0.2
+  synth.playKey(62)
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledTimes(1)
+  context.currentTime = 0.8
+  synth.playKey(62, 80, pianoCurve)
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledTimes(1)
 })

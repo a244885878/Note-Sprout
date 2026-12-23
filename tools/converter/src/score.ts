@@ -17,6 +17,7 @@ type Slot = { midi: number; velocity: number } | null
 type Measure = {
   slots: Slot[]
   chords: [Chord, Chord]
+  pattern?: 'loop' | number[]
   strum?: number[]
   beatOffset?: number
   lyric: string
@@ -51,6 +52,7 @@ export function unpack(song: Song): Draft {
     return {
       slots,
       chords: part.chords,
+      pattern: part.pattern,
       strum: part.strum,
       beatOffset: part.beatOffset,
       lyric: part.lyric ?? '',
@@ -127,6 +129,7 @@ function serialize(bar: Measure) {
   const [a, b] = bar.chords
   return {
     symbol: a === b ? a : a + '/' + b,
+    pattern: bar.pattern,
     strum: bar.strum,
     beatOffset: bar.beatOffset,
     pitches: bar.slots.map((s) => s?.midi ?? null),

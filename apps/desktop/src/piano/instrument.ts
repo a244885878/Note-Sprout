@@ -9,6 +9,20 @@ const start = bank.indexOf(',') + 1
 const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
 const zones = JSON.parse(atob(bank.slice(start + 8, data))) as Record<Tone, Zone[]>
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
+const attackPeaks = new WeakMap<AudioBuffer, number>()
+
+// 不同音区的钢琴录音已按平均响度归一，但锤击相对音身的峰值仍可相差一倍。
+// 仅测量采样开头，每个分区只读一次，不能直接裁剪波形。
+export function hammerGain(buffer: AudioBuffer) {
+  const saved = attackPeaks.get(buffer)
+  if (saved !== undefined) return saved
+  const samples = buffer.getChannelData(0).subarray(0, rate * 0.1)
+  let peak = 0
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+  const gain = Math.min(1, 0.4 / Math.max(0.001, peak))
+  attackPeaks.set(buffer, gain)
+  return gain
+}
 
 export function zoneFor(tone: Tone, midi: number) {
   return zones[tone].reduce((a, b) => (Math.abs(midi - a[0]) <= Math.abs(midi - b[0]) ? a : b))

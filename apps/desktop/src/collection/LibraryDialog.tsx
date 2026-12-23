@@ -155,7 +155,8 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
         <LyricEditor
           song={editing.song}
           raw={editing.raw}
-          save={(value) => saveWords(editing, value)}
+          aligned={editing.aligned}
+          save={(value, aligned) => saveWords(editing, value, aligned)}
           close={() => setEditing(undefined)}
         />
       )}

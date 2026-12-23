@@ -2,14 +2,33 @@ import { tokenize, type Unit } from './tokens'
 
 // 每 40 ms 一帧。允许歌词只覆盖原曲的一部分，自由选择起止时间。
 // 保留最优路径上的消耗标记，不保存完整的浮点代价矩阵。
-function align(probs: Float32Array, tokens: number[], boundaries: Set<number>) {
+function align(
+  probs: Float32Array,
+  tokens: number[],
+  lines: Unit[][],
+  glides: Map<number, number>,
+) {
   const frames = Math.floor(probs.length / 1000)
   const n = tokens.length
   if (!n || n > frames || n > 3000 || frames > 9000) return
   const isBreak = new Uint8Array(n + 1)
-  for (const k of boundaries) isBreak[k] = 1
+  const repeated = new Uint8Array(n)
+  for (const line of lines) {
+    isBreak[line[0]!.from] = 1
+    for (const [i, unit] of line.entries()) {
+      const prev = line[i - 1]
+      if (
+        prev &&
+        prev.to - prev.from === 1 &&
+        unit.to - unit.from === 1 &&
+        tokens[unit.from] === tokens[prev.from]
+      )
+        repeated[unit.from] = 1
+    }
+  }
   const back = new Uint8Array(frames * n)
   const score = new Float64Array(n + 1).fill(-Infinity)
+  const last = new Int32Array(n + 1)
   score[0] = 0
   let best = -Infinity,
     end = 0
@@ -18,13 +37,18 @@ function align(probs: Float32Array, tokens: number[], boundaries: Set<number>) {
     const offset = t * 1000
     const blank = Math.max(-2.5, probs[offset]!) - 0.012
     for (let k = Math.min(n, t + 1); k > 0; k--) {
-      const logp = probs[offset + tokens[k - 1]!]!
+      let logp = probs[offset + tokens[k - 1]!]!
+      const glide = isBreak[k - 1] ? glides.get(k - 1) : undefined
+      if (glide !== undefined && logp > -6) logp = Math.max(logp, probs[offset + glide]! - 0.8)
       // 跨行允许间奏，但跳到下一遍副歌要付出随时间累积的代价。
       // 仅在发音证据足够强时跨过较长间隔。
       const skip = score[k]! + (isBreak[k] ? -0.022 : Math.max(blank, logp))
-      const consume = score[k - 1]! + logp
+      // 同一个识别峰可以连续亮几帧，不能把两次同音演唱挤在一次起音里。
+      const duplicate = repeated[k - 1] && t - last[k - 1]! < 3
+      const consume = duplicate ? -Infinity : score[k - 1]! + logp
       if (consume > skip) {
         score[k] = consume
+        last[k] = t
         back[t * n + k - 1] = 1
       } else score[k] = skip
     }
@@ -47,10 +71,16 @@ function tag(at: number) {
 
 export function placeLyrics(raw: string, dict: string, probs: Float32Array) {
   if (raw.length > 65536 || /[[\]<>]/.test(raw)) return
-  const seq = tokenize(raw, dict)
+  const matched = matchText(raw, dict, probs)
+  if (matched || !/[喔噢]/u.test(raw)) return matched
+  return matchText(raw, dict, probs, true)
+}
+
+function matchText(raw: string, dict: string, probs: Float32Array, alternateVowels = false) {
+  const seq = tokenize(raw, dict, alternateVowels)
   if (!seq) return
-  const { tokens, lines } = seq
-  const path = align(probs, tokens, new Set(lines.map((line) => line[0]!.from)))
+  const { tokens, lines, glides } = seq
+  const path = align(probs, tokens, lines, glides)
   if (!path) return
   const quality = (u: Unit) => {
     let sum = 0

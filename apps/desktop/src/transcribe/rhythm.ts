@@ -1,0 +1,184 @@
+import { peak } from './unison'
+import type { Onset } from './pitch'
+
+// 分轨里常留下上一字的混响。重复按键需要新的发声，不能让衰减的尾音
+// 触发一次琴槌，也不能让它把下一字提前到气口里。
+export function clearEchoes(notes: Onset[], levels: Float32Array, detected: Float32Array) {
+  return notes.filter((n, i) => {
+    const previous = notes[i - 1]
+    if (!previous || n.start - previous.end > 0.08) return true
+    const start = Math.round(n.start * 100),
+      end = Math.round(n.end * 100)
+    const past = Math.max(...levels.subarray(Math.max(0, start - 45), start))
+    if (!past || Math.max(...levels.subarray(start, start + 6)) > past * 0.42) return true
+    const high = Math.max(...levels.subarray(start, end))
+    let clear = 0
+    for (let j = start; j < end; j++) {
+      const k = 2 * Math.round((j * 10 + 5) / 16)
+      if (detected[k + 1]! > 0.62 && Math.abs(detected[k]! - n.midi) < 1) clear++
+    }
+    if (clear >= 3) return true
+    const average =
+      levels.subarray(start, end).reduce((sum, value) => sum + value, 0) / (end - start)
+    if (end - start <= 24 && high < past * 0.42 && average < past * 0.2) return false
+    if (n.midi !== previous.midi || high < past * 0.5) return true
+    let at = start
+    while (at < end && levels[at]! < high * 0.3) at++
+    if (at - start >= 9 && end - at >= 12) n.start = at / 100
+    return true
+  })
+}
+
+// 演唱通常在拍前起辅音，在拍上进入元音。根据附近约两小节的发音估计偏移，
+// 只在确实反复出现同一种细分节奏时收拢相邻按键，保留弱起、自由速度和快速装饰。
+export function settleRhythm(notes: Onset[], bpm: number, pitch?: Float32Array) {
+  const step = 30 / bpm
+  const angle = (2 * Math.PI) / step
+  const times = notes.map((n, i) => {
+    const previous = notes[i - 1]
+    const next = notes[i + 1]
+    if (!previous || !next || n.start - previous.end >= step || n.end - n.start < 0.085)
+      return n.start
+    let x = 0,
+      y = 0,
+      total = 0
+    for (let j = Math.max(0, i - 10); j <= Math.min(i + 10, notes.length - 1); j++) {
+      const other = notes[j]!
+      const distance = Math.abs(other.start - n.start) / step
+      if (i === j || distance > 12 || other.end - other.start < 0.11) continue
+      const weight = 1 - distance / 24
+      x += weight * Math.cos(other.start * angle)
+      y += weight * Math.sin(other.start * angle)
+      total += weight
+    }
+    const certainty = Math.hypot(x, y) / total
+    if (total < 5 || certainty < 0.38) return n.start
+    const origin = Math.atan2(y, x) / angle
+    const tick = (t: number) => Math.round((t - origin) / step)
+    const position = tick(n.start)
+    const shift = origin + position * step - n.start
+    if (
+      Math.abs(shift) > step * 0.39 ||
+      position <= tick(previous.start) ||
+      position >= tick(next.start)
+    )
+      return n.start
+    const adjust = Math.max(-0.04, Math.min(0.04, shift * Math.min(0.74, certainty)))
+    return Math.round((n.start + adjust) * 100) / 100
+  })
+  for (let i = 1; i < notes.length; i++) {
+    const prev = notes[i - 1]!
+    const n = notes[i]!
+    let at = times[i]!
+    // 同音咬字可随局部拍点微调，换音处不能把相邻的稳定元音拨给另一键。
+    if (pitch && n.midi !== prev.midi && at !== n.start) {
+      const key = at > n.start ? n.midi : prev.midi
+      const from = Math.round(Math.min(n.start, at) * 100)
+      const to = Math.round(Math.max(n.start, at) * 100)
+      if (pitch.subarray(from, to).some((value) => Math.abs(value - key) < 0.48)) at = n.start
+    }
+    if (at === n.start || at < prev.start + 0.075 || at > n.end - 0.065) continue
+    if (n.start - prev.end <= 0.055) prev.end = at
+    n.start = at
+  }
+  // 短倚音借一点后一个长音的时间。维持音组的总拍长，不挤压连续跑动。
+  for (let i = 0; i < notes.length - 1; i++) {
+    const n = notes[i]!
+    const next = notes[i + 1]!
+    const interval = next.start - n.start
+    if (
+      interval >= 0.105 ||
+      interval > step / 2 ||
+      next.start - n.end > 0.02 ||
+      next.end - next.start < 0.14 ||
+      n.start - (notes[i - 1]?.end ?? 0) < 0.12
+    )
+      continue
+    const at = Math.round((next.start + Math.min(0.03, 0.11 - interval)) * 100) / 100
+    n.end = next.start = at
+  }
+}
+
+// 相同节奏与音高走向会在另一句里重现。只把相似句用作候选，当前分轨也必须
+// 有独立、稳定的元音峰。伴唱和乐器过门不能仅因前面唱过就补入琴键。
+export function restorePhrases(
+  notes: Onset[],
+  bpm: number,
+  pcm: Float32Array,
+  levels: Float32Array,
+  pitch: Float32Array,
+) {
+  if (notes.length < 24) return notes
+  const step = 30 / bpm
+  const angle = (2 * Math.PI) / step
+  let x = 0,
+    y = 0
+  for (const n of notes) {
+    x += Math.cos(n.start * angle)
+    y += Math.sin(n.start * angle)
+  }
+  if (Math.hypot(x, y) < 0.36 * notes.length) return notes
+  const origin = Math.atan2(y, x) / angle
+  const tick = (t: number) => Math.round((t - origin) / step)
+  const events = new Map<number, Onset>()
+  for (const n of notes) {
+    const k = tick(n.start)
+    const prev = events.get(k)
+    if (!prev || n.end - n.start > prev.end - prev.start) events.set(k, n)
+  }
+  function candidate(k: number) {
+    let best = 0,
+      key = 0
+    for (const [j, other] of events) {
+      if (Math.abs(k - j) < 8 || (j - k) % 4 || other.end - other.start < 0.095) continue
+      let match = 0,
+        total = 0
+      for (let i = -9; i <= 9; i++) {
+        if (!i) continue
+        const a = events.get(k + i)
+        const b = events.get(j + i)
+        if (a || b) total++
+        if (a && b && a.midi === b.midi) match++
+      }
+      const score = match - 0.4 * (total - match)
+      if (match >= 7 && match > total * 0.56 && score > best) {
+        best = score
+        key = other.midi
+      }
+    }
+    return key
+  }
+  const output: Onset[] = []
+  for (const [index, n] of notes.entries()) {
+    output.push(n)
+    const next = notes[index + 1]
+    if (!next || next.start - n.end < step * 0.75 || next.start - n.end > step * 3) continue
+    for (let k = tick(n.end); k < tick(next.start); k++) {
+      const at = origin + k * step
+      if (events.has(k) || at < n.end - 0.02 || next.start - at < step * 0.7) continue
+      const key = candidate(k)
+      if (key < 39 || key > 83) continue
+      const from = Math.round(Math.max(output.at(-1)!.end, at - 0.025) * 100)
+      const to = Math.round(Math.min(next.start, at + step * 0.82) * 100)
+      let length = 0,
+        longest = 0,
+        end = 0
+      for (let i = from; i < to; i++) {
+        const value = levels[i]! >= 0.018 ? peak(pcm, i, key - 2, key + 2, 0.29) : 0
+        length = Math.abs(value - key) <= 0.75 ? length + 1 : 0
+        if (length > longest) {
+          longest = length
+          end = i + 1
+        }
+      }
+      if (longest < 3 || end - longest > from + 9) continue
+      if (longest === 3 && levels[end - 2]! < 0.065) continue
+      const start = Math.max(from, end - longest - 2)
+      const stop = Math.min(to, Math.max(start + 11, end + 2))
+      if (stop - start < 9) continue
+      output.push({ start: start / 100, end: stop / 100, midi: key })
+      for (let i = end - longest; i < end; i++) pitch[i] = key
+    }
+  }
+  return output
+}

@@ -15,7 +15,7 @@ type Audio = {
 }
 type Voice = { start: number; end: number; release: Release }
 // 示范钢琴会连住短辅音并保留制音尾声，在此期间暂停、切曲仍能关掉声源。
-const demoTail = 0.54
+const demoTail = 0.68
 type Snapshot = ReturnType<typeof position>
 
 // 用原速下经过的秒数保存进度，包含预备拍和音符内部的小数部分。
@@ -32,6 +32,9 @@ export function createPlayback(
   initiallyPaused = false,
 ) {
   const { notes, eighth, demo } = score
+  // 人声短音可能在一次画面停顿中完整经过。多预排几个字给音频线程，
+  // 仍按当前音频时钟刷新谱面与歌词，不提前显示，也不延后按键。
+  const lookAhead = demo ? 0.8 : 0.5
   const firstSlot = notes[from]!.start
   const voices = new Map<number, Voice>()
   const initial = demo ? 0 : from
@@ -70,7 +73,7 @@ export function createPlayback(
       const onset =
         'midi' in note ? note.start - firstSlot * eighth : (note.start - firstSlot) * eighth
       const start = anchor + (onset - elapsed) / speed
-      if (start > now + 0.5) break
+      if (start > now + lookAhead) break
 
       // 继续时只补当前音的余下时值，越接近尾声越轻，避免重新重敲。
       const attack = Math.max(now, anchor, start)

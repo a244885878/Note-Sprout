@@ -1,6 +1,7 @@
 import { instrument, toneCutoff } from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import type { DemoEvent } from '../library/phrasing'
+import { vocalExpression } from '../library/expression'
 import { timbres, type Tone } from './timbres'
 
 export type DemoTrack = readonly DemoEvent[]
@@ -31,7 +32,7 @@ export function createLegato(context: AudioContext, output: AudioNode) {
     color.connect(volume).connect(gate).connect(output)
     // 跨采样分区的连音只换音身，避免把弓头或吐音重新奏一遍。
     // 短音沿用人声包络，略过萨克斯录音开头尚未稳定的簧片噪声。
-    const short = tone === 'saxophone' && note.expression?.step === 0.01 && note.seconds < 0.28
+    const short = tone === 'saxophone' && vocalExpression(note.expression) && note.seconds < 0.28
     const skip = joined ? Math.min(0.13, source.loopStart * 0.7) : short ? 0.055 : 0
     begin(start, skip)
     return {
@@ -64,7 +65,7 @@ export function createLegato(context: AudioContext, output: AudioNode) {
   ): Release {
     const note = track[index]!
     const curve = note.expression
-    const expressive = curve?.step === 0.01
+    const expressive = vocalExpression(curve)
     // 示范与媒体伴奏共用录音时间。抵消输出压缩器的 6 ms 预读，以及循环采样
     // playbackRate 每个渲染块更新一次的平均等待时间。手弹和琴谱时钟不提前。
     // 响度帧对应 10 ms 窗口中心，扣除约 2 ms 的采样起音。

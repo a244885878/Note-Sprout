@@ -44,6 +44,7 @@ test('伴奏的弱起保留为休止，和弦换位减少跨区跳进，手工�
   expect(patterns.offset).toBe(1)
   const bars = ['A', 'E', 'F#m', 'D'].map((symbol, i) => ({
     symbol,
+    pattern: 'loop',
     strum: patterns.lines[i]!.strum,
     beatOffset: patterns.offset,
     pitches: [60, null, null, null, null, null, null, null],
@@ -52,7 +53,7 @@ test('伴奏的弱起保留为休止，和弦换位减少跨区跳进，手工�
   const sheet = { title: '合奏', author: '练习', bpm: 120, sections: [{ name: '主段', bars }] }
   const song = arrange(sheet)
   const keys = song.vocal.notes.filter((n) => !n.rest)
-  expect(keys.map((n) => n.start)).toEqual(Array.from({ length: 16 }, (_, i) => 2 * i + 1))
+  expect(keys.map((n) => n.start)).toEqual([1, 3, 5, 9, 11, 13, 17, 19, 21, 25, 27, 29])
   expect(keys.filter((n) => n.offset === 1).map((n) => n.key.midi)).toEqual([57, 52, 54, 50])
   expect(keys.slice(1).every((n, i) => Math.abs(n.key.midi - keys[i]!.key.midi) <= 7)).toBe(true)
   expect(arrange(pack(unpack(song))).vocal.notes).toEqual(song.vocal.notes)

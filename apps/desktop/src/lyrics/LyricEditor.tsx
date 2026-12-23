@@ -5,29 +5,32 @@ import type { Song } from '../library/catalog'
 import { parseLines } from './timeline'
 import { readWords } from '../importer/read'
 import { embeddedText, measureWords, savedText } from './source'
-import AlignLyrics from './alignment/AlignLyrics'
+import AlignLyrics, { type Alignment } from './alignment/AlignLyrics'
 import ImportLyrics from './ImportLyrics'
 
 interface Props {
   song: Song
   raw: string
   measure?: number
-  save: (text: string) => Promise<void>
+  aligned?: string
+  save: (text: string, aligned?: string) => Promise<void>
   close: () => void
 }
 
-export default function LyricEditor({ song, raw, save, close, measure }: Props) {
+export default function LyricEditor({ song, raw, aligned, save, close, measure }: Props) {
   // 保留打开时对应的曲目版本，其他标签页的更新不能覆盖本次草稿的保存条件。
-  const [{ saveDraft, initial, defaults }] = useState(() => ({
+  const [{ saveDraft, initial, defaults, hasTiming }] = useState(() => ({
     saveDraft: save,
     initial: raw,
     defaults: embeddedText(song),
+    hasTiming: !!aligned,
   }))
   const [open, setOpen] = useState(true)
   const dismiss = () => setOpen(false)
   const [text, setText] = useState(initial || defaults)
   const bars = measureWords(song, text)
   const numbers = useRef<HTMLDivElement>(null)
+  const alignment = useRef<Alignment>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -53,14 +56,16 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
       setError(reason instanceof Error ? reason.message : '请检查歌词。')
       return
     }
-    if (text === (initial || defaults)) return dismiss()
+    if (text === (initial || defaults) && hasTiming === !!alignment.current?.automatic)
+      return dismiss()
     void store(savedText(song, text))
   }
   async function store(value: string) {
     if (loading) return
     setLoading(true)
     try {
-      await saveDraft(value)
+      const timed = value ? await alignment.current?.forSave() : undefined
+      await saveDraft(value, timed)
       dismiss()
     } catch (reason) {
       setError(
@@ -111,8 +116,9 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
     >
       <div className="lyric-tools">
         <ImportLyrics disabled={loading} onFile={load} />
-        {song.localId && song.backing && (
+        {song.localId && song.backing && !bars && (
           <AlignLyrics
+            ref={alignment}
             source={{ id: song.localId }}
             text={text}
             disabled={loading}
@@ -144,7 +150,9 @@ export default function LyricEditor({ song, raw, save, close, measure }: Props) 
         {bars
           ? '每行对应一小节，保留空行可以让后面的歌词留在原位。'
           : song.backing
-            ? '支持逐字 LRC。中文纯文本每行一句，可按人声对齐，未对齐的时间为估算。'
+            ? hasTiming && initial === text
+              ? '已按人声对齐。这里保留原文，取消自动对齐并保存可改用估算时间。'
+              : '支持逐字 LRC。中文纯文本每行一句，无法对齐时按唱句估算。'
             : '推荐带时间标记的 LRC，支持逐字同步。纯文本请每行一句，时间为估算。'}
       </p>
       <div className="lyric-page">

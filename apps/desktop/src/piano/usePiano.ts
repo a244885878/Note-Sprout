@@ -8,6 +8,8 @@ import { useSession } from './useSession'
 import type { Mode } from './session'
 import { guideNotes } from './fingering'
 import { useInstrument } from './useInstrument'
+import { performanceVolume } from './volume'
+import { vocalExpression } from '../library/expression'
 import { toneLabels, createSynth, type Tone } from './sound'
 
 type Voice = { midi: number; release: () => void }
@@ -18,7 +20,9 @@ export function usePiano() {
   const [song, setSong] = useState(sprout)
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
   const [volume, setVolume] = useState(65)
-  const backing = useBacking(song, volume)
+  const bandEnabled = arrangement === 'solo'
+  const output = performanceVolume(volume, !!song.backing && bandEnabled)
+  const backing = useBacking(song, output)
   const melody = backing.restored?.solo ?? song.solo
   const raw = arrangement === 'solo' ? melody : (backing.restored?.vocal ?? song.vocal ?? melody)
   const preferenceId = song.localId && song.localId + '.' + arrangement
@@ -35,7 +39,6 @@ export function usePiano() {
   useLayoutEffect(() => {
     synth.current?.changeTone(tone)
   }, [tone])
-  const bandEnabled = arrangement === 'solo'
   const restart = useRef<{ mode: Mode; paused: boolean } | undefined>(undefined)
   const unavailable =
     song.backing && !backing.audio && (bandEnabled || (song.legacyVoice && !backing.error))
@@ -109,17 +112,16 @@ export function usePiano() {
     if (song.vocal) choose(song, value ? 'solo' : 'vocal')
   }
 
-  function updateVolume(value: number) {
-    setVolume(value)
+  useLayoutEffect(() => {
     const audio = synth.current
-    if (audio) audio.volume.setTargetAtTime(value / 100, audio.context.currentTime, 0.01)
-  }
+    if (audio) audio.volume.setTargetAtTime(output / 100, audio.context.currentTime, 0.01)
+  }, [output])
 
   const enable = useCallback(() => {
     try {
       if (!synth.current) {
         const audio = createSynth(tone)
-        audio.volume.value = volume / 100
+        audio.volume.value = output / 100
         synth.current = audio
       }
       const { context } = synth.current
@@ -137,11 +139,11 @@ export function usePiano() {
       setError(true)
       return null
     }
-  }, [stopAll, tone, volume])
+  }, [stopAll, tone, output])
 
   // 整段跟练和演奏使用同一钢琴余量，抢拍、错键或关闭自动力度都不会突然变响。
   const vocal = useMemo(
-    () => !!score.precise && !!score.demo?.some((n) => n.expression?.step === 0.01),
+    () => !!score.precise && !!score.demo?.some((n) => vocalExpression(n.expression)),
     [score],
   )
   const playingVocal = vocal && (session.mode === 'practice' || session.mode === 'perform')
@@ -285,7 +287,7 @@ export function usePiano() {
     controls: {
       unavailable: !!unavailable,
       preparing: !!unavailable && backing.preparing,
-      oldScore: !!song.legacyVoice && !!backing.audio && !backing.restored,
+      oldScore: !!song.legacyVoice && !!(backing.audio || backing.error) && !backing.restored,
       backingError: !!unavailable && !!backing.error,
       suggestion: recommendation
         ? toneLabels[recommendation.tone] + ' · 常用音域 ' + recommendation.melody
@@ -309,7 +311,7 @@ export function usePiano() {
     },
     input,
     volume,
-    updateVolume,
+    updateVolume: setVolume,
     autoDynamics,
     setAutoDynamics,
     tone,

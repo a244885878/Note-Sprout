@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { arrange } from '../src/library/arrangement'
 import { performanceScore } from '../src/library/performanceScore'
 import { arrangeBand } from '../src/band/parts'
+import { recordedBand } from '../src/band/recorded'
 import { createBand, createPracticeBand, type PlayBand } from '../src/band/transport'
 import { createPlayback } from '../src/piano/playback'
 
@@ -16,6 +17,50 @@ const song = arrange({
 })
 const track = arrangeBand(song.harmony, 'solo')
 afterEach(() => vi.unstubAllGlobals())
+
+test('跟练接指不断开录音，短音将结束时不追赶刚完成的定位，抬手和跨句仍暂停', async () => {
+  const audio = {
+    paused: true,
+    currentTime: 0,
+    duration: 10,
+    playbackRate: 1,
+    pause: vi.fn(() => {
+      audio.paused = true
+    }),
+    play: vi.fn(async () => {
+      audio.paused = false
+    }),
+  }
+  const band = recordedBand(audio as unknown as HTMLAudioElement, 0.25)
+  let draw = () => {}
+  vi.stubGlobal('requestAnimationFrame', (next: () => void) => {
+    draw = next
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const clock = { currentTime: 0 }
+  const practice = createPracticeBand(band, clock, 0.25, 1)
+  practice.follow(4, 0.48)
+  await Promise.resolve()
+  expect(audio.currentTime).toBe(1)
+  audio.pause.mockClear()
+  clock.currentTime = 0.09
+  draw()
+  expect(audio.currentTime).toBe(1)
+  audio.currentTime = 1.06
+  clock.currentTime = 0.1
+  practice.follow(4.48, 0.6, true)
+  expect(audio.pause).not.toHaveBeenCalled()
+  expect(audio.play).toHaveBeenCalledOnce()
+  expect(audio.currentTime).toBe(1.06)
+  practice.release()
+  expect(audio.paused).toBe(true)
+  practice.follow(8, 1)
+  expect(audio.currentTime).toBe(2)
+  clock.currentTime = 0.36
+  draw()
+  expect(audio.paused).toBe(true)
+})
 
 function setup() {
   const play = vi.fn<PlayBand>(() => vi.fn())

@@ -2,7 +2,13 @@ import { expect, test } from 'vitest'
 import { compileScore, type Bar } from '../../src/library/score'
 import { performanceScore } from '../../src/library/performanceScore'
 import { applyRange, guideNotes, transpose } from '../../src/piano/fingering'
-import { position, playNote, scoreVelocity, type Session } from '../../src/piano/session'
+import {
+  position,
+  playNote,
+  scoreTarget,
+  scoreVelocity,
+  type Session,
+} from '../../src/piano/session'
 
 const bar: Bar = [
   [60, null, null, null, 65, null, null, null],
@@ -16,6 +22,74 @@ const raw = compileScore([bar, bar], 120, [
   [2850, 3850, 69, 77],
 ])
 const score = applyRange(performanceScore(raw), 0)
+test('逐音跟练允许下一指先落键，松旧键不跳音，错键、同键和真正休止仍要等', () => {
+  const piece = performanceScore(
+    compileScore([bar, bar], 120, [
+      [0, 300, 60, 62],
+      [310, 570, 64, 76],
+      [570, 1000, 64, 52],
+      [1300, 2210, 67, 80],
+      [2290, 2700, 69, 85],
+    ]),
+  )
+  const [a, b, c, d, e] = piece.notes.filter((n) => !n.rest && !n.tied)
+  const held = playNote({ mode: 'practice', index: a!.index }, 'A', 60, piece)
+  expect(playNote(held, 'B', 67, piece)).toBe(held)
+  expect(playNote(held, 'A', 64, piece)).toBe(held)
+  const joined = playNote(held, 'B', 64, piece)
+  expect(joined).toEqual({ mode: 'practice', index: b!.index, heldBy: 'B' })
+  expect(playNote(joined, 'A', undefined, piece)).toBe(joined)
+  expect(playNote(joined, 'C', 64, piece)).toBe(joined)
+  const repeat = playNote(joined, 'B', undefined, piece)
+  expect(repeat).toEqual({ mode: 'practice', index: c!.index })
+  const beforeRest = playNote(repeat, 'B', 64, piece)
+  expect(playNote(beforeRest, 'D', 67, piece)).toBe(beforeRest)
+  const cross = playNote(playNote(beforeRest, 'B', undefined, piece), 'D', 67, piece)
+  expect(cross).toMatchObject({ index: d!.index })
+  const last = playNote(cross, 'E', 69, piece)
+  expect(last).toEqual({ mode: 'practice', index: e!.index, heldBy: 'E' })
+  expect(playNote(last, 'D', undefined, piece)).toBe(last)
+  expect(playNote(last, 'E', undefined, piece)).toEqual({ mode: 'complete', finished: 'practice' })
+  const grid = compileScore([bar], 120)
+  expect(playNote(held, 'B', 65, grid)).toBe(held)
+})
+test('正式演奏仅相邻同音高在边界附近沿用谱面力度，包含短休止和跨线延音', () => {
+  const target = (seconds: number, midi: number, speed = 1) => {
+    const state = position('perform', 2 + seconds, 0, score)
+    return scoreTarget(state, midi, score, seconds, speed)
+  }
+  expect(target(0.14, 64)).toMatchObject({ velocity: 80, start: 0.64 })
+  expect(target(0.17, 60)?.velocity).toBe(76)
+  expect(target(0.155, 60)?.velocity).toBe(76)
+  expect(target(0.155, 64)?.velocity).toBe(80)
+  expect(target(2.37, 69)?.velocity).toBe(95)
+  expect(target(2.82, 69)?.velocity).toBe(77)
+  expect(target(0.14, 63)).toBeUndefined()
+  expect(target(0.14, 67)).toBeUndefined()
+  expect(target(0.21, 60)).toBeUndefined()
+  expect(target(0.29, 67)).toBeUndefined()
+  expect(target(2.6, 69)).toBeUndefined()
+  expect(target(2.82, 69, 0.5)).toBeUndefined()
+  expect(target(2.83, 69, 0.5)?.velocity).toBe(77)
+})
+test('连续同键提前落下按下一次的力度，倒数、暂停和跟练都不借用相邻音', () => {
+  const repeated = performanceScore(
+    compileScore([bar], 120, [
+      [0, 300, 60, 86],
+      [300, 600, 60, 43],
+      [600, 800, 64, 70],
+    ]),
+  )
+  const state = { mode: 'perform', index: 0, countIn: 0 } as const
+  expect(scoreTarget(state, 60, repeated, 0.23)?.velocity).toBe(86)
+  expect(scoreTarget(state, 60, repeated, 0.28)?.velocity).toBe(43)
+  expect(scoreTarget({ ...state, paused: true }, 60, repeated, 0.28)).toBeUndefined()
+  expect(scoreTarget({ ...state, countIn: 1 }, 60, repeated, 0.28)).toBeUndefined()
+  expect(playNote(state, 'A', 60, repeated)).toBe(state)
+  const practice = { mode: 'practice', index: 1 } as const
+  expect(scoreTarget(practice, 64, repeated, 0.58)).toBeUndefined()
+  expect(playNote(practice, 'A', 64, repeated)).toMatchObject({ mistake: 64, index: 1 })
+})
 test('独立运行时视图保留同格经过音、休止和跨小节延音，不改变转谱工具的格子', () => {
   expect(raw.notes.map((n) => n.start)).toEqual([0, 4, 8, 12])
   expect(performanceScore(score)).toBe(score)

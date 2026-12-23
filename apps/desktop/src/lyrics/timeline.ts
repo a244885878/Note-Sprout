@@ -1,11 +1,51 @@
 import type { Song } from '../library/catalog'
+import type { Session } from '../piano/session'
 import { slotsPerBar } from '../library/score'
-import { embedded, measureWords, isInstrumental } from './source'
+import { embedded, measureWords, isInstrumental, sectionLabel } from './source'
 
 import { distributeLines, leadSection, wordTiming } from './singing'
 import { tags, timedLine, type Line } from './timestamps'
 export type Cue = { at: number; words: string[]; active: number; line: number; missing: boolean }
 const maxSize = 65536
+
+// 对齐结果只作时间索引。纯文本若被修改，旧索引失效，显式时间标记始终优先。
+export function checkedAlignment(song: Song, raw: string, aligned?: string) {
+  if (
+    !raw ||
+    !song.backing ||
+    !aligned ||
+    typeof aligned !== 'string' ||
+    /[[\]<>]/.test(raw) ||
+    measureWords(song, raw)
+  )
+    return
+  try {
+    const original = raw
+      .trim()
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const timed = parseLines(aligned, song)
+    const end = song.solo.eighth * song.solo.totalSlots
+    if (
+      original.length === timed.length &&
+      timed.every(
+        (line, i) =>
+          line.parts?.length &&
+          line.text === original[i] &&
+          line.parts.at(-1)!.at < (timed[i + 1]?.at ?? end),
+      )
+    )
+      return aligned
+  } catch {
+    // 版本差异或损坏的时间索引不能让原曲和歌词从曲库消失。
+  }
+}
+
+function preludeSlots(song: Song) {
+  const first = song.solo.measures.findIndex((_, i) => sectionLabel(song, i) !== '前奏')
+  return Math.max(0, first) * slotsPerBar
+}
 
 function splitText(text: string) {
   const words = Array.from(text.matchAll(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu), (match) => match[0])
@@ -36,7 +76,6 @@ export function parseLines(raw: string, song: Song): Line[] {
   if (!plain.length) throw new Error('请先粘贴歌词或选择文件。')
   if (timed.length && plain.some((line) => !line.match(tags)))
     throw new Error('部分歌词没有时间标记，请补齐时间或改用纯文本。')
-  const bars = song.solo.measures.length
   const aligned = measureWords(song, raw)
   if (aligned) {
     if (aligned.some((text) => Array.from(text).length > 42))
@@ -59,12 +98,18 @@ export function parseLines(raw: string, song: Song): Line[] {
       })
     }
   }
+  // 没有逐音资料或起音少于歌词行数时，也只在演唱小节里安排纯文本。
+  const singingBars = song.solo.measures.flatMap((_, i) => (sectionLabel(song, i) ? [] : [i]))
+  const remaining = singingBars.length * slotsPerBar || song.solo.totalSlots
   const result = timed.length
     ? timed.sort((a, b) => a.at - b.at)
-    : plain.map((text, i) => ({
-        at: Math.floor((i * bars * slotsPerBar) / plain.length) * song.solo.eighth,
-        text,
-      }))
+    : plain.map((text, i) => {
+        const slot = (i * remaining) / plain.length
+        const offset = remaining < plain.length ? slot : Math.floor(slot)
+        const index = Math.floor(offset / slotsPerBar)
+        const position = (singingBars[index] ?? index) * slotsPerBar + (offset % slotsPerBar)
+        return { at: position * song.solo.eighth, text }
+      })
   if (
     result.length > song.solo.totalSlots ||
     result.some((line) => Array.from(line.text).length > 42)
@@ -74,6 +119,33 @@ export function parseLines(raw: string, song: Song): Line[] {
     throw new Error('时间超出这版练习谱，请调整时间或改用纯文本。')
   if (!result.some((line) => line.text)) throw new Error('未找到歌词内容。')
   return result
+}
+
+// 未提供歌词时，只在有明确前奏或间奏标记的弹唱谱里报拍。
+// 首字可能是弱起，参照原唱的实际起音，不等用户弹完下小节的第一个和弦。
+export function entryPrompt(song: Song) {
+  const { demo, eighth } = song.solo
+  const beat = 2 * eighth
+  const measure = slotsPerBar * eighth
+  const entries: number[] = []
+  if (demo) {
+    let i = 0
+    for (let bar = 1; bar < song.solo.measures.length; bar++) {
+      const previous = sectionLabel(song, bar - 1)
+      if (!previous || previous === '尾奏' || sectionLabel(song, bar)) continue
+      const start = bar * measure
+      while (i < demo.length && demo[i]!.start < start - eighth * 0.4) i++
+      const n = demo[i]
+      if (n && n.start < start + measure) entries.push(n.start)
+    }
+  }
+  return (time: number) => {
+    const next = entries.find((at) => time < at + beat)
+    if (next === undefined) return
+    const count = Math.ceil((next - time - 1e-5) / beat)
+    if (count <= 0) return '开唱'
+    if (count <= 4) return '还有 ' + count + ' 拍开唱'
+  }
 }
 
 // 不同谱版共用旋律的落字位置。歌词字数和音符数不一致时，按当前句分配。
@@ -89,11 +161,22 @@ export function lyricTimeline(song: Song, raw: string, melody = song.solo) {
       }))
   const plain =
     raw && melody.demo && !raw.match(tags) && !measureWords(song, raw) && !song.phraseSizes
-  const vocals = plain && melody.demo ? leadSection(melody.demo) : melody.demo
-  if (plain && melody.demo) {
+  let vocals = melody.demo
+  if (plain && vocals) {
+    const start = preludeSlots(song) * eighth
+    // 纯文本不分给前、间、尾奏中的人声采样。显式 LRC 仍以文件时间为准。
+    const active = vocals.filter(
+      (n) =>
+        !sectionLabel(
+          song,
+          Math.floor((n.start + Math.min(0.08, n.seconds / 2)) / (slotsPerBar * eighth)),
+        ),
+    )
+    vocals = start ? active : leadSection(active)
     const at = distributeLines(
-      melody.demo,
+      vocals,
       lines.map((line) => splitText(line.text).length),
+      lines.map((line) => line.text),
     )
     if (at)
       lines.forEach((line, i) => {
@@ -185,6 +268,15 @@ export function cueAt(cues: Cue[], seconds: number) {
     else hi = mid
   }
   return cues[lo - 1]
+}
+
+// 练习松键后谱面已指向下一音，不能继续使用上一音末尾的时钟。
+export function lyricPosition(session: Session, noteStart: number, clockTime: number) {
+  return session.mode === 'demo' ||
+    session.mode === 'perform' ||
+    (session.mode === 'practice' && session.heldBy)
+    ? clockTime
+    : noteStart
 }
 
 // 只在歌词切字时重绘这一行。换速、暂停和跳转都复用音频时钟，无独立计时器。

@@ -1,4 +1,128 @@
-import type { Onset } from './pitch'
+import { analysisRate, type Onset } from './pitch'
+
+// 上下两个八度在约一秒内都有多帧支持，才视作叠唱候选。
+export function layeredVoice(detected: Float32Array, tick: number, midi: number) {
+  let high = 0,
+    low = 0
+  const center = Math.round(tick / 1.6)
+  for (let i = Math.max(0, center - 30); i <= center + 30 && 2 * i + 1 < detected.length; i++) {
+    if (detected[i * 2 + 1]! < 0.32) continue
+    const diff = detected[i * 2]! - midi
+    if (Math.abs(diff) < 1.6) high++
+    if (Math.abs(diff + 12) < 1.6) low++
+  }
+  return low >= 5 && high >= 5
+}
+
+// 叠唱一起开口时，稳定的音高可能到第二个字才出现。只向前延伸到同一段
+// 连续的强字头，排除已有其他音高的滑入，以及高频为主的吸气声和擦音。
+export function layeredEntries(
+  notes: Onset[],
+  pitch: Float32Array,
+  levels: Float32Array,
+  detected: Float32Array,
+  pcm: Float32Array,
+  bpm: number,
+) {
+  const step = Math.round(3000 / bpm)
+  const frame = analysisRate / 100
+  for (const [i, n] of notes.entries()) {
+    if (n.start - (notes[i - 1]?.end ?? 0) < 0.28) continue
+    const at = Math.round(n.start * 100)
+    if (!layeredVoice(detected, at, n.midi)) continue
+    const end = Math.min(at + 18, Math.round(n.end * 100))
+    const peak = Math.max(...levels.subarray(at, end))
+    if (peak < 0.05) continue
+    let first = at,
+      loud = 0
+    while (first > at - 18 && levels[first - 1]! > peak * 0.22 && !pitch[first - 1]) {
+      first--
+      if (levels[first]! > peak * 0.46) loud++
+    }
+    if (loud < 6 || first === at - 18) continue
+    while (first < at && levels[first]! < peak * 0.37) first++
+    if (at - first < 6) continue
+    let energy = 0,
+      slope = 0
+    for (let j = first * frame + 1; j < at * frame; j++) {
+      energy += pcm[j]! ** 2
+      slope += (pcm[j]! - pcm[j - 1]!) ** 2
+    }
+    if (!energy || slope > energy * 0.95) continue
+    n.start = first / 100
+
+    // 若原来的落键紧邻收音低谷，让第二键接在这次重新发声的地方。
+    const next = notes[i + 1]
+    if (
+      !next ||
+      next.start - n.end > 0.02 ||
+      next.start - at / 100 > 0.17 ||
+      Math.abs(next.midi - n.midi) > 2 ||
+      at - first < 11
+    )
+      continue
+    let dip = at
+    for (let j = Math.max(first + 10, at - 3); j <= at + 2; j++)
+      if (levels[j]! < levels[dip]!) dip = j
+    if (
+      levels[dip]! > peak * 0.34 ||
+      Math.max(...levels.subarray(first, dip)) < peak * 0.7 ||
+      next.end * 100 - dip < 9
+    )
+      continue
+    n.end = next.start = (dip + 1) / 100
+    // 第二键拉长后，只在能听见再次收音的同键内校正下个字，最多提前 120 ms。
+    const tail = notes[i + 2]
+    if (!tail || tail.midi !== next.midi || tail.start - next.end > 0.02) continue
+    const until = Math.round(tail.start * 100)
+    const span = until - dip - 1
+    if (span < step * 1.35 || span > step * 2.2) continue
+    const from = Math.max(dip + step, until - 13)
+    let trough = from
+    for (let j = from; j < until; j++) if (levels[j]! < levels[trough]!) trough = j
+    const shoulder = Math.min(
+      Math.max(...levels.subarray(trough - 7, trough)),
+      Math.max(...levels.subarray(trough + 1, trough + 8)),
+    )
+    if (levels[trough]! < shoulder * 0.56) next.end = tail.start = (trough + 1) / 100
+  }
+}
+
+// 双声部一同收尾时，末字可能只留下几帧主唱的基音。只续接同音，
+// 需要新的响度台阶和该字头自己的基音，不能跨过换气复用上一个字。
+export function recoverAccents(
+  notes: Onset[],
+  pitch: Float32Array,
+  levels: Float32Array,
+  detected: Float32Array,
+) {
+  const result: Onset[] = []
+  for (const [i, n] of notes.entries()) {
+    result.push(n)
+    const next = notes[i + 1]
+    if (!next || next.start - n.end < 0.28 || n.end - n.start < 0.13) continue
+    const end = Math.round(n.end * 100)
+    if (!layeredVoice(detected, end, n.midi)) continue
+    const maximum = Math.max(...levels.subarray(Math.max(0, end - 22), end))
+    let rise = end
+    for (let j = end; j < end + 16; j++) if (levels[j]! > levels[rise]!) rise = j
+    const loud = levels[rise]!
+    if (rise - end < 5 || loud < maximum * 0.62 || loud < 0.04) continue
+    const floor = Math.min(...levels.subarray(end, rise - 2))
+    if (loud < floor * 2.2) continue
+    const matching = pitch
+      .subarray(rise - 4, rise + 5)
+      .filter((value) => Math.abs(value - n.midi) < 1)
+    if (matching.length < 3) continue
+    let from = rise,
+      to = rise
+    while (from > end && levels[from - 1]! > loud * 0.44) from--
+    const limit = Math.min(Math.round(next.start * 100), rise + 22)
+    while (to < limit && levels[to]! > loud * 0.29) to++
+    if (to - from >= 10) result.push({ midi: n.midi, start: from / 100, end: to / 100 })
+  }
+  return result
+}
 
 // 10 ms 的基频帧里，短促的清辅音可能没有音高。用两侧元音的响度和
 // 模型置信度确认再起音；单纯的颤音、渐强、持续滑音不拆成一串新按键。

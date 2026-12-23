@@ -34,6 +34,7 @@ export type Harmony = {
   chorus: boolean
   chords: [Chord, Chord]
   lyric?: string
+  pattern?: 'loop' | number[]
   strum?: number[]
   beatOffset?: number
 }
@@ -63,6 +64,7 @@ function readBar(row: unknown): {
   symbol: string
   pitches: (number | null)[]
   strengths?: number[]
+  pattern?: 'loop' | number[]
   strum?: number[]
   beatOffset?: number
 } {
@@ -73,7 +75,7 @@ function readBar(row: unknown): {
     return { symbol, pitches: Array.from(line, (digit) => scale[digit] ?? null) }
   }
   if (!row || typeof row !== 'object') throw new Error('请检查小节格式')
-  const { symbol, pitches, strengths, strum, beatOffset } = row as Record<string, unknown>
+  const { symbol, pitches, strengths, pattern, strum, beatOffset } = row as Record<string, unknown>
   if (
     typeof symbol !== 'string' ||
     !Array.isArray(pitches) ||
@@ -94,6 +96,17 @@ function readBar(row: unknown): {
   )
     throw new Error('请检查弹唱节奏')
   if (
+    pattern !== undefined &&
+    (!strum ||
+      (pattern !== 'loop' &&
+        (!Array.isArray(pattern) ||
+          pattern.length !== 8 ||
+          !pattern.every((n, i) =>
+            strum[i] > 0 ? Number.isInteger(n) && n >= 21 && n <= 108 : n === 0,
+          ))))
+  )
+    throw new Error('请检查弹唱音型')
+  if (
     beatOffset !== undefined &&
     (typeof beatOffset !== 'number' ||
       !Number.isInteger(beatOffset) ||
@@ -101,7 +114,7 @@ function readBar(row: unknown): {
       beatOffset > 3)
   )
     throw new Error('请检查弹唱起拍')
-  return { symbol, pitches, strengths, strum, beatOffset }
+  return { symbol, pitches, strengths, pattern, strum, beatOffset }
 }
 
 // 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
@@ -143,7 +156,7 @@ export function arrange(input: unknown) {
     )
       throw new Error('每小节对应一行歌词')
     for (const [index, row] of part.bars.entries()) {
-      const { symbol, pitches, strengths, strum, beatOffset } = readBar(row)
+      const { symbol, pitches, strengths, pattern, strum, beatOffset } = readBar(row)
       if (symbol.split('/').length > 2) throw new Error('请检查小节的和弦和旋律')
       const [left, right] = symbol.split('/')
       const a = chord(left!),
@@ -151,7 +164,15 @@ export function arrange(input: unknown) {
       const lyric: unknown = part.lyrics?.[index]
       if (lyric !== undefined && (typeof lyric !== 'string' || lyric.length > 32))
         throw new Error('请检查歌词')
-      harmony.push({ section: part.name, chorus, chords: [a, b], lyric, strum, beatOffset })
+      harmony.push({
+        section: part.name,
+        chorus,
+        chords: [a, b],
+        lyric,
+        pattern,
+        strum,
+        beatOffset,
+      })
       const velocities =
         strengths ??
         pitches.flatMap((midi, i) =>
@@ -194,6 +215,33 @@ export function arrange(input: unknown) {
   }
 }
 
+// 连续两句的四小节和声相同时，第二句改用顺着三音上行的指法。
+// 各段独立起算，不跨过前奏、停奏、换拍或手写音型。
+function answeringBars(harmony: Harmony[]) {
+  const turns = new Set<number>()
+  let start = 0
+  for (const [i, bar] of harmony.entries()) {
+    const prev = harmony[i - 1]
+    if (bar.pattern !== 'loop' || !bar.strum?.some((v) => v > 0)) {
+      start = i + 1
+      continue
+    }
+    if (
+      prev?.section !== bar.section ||
+      prev.chorus !== bar.chorus ||
+      prev.beatOffset !== bar.beatOffset
+    )
+      start = i
+    if ((i - start) % 4 !== 3 || i - start < 7 || turns.has(i - 4)) continue
+    const same = harmony.slice(i - 3, i + 1).every(({ chords: [a, b] }, j) => {
+      const old = harmony[i - 7 + j]!.chords
+      return a === old[0] && b === old[1]
+    })
+    if (same) for (let j = i - 3; j <= i; j++) turns.add(j)
+  }
+  return turns
+}
+
 export function makeScores(
   melody: Bar[],
   harmony: Harmony[],
@@ -226,7 +274,8 @@ export function makeScores(
     [70, 57, 52, 60],
   ]
   // 分轨自带的拨弦节奏优先，按实际换和弦的位置重置低音。保留手写谱的原织体。
-  harmony.forEach(({ strum, chords, beatOffset, chorus }, index) => {
+  const answers = answeringBars(harmony)
+  harmony.forEach(({ strum, chords, beatOffset, chorus, pattern }, index) => {
     if (!strum) return
     const strengths: number[] = []
     let picked = 0
@@ -234,10 +283,36 @@ export function makeScores(
       const beat = slot - (beatOffset ?? 0)
       if (beat === 4 && chords[0] !== chords[1]) picked = 0
       if (v === -1) return null
-      strengths.push(v || 1)
+      const answer = answers.has(index) && chords[0] === chords[1]
+      const soften = answer && (beat === 2 || beat === 6) ? 4 : 0
+      strengths.push(Math.max(1, v - soften))
       if (!v) return 0
+      if (Array.isArray(pattern)) return pattern[slot]!
       const name = chords[beat < 4 ? 0 : 1]
       const chord = voicings[name]
+      if (pattern === 'loop') {
+        // 换和弦时弹新根音。两种弹法共用节奏和手位，和弦编辑后随之重算。
+        const root = chord[0] + 12
+        const third = root + (name.endsWith('m') ? 3 : 4)
+        // 下一小节低音下行时，先经三音回根音，避免手从五音跨过一个八度。
+        const next = harmony[index + 1]?.chords[0]
+        const nextRoot = next ? voicings[next][0] + 12 : root
+        const descend = !chorus && third - nextRoot > 7
+        if (answer && beat > 0) {
+          const last = !strum.slice(slot + 1).some((strength) => strength > 0)
+          if (beat === 2) return last && third - nextRoot > 7 ? root - 5 : third
+          if (beat === 4) return last && nextRoot < root ? root : root + 7
+          if (beat === 6) return third - nextRoot > 7 ? root : third
+        }
+        if (beat === 2) {
+          const held = !strum.slice(slot + 1).some((strength) => strength > 0)
+          if (held && next && third - (voicings[next][0] + 12) > 7) return root - 5
+          return descend || (held && next && root > voicings[next][0] + 12) ? third : root + 7
+        }
+        if (beat === 4 && chords[0] === chords[1] && !descend) return third
+        if (beat === 6) return chords[0] === chords[1] ? root : third
+        return root
+      }
       if (beatOffset !== undefined) {
         // 以低音为中心使用邻近的三、五度。强奏段向上展开，再沿和弦音回到下一小节。
         // 分解和弦始终是单手的实际按键，关闭乐队后不添加任何其他声部。

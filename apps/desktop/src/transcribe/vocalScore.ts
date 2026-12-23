@@ -1,13 +1,18 @@
+import { dynamics } from './dynamics'
+import { layeredEntries } from './articulation'
 import { analysisVersion } from './version'
 import { contour } from './contour'
 import { vocalLine } from './vocals'
+import { centerSyllables, repeatedKeys } from './repetition'
+import { clearEchoes, settleRhythm, restorePhrases } from './rhythm'
 import { syllables } from './syllables'
 import type { Phrasing } from '../library/phrasing'
-import { analysisRate, type Onset } from './pitch'
-import { pickingPattern } from './picking'
+import { analysisRate } from './pitch'
+import { instrumentalBars, introLine, preludeBars } from './intro'
+import { phraseEndings, pickingPattern } from './picking'
 import { pulse } from './pulse'
 import { harmonyAt, tonalPrior } from './harmony'
-import type { Chord } from '../library/arrangement'
+import { voicings, type Chord } from '../library/arrangement'
 export type Stems = {
   voice: Float32Array
   tempo?: number
@@ -18,50 +23,30 @@ export type Stems = {
   harmony: Float32Array
 }
 
-// 录音中持续元音的响度不能直接当成每次敲键的力度。以一口气为界，
-// 按前后一拍的音高、时值和响度找重心，弱起、经过音和收句轻带。
-function dynamics(notes: (Onset & { velocity: number })[], bpm: number) {
-  const beat = 60 / bpm
-  const strengths = notes.map((note, i) => {
-    let count = 1,
-      center = note.midi,
-      volume = note.velocity
-    let before = 0,
-      after = 0
-    for (const direction of [-1, 1]) {
-      let current = note
-      for (let j = i + direction; notes[j]; j += direction) {
-        const other = notes[j]!
-        const gap = direction < 0 ? current.start - other.end : other.start - current.end
-        const distance = Math.abs(other.start - note.start) / beat
-        if (gap > 0.24 || distance > 1.6) break
-        const weight = 1 / (1 + distance)
-        center += other.midi * weight
-        volume += other.velocity * weight
-        count += weight
-        if (direction < 0) before++
-        else after++
-        current = other
-      }
-    }
-    const stretch = Math.min(1, (note.end - note.start) / beat)
-    const slope = Math.min(6, Math.max(-6, (note.midi - center / count) * 2))
-    const repeat = before && notes[i - 1]!.midi === note.midi
-    const edge = before && after ? 0 : after ? 6 : 9
-    const accent = stretch * 19 - 15 + slope - edge - (repeat ? 6 : 0)
-    const level = note.velocity * 0.72 + (volume / count) * 0.28
-    return Math.max(28, Math.min(100, Math.round(level + accent)))
-  })
-  notes.forEach((n, i) => {
-    n.velocity = strengths[i]!
-  })
-}
-
-export function sing(voice: Float32Array, detected?: Float32Array, bpm = 120) {
+export function sing(
+  voice: Float32Array,
+  detected?: Float32Array,
+  bpm = 120,
+  strong?: (t: number) => boolean,
+  offset = 0,
+) {
   const { notes: raw, pitch, levels } = vocalLine(voice, detected)
-  const onsets = detected ? syllables(raw, pitch, levels, detected, bpm, voice) : raw
+  const onsets = detected
+    ? restorePhrases(
+        clearEchoes(syllables(raw, pitch, levels, detected, bpm, voice), levels, detected),
+        bpm,
+        voice,
+        levels,
+        pitch,
+      )
+    : raw
+  if (detected) settleRhythm(onsets, bpm, pitch)
+  const keys = detected
+    ? centerSyllables(repeatedKeys(onsets, bpm, voice, levels, pitch), bpm, pitch, levels, detected)
+    : onsets
+  if (detected) layeredEntries(keys, pitch, levels, detected, voice, bpm)
   const expression: ReturnType<typeof contour>[] = []
-  const notes = onsets.map((note) => {
+  const notes = keys.map((note) => {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)
     let energy = 0
@@ -71,7 +56,7 @@ export function sing(voice: Float32Array, detected?: Float32Array, bpm = 120) {
     const velocity = Math.min(112, Math.round(19 + 167 * Math.sqrt(rms)))
     return { ...note, velocity }
   })
-  if (detected) dynamics(notes, bpm)
+  if (detected) dynamics(notes, bpm, offset, strong, levels)
   if (!notes.length) throw new Error('没有找到清晰的人声，请选择独奏模式或更换文件。')
   // 谱面保持八分音符精度，示范另存原唱的毫秒时间，含切分、弱起及跨小节长音。
   const phrasing: Phrasing = notes.map((n) => [
@@ -92,13 +77,21 @@ export function vocalScore({
   isolatedChords,
 }: Stems) {
   const bpm = tempo || pulse(rhythm) || pulse(voice) || 100
-  const { notes, phrasing, expression } = sing(voice, detected, bpm)
   const step = 30 / bpm
   const count = Math.ceil(voice.length / analysisRate / (8 * step))
   const patterns = pickingPattern(bass, harmony, step, count)
+  const { notes, phrasing, expression } = sing(
+    voice,
+    detected,
+    bpm,
+    (t) => patterns?.lines[Math.floor(t / (step * 8))]?.chorus ?? false,
+    patterns?.offset,
+  )
   const bars = []
+  const roots: number[] = []
   const offset = patterns?.offset ?? 0
   const priorKey = tonalPrior(notes)
+  const opening = patterns ? preludeBars(voice, notes, step) : 0
   let prior: (typeof notes)[number] | undefined,
     last: Chord = 'C',
     head = 0
@@ -150,14 +143,51 @@ export function vocalScore({
       strengths.push(winner?.velocity ?? 1)
       prior = winner
     }
+    roots.push(voicings[left][0])
     bars.push({
       pitches,
       strengths,
       strum,
+      pattern: (strum ? 'loop' : undefined) as 'loop' | number[] | undefined,
       chorus,
       beatOffset: offset,
       symbol: left === last ? left : left + '/' + last,
     })
+  }
+  const labels = instrumentalBars(
+    voice,
+    step,
+    bars.map((b) => b.symbol),
+    opening,
+  )
+  if (patterns) {
+    for (let start = 0; start < count;) {
+      let end = start + 1
+      while (end < count && labels[start] === labels[end]) end++
+      if (labels[start]) {
+        const phrase = introLine(harmony, notes, step, end - start, priorKey, start, {
+          bass,
+          offset,
+          roots: roots.slice(start, end),
+        })
+        for (const [i, line] of phrase.entries()) {
+          const bar = bars[start + i]!
+          bar.chorus = false
+          if (line.strum.some((v) => v > 0)) Object.assign(bar, line)
+        }
+      }
+      start = end
+    }
+    phraseEndings(bars, notes, step, offset)
+    // 尾部空白保留原来的时长。结束在最后一个有伴奏的小节，不在静音中再添音。
+    const lastBar = bars
+      .slice()
+      .reverse()
+      .find((bar) => bar.strum?.some((n) => n > 0))
+    if (lastBar?.pattern === 'loop' && lastBar.strum) {
+      const index = lastBar.strum.findIndex((v) => v > 0)
+      lastBar.strum.fill(-1, index + 1)
+    }
   }
   // 按织体分段，为剩余小节预留足够的段落，保持曲谱协议的 32 段上限。
   const sections = []
@@ -167,10 +197,15 @@ export function vocalScore({
     while (
       end < count &&
       end - start < 64 &&
-      (bars[end]!.chorus === chorus || sections.length + 1 + Math.ceil((count - end) / 64) >= 32)
+      ((labels[end] === labels[start] && bars[end]!.chorus === chorus) ||
+        sections.length + 1 + Math.ceil((count - end) / 64) >= 32)
     )
       end++
-    sections.push({ name: chorus ? '强奏段' : '主段', chorus, bars: bars.slice(start, end) })
+    sections.push({
+      name: labels[start] || (chorus ? '强奏段' : '主段'),
+      chorus,
+      bars: bars.slice(start, end),
+    })
     start = end
   }
   // 只有模型确实运行后才记为新版。网络中断时保留可演奏的基础谱，日后可再分析。

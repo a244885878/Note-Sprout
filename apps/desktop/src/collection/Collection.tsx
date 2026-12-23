@@ -1,7 +1,7 @@
 import { saveChoice } from '../piano/recommendation'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { buildSong, prepare, type Definition } from '../importer/definition'
-import { parseLines } from '../lyrics/timeline'
+import { checkedAlignment, parseLines } from '../lyrics/timeline'
 import { commit, listSaved, storageError } from './cache'
 import { Collection, canRemove, defaults, restoreEntries, unavailable, type Entry } from './context'
 
@@ -60,7 +60,7 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     })
     channel.current?.postMessage('changed')
   }
-  async function add(data: Definition, raw: string, audio?: File, backing?: Blob) {
+  async function add(data: Definition, raw: string, audio?: File, backing?: Blob, timed?: string) {
     const name = prepare(
       data,
       raw,
@@ -68,7 +68,8 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     )
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
     const song = buildSong(data, id)
-    await write({ song, data, raw, id, name, revision: 0 }, false, audio, backing)
+    const aligned = checkedAlignment(song, raw, timed)
+    await write({ song, data, raw, aligned, id, name, revision: 0 }, false, audio, backing)
     return song
   }
   async function remove(row: Entry) {
@@ -85,9 +86,9 @@ export default function CollectionProvider({ children }: { children: ReactNode }
       }
     }
   }
-  async function saveWords(row: Entry, raw: string) {
+  async function saveWords(row: Entry, raw: string, timed?: string) {
     if (raw) parseLines(raw, row.song)
-    await write({ ...row, raw })
+    await write({ ...row, raw, aligned: checkedAlignment(row.song, raw, timed) })
   }
   const value = {
     ready,

@@ -1,7 +1,64 @@
+import { layeredVoice, recoverAccents } from './articulation'
 import { tonalPrior } from './harmony'
+import { vocalAttack } from './lead'
+import { peak } from './unison'
+import { vowelBoundary } from './vowel'
 import type { Onset } from './pitch'
 
 const frame = (t: number) => Math.round(t * 100)
+
+// 收字时有时会连续滑低数个半音。只有在响度下降、滑动横跨分音点，
+// 且没有在低音上停稳时才合回前一个键。真正的跳进和短倚音仍独立。
+function fallingTail(prev: Onset, note: Onset, pitch: Float32Array, levels: Float32Array) {
+  const start = frame(note.start),
+    end = frame(note.end)
+  const drop = prev.midi - note.midi
+  if (drop < 3 || drop > 9 || end - start > 18 || prev.end - prev.start < 0.15) return false
+  const before = Math.max(...levels.subarray(start - 15, start))
+  const after = Math.max(...levels.subarray(start, end))
+  if (after > before * 0.83 || !after) return false
+  const points = pitch.subarray(start - 14, end).filter(Boolean)
+  if (points.length < 14 || points.at(-1)! > note.midi + 0.15) return false
+  if (pitch.subarray(start, end).filter((p) => Math.abs(p - note.midi) <= 0.55).length >= 6)
+    return false
+  let falling = 0
+  for (let i = 1; i < points.length; i++) {
+    const change = points[i - 1]! - points[i]!
+    if (change > 0.18 && change < 1.5) falling++
+    if (change < -0.9) return false
+  }
+  return falling >= 7 && points[0]! - points.at(-1)! >= drop - 0.4
+}
+
+// 新一句的弱起可能和前一句的混响重叠，导致模型只在换音前看见数帧基音。
+// 只有前声部已经减弱、新声部有独立基音和明显的音量台阶时才向前找起点。
+function pickup(
+  previous: Onset,
+  n: Onset,
+  levels: Float32Array,
+  pitch: Float32Array,
+  pcm: Float32Array,
+) {
+  const start = frame(n.start)
+  const from = Math.max(frame(previous.start) + 12, start - 17)
+  if (from + 7 > start || n.midi < 39 || n.midi > 84) return
+  const above = Math.max(...levels.subarray(start, frame(n.end)))
+  if (above < 0.03) return
+  let support = 0
+  for (let i = start; i < frame(n.end); i++)
+    if (Math.abs(pitch[i]! - n.midi) < 0.8 && levels[i]! > above * 0.42) support++
+  if (support < 3) return
+  let at = start
+  while (at > from && levels[at - 1]! > above * 0.25) at--
+  if (at === from || start - at < 5 || at > frame(previous.end)) return
+  let matching = 0
+  for (let i = at; i < start; i++) {
+    const root = peak(pcm, i, n.midi - 2, n.midi + 2, 0.15)
+    if (Math.abs(root - n.midi) < 1.9) matching++
+  }
+  if (matching < 3) return
+  previous.end = n.start = at / 100
+}
 
 // 对比字头两侧各 40 ms 的短时自相关。用能量归一化后，单纯的渐强、
 // 渐弱不会被当成韵母改变。只在候选拍点计算，避免整曲逐帧做频谱分析。
@@ -57,13 +114,35 @@ export function syllables(
   const result: Onset[] = []
   const limit = Math.min(11, Math.round(1500 / bpm))
   for (const [index, n] of input.entries()) {
+    const previous = result.at(-1)
+    if (
+      previous &&
+      Math.abs(n.midi - previous.midi) >= 3 &&
+      n.start - previous.end >= 0.04 &&
+      n.start - previous.end < 0.16 &&
+      n.end - n.start < 0.12
+    )
+      pickup(previous, n, levels, pitch, pcm)
+    vocalAttack(n, pitch, levels, confidence)
     const start = frame(n.start),
       end = frame(n.end)
-    const previous = result.at(-1)
     const next = input[index + 1]
     const left = previous && start - frame(previous.end) <= 3 ? previous : undefined
     const right = next && frame(next.start) - end <= 3 ? next : undefined
     const length = end - start
+    // 换气中的极短孤立泛音，两侧都有静音且远离下一字。强拍短音不受影响。
+    if (
+      length <= 6 &&
+      previous &&
+      next &&
+      n.start - previous.end > 0.2 &&
+      next.start - n.end > 0.07 &&
+      Math.abs(next.midi - n.midi) >= 5 &&
+      Math.max(...levels.subarray(start, end)) <
+        0.42 * Math.max(...levels.subarray(frame(next.start), frame(next.start) + 20)) &&
+      !pitch.subarray(start, end).some((_, i) => confidence(i + start) > 0.8)
+    )
+      continue
     // 旧曲库的差分人声有时只剩很响的高次泛音。如果模型仍跟着原来
     // 的元音，完全不支持孤立的高音，延续该字。真实跳进或后续换区保留。
     if (left && n.midi - left.midi >= 10 && length <= 32 && (!next || next.midi <= left.midi + 5)) {
@@ -145,9 +224,12 @@ export function syllables(
       const direction = Math.sign(sum / weight + 0.1 * Math.tanh(bias))
       if (tonal(n.midi + direction)) n.midi += direction
     }
-    result.push(n)
+    if (left && fallingTail(left, n, pitch, levels)) left.end = n.end
+    else result.push(n)
   }
-  const notes = pulse ? repeatSyllables(result, pulse, bpm, pitch, levels, confidence, pcm) : result
+  const notes = pulse
+    ? repeatSyllables(result, pulse, bpm, pitch, levels, confidence, pcm, detected)
+    : result
   // 练习和演奏以按键时值为准。清辅音会让基频比下个字头提前消失，
   // 允许手指多留一会儿，保留再击间隙，遇到真正的停顿不越过静音。
   for (let i = 1; i < notes.length; i++) {
@@ -164,7 +246,7 @@ export function syllables(
     if (quiet >= 6) continue
     n.end = (end + Math.min(11, Math.max(0, gap - (n.midi === next.midi ? 4 : 2)))) / 100
   }
-  return notes
+  return recoverAccents(notes, pitch, levels, detected)
 }
 
 function repeatSyllables(
@@ -175,6 +257,7 @@ function repeatSyllables(
   levels: Float32Array,
   confidence: (i: number) => number,
   pcm: Float32Array,
+  detected: Float32Array,
 ) {
   const notes: Onset[] = []
   const smoothed = (i: number) => (levels[i - 1]! + 2 * levels[i]! + levels[i + 1]!) / 4
@@ -196,7 +279,7 @@ function repeatSyllables(
     const end = frame(n.end)
     for (let beat = n.start + pulse(n.start); beat < n.end; beat += 30 / bpm) {
       const tick = frame(beat)
-      if (tick < frame(n.start) + 14 || tick > end - 13) continue
+      if (tick < frame(n.start) + 14 || tick > end - 9) continue
       let valley = tick,
         change = 0,
         q = 1
@@ -213,12 +296,36 @@ function repeatSyllables(
       const consonant = dip < 0.59 && q < 0.68
       const vowel = change > 0.47 && (q < 0.63 || dip < 0.67)
       const layered = change > 0.31 && q < 0.5 && dip < 0.7
-      if (shoulders < 0.025 || !(consonant || vowel || layered)) continue
-      const at = Math.round((tick + valley) / 2)
-      // 清辅音可以延续数帧，用两侧的小窗口确认同音。
-      const matches = (j: number) =>
-        pitch.subarray(j - 3, j + 4).filter((m) => Math.abs(m - n.midi) < 1.6).length >= 3
-      if (!matches(at - 6) || !matches(at + 6)) continue
+      // 两条声部相互填满字间的低谷。只有上下八度都在且元音有变化时，
+      // 才放宽对音量下降的要求。下方仍需两侧都有本音的独立证据。
+      const accent =
+        shoulders > 0.04 &&
+        q < 0.7 &&
+        (change > 0.36 || (dip < 0.73 && change > 0.18)) &&
+        layeredVoice(detected, tick, n.midi)
+      if (shoulders < 0.025 || (tick > end - 13 && !consonant)) continue
+      let boundary = valley
+      if (!(consonant || vowel || layered || accent)) {
+        if (shoulders < 0.04 || change < 0.21) continue
+        const shift = vowelBoundary(pcm, n.midi, tick)
+        // 基频稳定或两字之间有明显收音时，较小的元音变化也可能是新字。
+        // 弱尾音和单纯的渐强不能靠相同的音高获得这一加权。
+        const stable = dip < 1 ? Math.max(0, Math.min(1, (q - 0.75) / 0.2)) : 0
+        const breakWeight = Math.max(0, Math.min(1, (0.82 - dip) / 0.16))
+        const support = shoulders < 0.085 && q < 0.88 ? 0 : Math.max(stable, breakWeight * q)
+        if (!shift || shift.change < 0.39 - 0.11 * support) continue
+        boundary = shift.at
+      }
+      const at = Math.min(end - 9, Math.round((tick + boundary) / 2))
+      // 清辅音可以持续近一百毫秒。用本音范围内的两侧元音复核，
+      // 不借用下一键的基频，也不把长颤音按拍拆开。
+      const matches = (a: number, b: number) =>
+        pitch.subarray(a, b).filter((m) => Math.abs(m - n.midi) < 1.35).length >= 4
+      if (
+        !matches(Math.max(frame(n.start), at - 15), at - 1) ||
+        !matches(at + 1, Math.min(end, at + 14))
+      )
+        continue
       notes.push({ ...n, end: at / 100 })
       n.start = at / 100
     }

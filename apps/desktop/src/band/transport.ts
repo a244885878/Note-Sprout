@@ -75,8 +75,11 @@ export function createPracticeBand(
     band?.cancel(clock.currentTime)
     until = 0
   }
-  function follow(start: number, duration: number) {
-    release()
+  function follow(start: number, duration: number, joined = false) {
+    // 在拍点附近接指时只更换跟练的截止时间，不重复暂停、定位和启动录音。
+    if (joined && until && Math.abs(position() - start) * eighth <= 0.08)
+      cancelAnimationFrame(frame)
+    else release()
     anchor = clock.currentTime
     from = start
     until = start + duration

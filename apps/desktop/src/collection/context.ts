@@ -4,7 +4,7 @@ import { library, type Song } from '../library/catalog'
 import { cachedAudioAuthor } from '../importer/audioInfo'
 import { buildSong, legacyKey, legacyLyrics, type Definition } from '../importer/definition'
 import { embedded, measureWords, isInstrumental } from '../lyrics/source'
-import { parseLines } from '../lyrics/timeline'
+import { checkedAlignment, parseLines } from '../lyrics/timeline'
 import type { Saved } from './cache'
 export interface Entry extends Saved {
   song: Song
@@ -44,7 +44,7 @@ export function restoreEntries(catalog: Entry[], records: Saved[]) {
       // 旧版音频直接用文件名做曲名。只补全显示信息，不改写曲库索引或重读音频。
       if (song.format === '音频') song.author = cachedAudioAuthor(song.title, song.author)
       if (record.raw) parseLines(record.raw, song)
-      songs.push({ ...record, song })
+      songs.push({ ...record, song, aligned: checkedAlignment(song, record.raw, record.aligned) })
     } catch {
       invalid++
     }
@@ -71,8 +71,14 @@ type Model = {
   ready: boolean
   issue: string
   reload: () => void
-  add: (data: Definition, lyrics: string, audio?: File, backing?: Blob) => Promise<Song>
-  saveWords: (row: Entry, raw: string) => Promise<void>
+  add: (
+    data: Definition,
+    lyrics: string,
+    audio?: File,
+    backing?: Blob,
+    aligned?: string,
+  ) => Promise<Song>
+  saveWords: (row: Entry, raw: string, aligned?: string) => Promise<void>
   remove: (row: Entry) => Promise<void>
 }
 export async function unavailable(): Promise<never> {

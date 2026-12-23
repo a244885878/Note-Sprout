@@ -6,6 +6,7 @@ export type Saved = {
   name?: string
   data?: Definition
   raw: string
+  aligned?: string
   revision: number
   deleted?: true
 }

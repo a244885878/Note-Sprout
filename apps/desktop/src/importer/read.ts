@@ -1,4 +1,7 @@
 import { decodeLyrics } from '../lyrics/decode'
+import { parseLines } from '../lyrics/timeline'
+import { embeddedText } from '../lyrics/source'
+import type { Song } from '../library/catalog'
 import { separate, type ImportOptions } from '../transcribe/separate'
 import { audioExtensions, decodeMelody } from '../transcribe/audio'
 import { readNotation } from '../notation/read'
@@ -16,11 +19,25 @@ export async function readWords(file: File) {
   return decodeLyrics(new Uint8Array(await file.arrayBuffer()))
 }
 
+export function importWords(song: Song, audioLyrics?: string[], raw?: string) {
+  // 用户选择的文件和手工修改（包括清空）优先于音频内嵌歌词。
+  if (raw !== undefined) return raw
+  for (const text of audioLyrics ?? []) {
+    try {
+      parseLines(text, song)
+      return text
+    } catch {
+      // 忽略不适用的时间轴或损坏的歌词，仍允许导入音频。
+    }
+  }
+  return embeddedText(song)
+}
+
 export async function readMusic(
   file: File,
   signal: AbortSignal,
   options?: ImportOptions,
-): Promise<Definition> {
+): Promise<Definition & { audioLyrics?: string[] }> {
   const ext = suffix(file)
   const fallback =
     file.name

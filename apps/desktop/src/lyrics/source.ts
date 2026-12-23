@@ -1,5 +1,15 @@
 import type { Song } from '../library/catalog'
 
+// 旧库恢复后按新谱的前奏和主旋律对齐，保留原小节中已有的歌词。
+export function lyricSource(song: Song, restored?: Pick<Song, 'solo' | 'harmony'>): Song {
+  if (!restored) return song
+  const harmony = restored.harmony?.map((bar, i) => ({
+    ...bar,
+    lyric: song.harmony?.[i]?.lyric ?? bar.lyric,
+  }))
+  return { ...song, solo: restored.solo, harmony: harmony ?? song.harmony }
+}
+
 export const embedded = (song: Song) => song.harmony?.some((bar) => bar.lyric?.trim()) ?? false
 
 export function embeddedText(song: Song) {

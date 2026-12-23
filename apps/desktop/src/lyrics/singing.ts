@@ -1,3 +1,4 @@
+import { lineTiming } from './lineTiming'
 import type { DemoEvent } from '../library/phrasing'
 
 type Span = { start: number; end: number }
@@ -39,33 +40,52 @@ export function leadSection(notes: DemoEvent[]) {
   })
 }
 
-export function distributeLines(notes: DemoEvent[], sizes: number[]) {
-  const spans = syllables(leadSection(notes))
-  if (spans.length < sizes.length) return
-  const total = sizes.reduce((sum, n) => sum + n, 0)
-  let used = 0,
-    last = 0
-  return sizes.map((n, index) => {
-    const estimate = (used / total) * spans.length
-    used += n
-    if (!index) return spans[0]!.start
-    const left = Math.min(
-      spans.length - sizes.length + index,
-      Math.max(last + 1, Math.floor(estimate - 3)),
+// 同一段歌词重唱时，上一遍的行首可以帮助跨过新增的哼唱或伴唱。
+// 需要多句的时间差一致，再检查本句的旋律有无重现。只选本次真实起音。
+export function distributeLines(notes: DemoEvent[], sizes: number[], text: string[]) {
+  const times = lineTiming(syllables(notes), sizes)
+  if (!times || text.length < 8) return times
+  const lines = text.map((s) => s.replace(/[\s\p{P}]/gu, ''))
+  const previous = new Map<string, number>()
+  const proposed = times.slice()
+  for (let i = 0; i <= lines.length - 4; i++) {
+    const id = lines.slice(i, i + 4).join('\n')
+    const first = previous.get(id)
+    previous.set(id, i)
+    if (first === undefined || i - first < 4 || !lines[i]) continue
+    let count = 4
+    while (
+      first + count < i &&
+      i + count < lines.length &&
+      lines[i + count] === lines[first + count]
     )
-    const right = Math.min(spans.length - sizes.length + index, Math.ceil(estimate + 3))
-    let best = -Infinity
-    last = left
-    for (let i = left; i <= right; i++) {
-      const pause = spans[i]!.start - spans[i - 1]!.end
-      const merit = Math.min(0.55, pause) - 0.1 * Math.abs(i - estimate)
-      if (merit > best) {
-        last = i
-        best = merit
+      count++
+    const offsets = Array.from({ length: count }, (_, j) => times[i + j]! - times[first + j]!)
+    offsets.sort((a, b) => a - b)
+    const delay = offsets[count >> 1]!
+    if (offsets.filter((v) => Math.abs(v - delay) < 0.2).length < Math.max(3, count * 0.55))
+      continue
+    for (let j = 0; j < count; j++) {
+      const start = times[first + j]!
+      const target = start + delay
+      if (Math.abs(times[i + j]! - target) < 0.35) continue
+      const candidate = notes.find((n) => Math.abs(n.start - target) <= 0.09)
+      if (!candidate) continue
+      const phrase = notes.filter((n) => n.start >= start && n.start < times[first + j + 1]!)
+      let matches = 0
+      let k = notes.indexOf(candidate)
+      for (const n of phrase) {
+        while (k < notes.length && notes[k]!.start < n.start + delay - 0.09) k++
+        if (notes[k]?.midi === n.midi && notes[k]!.start <= n.start + delay + 0.09) {
+          matches++
+          k++
+        }
       }
+      if (matches >= Math.max(3, phrase.length / 2)) proposed[i + j] = candidate.start
     }
-    return spans[last]!.start
-  })
+    i += count - 1
+  }
+  return proposed.every((at, i) => !i || at > proposed[i - 1]!) ? proposed : times
 }
 
 export function wordTiming(notes: DemoEvent[], count: number, at: number, end: number) {

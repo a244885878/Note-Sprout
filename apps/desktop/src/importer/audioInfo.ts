@@ -23,12 +23,24 @@ export function cachedAudioAuthor(title: string, author: string) {
 
 async function readTags(file: File, signal: AbortSignal) {
   try {
-    const { parseBlob, getArtist } = await import('music-metadata')
-    const { common } = await parseBlob(file, { skipCovers: true, signal })
+    const { parseBlob, getArtist, lyricsToLrc, LyricsContentType } = await import('music-metadata')
+    const { common, nativeTyped } = await parseBlob(file, { skipCovers: true, signal })
+    // 通用标签会去掉 LRC 的 [offset]。ID3 的 USLT 保留原文，SYLT 用毫秒时间还原。
+    const id3 = nativeTyped['ID3v2.4'] ?? nativeTyped['ID3v2.3']
+    const candidates = id3?.USLT?.map((tag) => tag.text) ?? []
+    for (const tag of id3?.USLT ? (id3.SYLT ?? []) : (common.lyrics ?? [])) {
+      if (tag.contentType !== LyricsContentType.lyrics) continue
+      candidates.push(tag.syncText.length ? lyricsToLrc(tag, { wordTimes: true }) : tag.text)
+    }
+    const lyrics = candidates
+      .filter((text): text is string => !!text && text.length <= 65536)
+      .map((text) => text.replace(/\r\n?/g, '\n').trim())
+    const timed = (text: string) => Number(/\[\d+:/.test(text))
     return {
       title: common.title?.trim(),
       artist: artistName(getArtist(common)),
       credit: artistName(common.albumArtist) || artistName(common.composers?.join('、')),
+      lyrics: lyrics.sort((a, b) => timed(b) - timed(a)),
     }
   } catch {
     // 标签损坏或格式不支持时，已解码的音频仍可按文件名导入。
@@ -53,5 +65,6 @@ export async function readAudioInfo(file: File, signal: AbortSignal) {
   return {
     title: (title || stem || '未命名曲目').slice(0, 30),
     author: (author || tags?.credit || '').slice(0, 50),
+    ...(tags?.lyrics.length && { audioLyrics: tags.lyrics }),
   }
 }

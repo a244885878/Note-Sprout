@@ -208,11 +208,11 @@
   margin-top: 0.4rem;
   min-height: 2.6rem;
 }
-.word-tools label {
+.word-tools > label[for='new-lyrics'] {
   margin-inline-end: auto;
 }
 .meta-fields label,
-.word-tools label {
+.word-tools > label[for='new-lyrics'] {
   font-size: 1rem;
   font-weight: 600;
 }

@@ -1,4 +1,38 @@
-import { analysisRate } from './pitch'
+import { analysisRate, type Onset } from './pitch'
+
+// 一句收住时给歌手留换气的位置。主歌用两拍长音承接，强奏段只收去最后一拍。
+// 只省掉已有和弦的重复音，实际换和弦的根音、弱起和原来的停奏都保留。
+export function phraseEndings(
+  bars: { strum?: number[]; chorus: boolean; symbol: string; pattern?: 'loop' | number[] }[],
+  notes: Onset[],
+  step: number,
+  offset: number,
+) {
+  let head = 0
+  for (const [i, bar] of bars.entries()) {
+    const { strum, chorus } = bar
+    if (!strum || bar.pattern !== 'loop' || strum[offset]! <= 0) continue
+    const start = (i * 8 + offset) * step
+    const end = start + 8 * step
+    while (head < notes.length && notes[head]!.end < start + step * 2) head++
+    let breath = false
+    for (let j = head; j < notes.length && notes[j]!.end < end; j++) {
+      const release = notes[j]!.end
+      if (release <= end - step && (notes[j + 1]?.start ?? Infinity) - release >= step * 2.5)
+        breath = true
+    }
+    const next = bars[i + 1]
+    const transition = next && (next.chorus !== chorus || next.pattern !== 'loop')
+    if (!breath && !transition) continue
+    const last = offset + (chorus ? 6 : 4)
+    if (!chorus && bar.symbol.includes('/')) continue
+    if (strum[last]! > 0 && strum[last - 1] !== 0) {
+      strum[last] = -1
+      const landing = last - 2
+      if (strum[landing]! > 0) strum[landing] = Math.max(32, strum[landing]! - 4)
+    }
+  }
+}
 
 // 同一首录音可能有弱起或开头留白。联合低音和伴奏的起音强度估计强拍，
 // 证据不足时仍以原来的时间格起拍，不移动人声、歌词和录音时间轴。
@@ -45,28 +79,42 @@ export function pickingPattern(
   })
   const loud = power.slice().sort((a, b) => a - b)[Math.floor(count * 0.88)]!
   const typical = power.reduce((sum, v) => sum + v, 0) / count
-  const lines = power.map((p, bar) => {
+  const strong = power.map((p, bar) => {
     const neighbors = power.slice(Math.max(0, bar - 1), bar + 2)
     const average = neighbors.reduce((s, v) => s + v, 0) / neighbors.length
-    const chorus = loud > typical * 1.12 && average > loud * 0.79 && p > loud * 0.58
+    return loud > typical * 1.12 && average > loud * 0.74 && p > loud * 0.67
+  })
+  const lines = power.map((p, bar) => {
+    // 一个轻拍小节不应把副歌截断，单个响亮的鼓点也不改变整段指法。
+    const adjacent = Number(!!strong[bar - 1]) + Number(!!strong[bar + 1])
+    const chorus = adjacent === 2 || (adjacent === 1 && strong[bar]!)
     const strum: number[] = []
+    const barStart = bar * 8 + offset
+    const barPeak = Math.max(...strength.slice(barStart, bar * 8 + 8))
+    const present = barPeak >= 0.1 && p >= 0.035
+    let playing = false
     for (let j = 0; j < 8; j++) {
       const i = bar * 8 + j
       const value = strength[i]!
       const beat = j - offset
-      if (beat < 0 || value < 0.05 || p < 0.035) {
+      if (beat < 0 || !present || (!playing && value < barPeak * 0.08)) {
         strum.push(0)
         continue
       }
-      // 每拍一个主要支点。只在密集段的弱拍插入回拨，快速歌曲留足换指时间。
-      const extra = chorus && step >= 0.19 && (beat === 3 || beat === 5)
-      const entrance = (strength[i - 1] ?? 0) < 0.05 && value > 0.24
-      if (beat % 2 && !extra && !entrance) {
-        strum.push(strum.at(-1) === 0 ? 0 : -1)
+      // 低音、轻拍、落点，最后一拍留给换气和换指。慢歌也不在副歌加快拨弦。
+      // 真正停奏后重新进入时允许从弱拍开始，避免漏掉只有弱拍的伴奏。
+      const entrance = !playing
+      playing = true
+      if (beat !== 0 && beat !== 2 && beat !== 4 && !(chorus && beat === 6) && !entrance) {
+        strum.push(-1)
         continue
       }
-      const accent = beat === 0 ? 15 : beat === 4 ? 8 : extra ? -8 : 0
-      strum.push(Math.round(43 + Math.min(1, value) ** 0.6 * 16 + accent + (chorus ? 4 : 0)))
+      const accent = beat === 0 ? 14 : beat === 4 ? 7 : 0
+      strum.push(
+        Math.round(
+          42 + Math.min(1, 0.35 * value + 0.65 * barPeak) ** 0.6 * 12 + accent + (chorus ? 3 : 0),
+        ),
+      )
     }
     const from = bar * 8
     const early = Math.max(...low.slice(from + offset, from + 4))

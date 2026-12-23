@@ -4,10 +4,10 @@ import { ArrowRightOutlined, SoundOutlined } from '@ant-design/icons'
 import { pianoKeys } from '@notesprout/music-theory'
 import type { ScoreData } from '../library/score'
 import type { Arrangement } from '../library/arrangement'
-import type { Session } from '@/piano/session'
+import { legatoNext, type Session } from '@/piano/session'
 import './guide.css'
 
-function Hold({ seconds }: { seconds: number }) {
+function Hold({ seconds, legato }: { seconds: number; legato: boolean }) {
   const [release, setRelease] = useState(false)
   useEffect(() => {
     const timer = window.setTimeout(() => setRelease(true), seconds * 1000)
@@ -18,7 +18,7 @@ function Hold({ seconds }: { seconds: number }) {
       <span className="meter">
         <i style={{ animationDuration: seconds + 's' }} />
       </span>
-      {release ? '现在松手' : '按住'}
+      {release ? (legato ? '接下一键' : '现在松手') : '按住'}
     </span>
   )
 }
@@ -48,8 +48,7 @@ export default function Guide({
 }: Props) {
   if (backingError) return <strong>伴奏读取失败，请切换到弹唱伴奏或重新导入</strong>
   if (preparing) return <b>正在准备伴奏…</b>
-  if (oldScore && session.mode === 'idle')
-    return <strong>本次未能更新自动谱，仍在使用旧谱。请重新导入原音频。</strong>
+  if (oldScore && session.mode === 'idle') return <strong>正在用旧谱，请重新导入原音频更新</strong>
   if (session.mode === 'complete') {
     const label = { practice: '练习完成', perform: '演奏结束', demo: '示范结束' }
     return (
@@ -128,7 +127,13 @@ export default function Guide({
         <span>{note.key.note}</span>
       </span>
       <div className="upcoming">
-        {holding && <Hold seconds={seconds} key={session.index + '-' + speed} />}
+        {holding && (
+          <Hold
+            seconds={seconds}
+            key={session.index + '-' + speed}
+            legato={!!legatoNext(score, note.index) && next?.octave === note.octave}
+          />
+        )}
         {next && (
           <span className="next">
             <ArrowRightOutlined aria-hidden="true" />

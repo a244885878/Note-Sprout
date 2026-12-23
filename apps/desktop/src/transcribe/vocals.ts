@@ -9,11 +9,18 @@ const count = high - low + 1
 
 // 一段连唱内同时考虑前后音高。给换音设置代价，防止颤音跨过半音边界时反复敲键。
 // 低置信度的倍频、半频也能被前后持续的音纠正。每帧只保存各候选的前驱。
-function segment(pitch: Float32Array, first: number, end: number, notes: Onset[]) {
+function segment(
+  pitch: Float32Array,
+  first: number,
+  end: number,
+  notes: Onset[],
+  modeled: boolean,
+) {
   const length = end - first
   if (length < 5) return
   const via = new Uint8Array(length * count)
-  const cost = new Float64Array(count)
+  let cost = new Float64Array(count)
+  let updated = new Float64Array(count)
   let best = 0
   for (let t = 0; t < length; t++) {
     const value = pitch[first + t]!
@@ -22,11 +29,27 @@ function segment(pitch: Float32Array, first: number, end: number, notes: Onset[]
     for (let k = 0; k < count; k++) {
       const distance = Math.abs(k + low - value)
       const loss = Math.min(3, distance ** 2, 0.85 + (distance - 12) ** 2)
-      via[t * count + k] = cost[k]! <= change ? k : best
-      cost[k] = Math.min(cost[k]!, change) + (value ? loss : 0)
-      if (cost[k]! < cost[next]!) next = k
+      // 人声模型已经滤除逐帧抖动。相邻的半音、全音需要的稳定时间稍短，
+      // 不能为找回快速经过音而一并放宽八度和伴唱声部的跳进。
+      let from = cost[k]! <= change ? k : best
+      let prior = Math.min(cost[k]!, change)
+      if (modeled && prior >= 6) {
+        for (let j = Math.max(0, k - 2); j <= Math.min(count - 1, k + 2); j++) {
+          const alternate = cost[j]! + 5 + Math.abs(k - j)
+          if (alternate < prior) {
+            from = j
+            prior = alternate
+          }
+        }
+      }
+      via[t * count + k] = from
+      updated[k] = prior + (value ? loss : 0)
+      if (updated[k]! < updated[next]!) next = k
     }
     best = next
+    const previous = cost
+    cost = updated
+    updated = previous
   }
   const keys = new Uint8Array(length)
   for (let t = length - 1; t >= 0; t--) {
@@ -139,13 +162,13 @@ export function vocalLine(pcm: Float32Array, detected?: Float32Array) {
     // 短暂的气声可以跨过，明显停顿或重新起音则另起一句。
     const attack = i >= 3 && levels[i - 1]! < Math.min(levels[i - 3]!, levels[i]!) * 0.4
     if (first !== -1 && (i - last > 8 || attack)) {
-      segment(pitch, first, last + 1, notes)
+      segment(pitch, first, last + 1, notes, !!detected)
       first = -1
     }
     if (first === -1) first = i
     last = i
   }
-  if (first !== -1) segment(pitch, first, last + 1, notes)
+  if (first !== -1) segment(pitch, first, last + 1, notes, !!detected)
   // 弱尾音常混入高次泛音。只剔除很短且远离前后两音的孤立尖峰，保留持续跳进。
   const filtered = notes.filter(({ midi, start, end }, i) => {
     if (end - start >= 0.14) return true

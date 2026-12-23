@@ -5,7 +5,7 @@ import { recordedBand } from '../band/recorded'
 import { createBand, createPracticeBand } from '../band/transport'
 import type { BandTrack } from '../band/parts'
 import { createPlayback, type Speed } from './playback'
-import { idle, interrupt, playNote, scoreVelocity, type Mode, type Session } from './session'
+import { idle, interrupt, playNote, scoreTarget, type Mode, type Session } from './session'
 import type { createSynth } from './sound'
 
 export function useSession(score: ScoreData, track?: BandTrack, recording?: HTMLAudioElement) {
@@ -46,21 +46,24 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
       if (practice.current && next !== before && before.mode === 'practice') {
         if (next.mode === 'practice' && next.heldBy) {
           const note = notes[next.index]!
-          practice.current.follow(note.start, note.duration)
+          practice.current.follow(note.start, note.duration, !!before.heldBy)
         } else if (next.mode === 'complete') practice.current.stop()
         else if (before.heldBy) practice.current.release()
       }
       setSession(next)
       if (midi === undefined) return
-      const velocity = scoreVelocity(before, midi, score)
-      if (velocity === undefined || before.mode === 'complete' || before.index === undefined) return
-      const at = notes[before.index]!.start * score.eighth
+      const target =
+        next !== before && next.mode === 'practice' && next.heldBy === source
+          ? notes[next.index]
+          : scoreTarget(before, midi, score, clock.read(), speed)
+      if (!target) return
+      const at = target.start * score.eighth
       const expression = score.precise
         ? score.demo?.find((n) => Math.abs(n.start - at) < 1e-6)?.expression
         : undefined
-      return { velocity, expression }
+      return { velocity: target.velocity, expression }
     },
-    [setSession, score, notes],
+    [setSession, score, notes, clock, speed],
   )
 
   function browse(index?: number) {
