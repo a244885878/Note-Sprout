@@ -19,6 +19,7 @@ type Measure = {
   chords: [Chord, Chord]
   pattern?: 'loop' | number[]
   strum?: number[]
+  carry?: number
   beatOffset?: number
   lyric: string
   name: string
@@ -54,6 +55,7 @@ export function unpack(song: Song): Draft {
       chords: part.chords,
       pattern: part.pattern,
       strum: part.strum,
+      carry: part.carry,
       beatOffset: part.beatOffset,
       lyric: part.lyric ?? '',
       name: part.section,
@@ -131,6 +133,7 @@ function serialize(bar: Measure) {
     symbol: a === b ? a : a + '/' + b,
     pattern: bar.pattern,
     strum: bar.strum,
+    carry: bar.carry,
     beatOffset: bar.beatOffset,
     pitches: bar.slots.map((s) => s?.midi ?? null),
     strengths: bar.slots.flatMap((s) => (s ? [s.velocity] : [])),

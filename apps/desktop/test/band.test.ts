@@ -18,6 +18,53 @@ const song = arrange({
 const track = arrangeBand(song.harmony, 'solo')
 afterEach(() => vi.unstubAllGlobals())
 
+test('跟练在定位中松键等定位结束再停，下一键和新示范不受旧暂停影响', () => {
+  const audio = Object.assign(new EventTarget(), {
+    paused: true,
+    seeking: false,
+    currentTime: 0,
+    duration: 10,
+    playbackRate: 1,
+    pause: vi.fn(() => {
+      audio.paused = true
+    }),
+    play: vi.fn(async () => {
+      audio.paused = false
+    }),
+  })
+  const player = audio as unknown as HTMLAudioElement
+  const band = recordedBand(player, 0.25)
+  function seeked() {
+    audio.seeking = false
+    audio.dispatchEvent(new Event('seeked'))
+  }
+  band.schedule(0, 2, 0.25, 3)
+  audio.seeking = true
+  band.cancel()
+  band.cancel()
+  expect(audio.pause).not.toHaveBeenCalled()
+  seeked()
+  expect(audio.pause).toHaveBeenCalledOnce()
+  audio.paused = false
+  audio.seeking = true
+  band.schedule(1, 4, 0.25, 5)
+  band.cancel()
+  band.schedule(1, 5, 0.25, 6)
+  seeked()
+  expect(audio.pause).toHaveBeenCalledOnce()
+  expect(audio.currentTime).toBe(1.25)
+  audio.seeking = true
+  band.cancel()
+  const demo = recordedBand(player, 0.25)
+  demo.schedule(2, 8, 0.25)
+  seeked()
+  expect(audio.pause).toHaveBeenCalledOnce()
+  expect(audio.currentTime).toBe(2)
+  audio.seeking = true
+  demo.cancel()
+  expect(audio.pause).toHaveBeenCalledTimes(2)
+})
+
 test('跟练接指不断开录音，短音将结束时不追赶刚完成的定位，抬手和跨句仍暂停', async () => {
   const audio = {
     paused: true,

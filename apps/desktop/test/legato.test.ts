@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { zoneFor } from '../src/piano/instrument'
+import { sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
 import { compileScore } from '../src/library/score'
@@ -74,6 +74,19 @@ function instrument(tone: Tone) {
   return { nodes, gains, context, rates, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
+
+test('只托住衰减过快的钢琴采样，保留自然回落且限制补偿幅度', () => {
+  function sample(tail: number) {
+    const pcm = new Float32Array(24000).fill(0.5)
+    pcm.fill(tail, 12000)
+    return { getChannelData: () => pcm }
+  }
+  expect(sustainGain(sample(0.3), 0.9)).toBe(1)
+  expect(sustainGain(sample(0.1), 0.9)).toBeCloseTo(Math.sqrt(2.5))
+  expect(sustainGain(sample(0.005), 0.9)).toBe(2.8)
+  expect(sustainGain(sample(0.005), 1.1)).toBe(1)
+  expect(sustainGain(sample(0.005), 0.1)).toBe(1)
+})
 
 test.each([0.5, 1, 1.25])('%s 倍速下相邻音和短换气共用声源，完整休止和大跳重新起音', (speed) => {
   const { nodes, gains, synth } = instrument('cello')

@@ -1,5 +1,5 @@
 import { readPhrasing, type Phrasing } from './phrasing'
-import { compileScore, type Bar } from './score'
+import { compileScore, type Bar, type ScoreData } from './score'
 
 // 第一个音是贝斯根音，后三个音是和声转位。弹唱时由演奏者负责分解和弦。
 export const voicings = {
@@ -36,6 +36,7 @@ export type Harmony = {
   lyric?: string
   pattern?: 'loop' | number[]
   strum?: number[]
+  carry?: number
   beatOffset?: number
 }
 export type Arrangement = 'solo' | 'vocal'
@@ -66,6 +67,7 @@ function readBar(row: unknown): {
   strengths?: number[]
   pattern?: 'loop' | number[]
   strum?: number[]
+  carry?: number
   beatOffset?: number
 } {
   if (typeof row === 'string') {
@@ -75,7 +77,10 @@ function readBar(row: unknown): {
     return { symbol, pitches: Array.from(line, (digit) => scale[digit] ?? null) }
   }
   if (!row || typeof row !== 'object') throw new Error('请检查小节格式')
-  const { symbol, pitches, strengths, pattern, strum, beatOffset } = row as Record<string, unknown>
+  const { symbol, pitches, strengths, pattern, strum, beatOffset, carry } = row as Record<
+    string,
+    unknown
+  >
   if (
     typeof symbol !== 'string' ||
     !Array.isArray(pitches) ||
@@ -114,7 +119,16 @@ function readBar(row: unknown): {
       beatOffset > 3)
   )
     throw new Error('请检查弹唱起拍')
-  return { symbol, pitches, strengths, pattern, strum, beatOffset }
+  if (
+    carry !== undefined &&
+    ((!Array.isArray(pattern) && pattern !== 'loop') ||
+      typeof carry !== 'number' ||
+      !Number.isInteger(carry) ||
+      carry < 0 ||
+      carry > (pattern === 'loop' ? (beatOffset ?? 0) : 8))
+  )
+    throw new Error('请检查弹唱延音')
+  return { symbol, pitches, strengths, pattern, strum, beatOffset, carry }
 }
 
 // 每小节前后各两拍，旋律用八分音符网格记谱，短横线延音。
@@ -156,7 +170,7 @@ export function arrange(input: unknown) {
     )
       throw new Error('每小节对应一行歌词')
     for (const [index, row] of part.bars.entries()) {
-      const { symbol, pitches, strengths, pattern, strum, beatOffset } = readBar(row)
+      const { symbol, pitches, strengths, pattern, strum, beatOffset, carry } = readBar(row)
       if (symbol.split('/').length > 2) throw new Error('请检查小节的和弦和旋律')
       const [left, right] = symbol.split('/')
       const a = chord(left!),
@@ -171,6 +185,7 @@ export function arrange(input: unknown) {
         lyric,
         pattern,
         strum,
+        carry,
         beatOffset,
       })
       const velocities =
@@ -288,6 +303,11 @@ export function makeScores(
       strengths.push(Math.max(1, v - soften))
       if (!v) return 0
       if (Array.isArray(pattern)) return pattern[slot]!
+      // 弱起跨线的第四拍仍属于上一和弦，不能提前弹出新根音。
+      if (pattern === 'loop' && beat < 0 && harmony[index - 1]?.pattern === 'loop') {
+        const [a, b] = harmony[index - 1]!.chords
+        return voicings[b][0] + 12 + (a === b ? 0 : b.endsWith('m') ? 3 : 4)
+      }
       const name = chords[beat < 4 ? 0 : 1]
       const chord = voicings[name]
       if (pattern === 'loop') {
@@ -334,9 +354,26 @@ export function makeScores(
     })
     picking[index] = [pitches, strengths]
   })
+  const vocal: ScoreData = compileScore(picking, bpm)
+  if (harmony.some((b) => b.carry !== undefined)) {
+    // 分解和弦之上的旋律会跨小节延续。踏板只影响自动器乐段的钢琴余音，
+    // 不增加谱面按键，也不改变换手、歌词或进唱的位置。
+    vocal.pianoPedal = vocal.notes.map((note, index) => {
+      const bar = harmony[note.measure]!
+      const carry = bar.carry
+      if (note.rest || carry === undefined) return 0
+      const next = vocal.nextNote(index)
+      const gap = next ? (next.start - note.start - note.duration) * vocal.eighth : 0
+      const lift = bar.pattern === 'loop' ? 0.3 : note.key.midi >= 76 ? 0.63 : 0.46
+      if (!next) return lift
+      const hold = note.offset + note.duration === 8 ? Math.min(gap, carry * vocal.eighth) : 0
+      const interval = Math.abs(next.key.midi - note.key.midi)
+      return Math.min(hold + lift, gap + (interval < 3 ? 0.12 : lift))
+    })
+  }
   return {
     harmony,
     solo: compileScore(melody, bpm, phrasing, expression),
-    vocal: compileScore(picking, bpm),
+    vocal,
   }
 }

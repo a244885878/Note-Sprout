@@ -1,5 +1,6 @@
 import { analysisRate, type Onset } from './pitch'
 import { peak } from './unison'
+import { upperLine } from './upperLine'
 
 // 用连续几拍里的元音强度寻找第一句。前面若已有成句的轻唱，不能仅因副歌更响就推迟进唱。
 export function preludeBars(voice: Float32Array, notes: Onset[], step: number) {
@@ -36,14 +37,14 @@ export function preludeBars(voice: Float32Array, notes: Onset[], step: number) {
 
 // 钢琴只能弹一条线。比较伴奏中各候选的基频、泛音和相对前一格的新起音，
 // 避免每一格都取最响的低音或把同一根弦的余振弹成一串重复音。
-function partials(signal: Float32Array, start: number, end: number) {
+function partials(signal: Float32Array, start: number, end: number, wide = false, detune = 0) {
   const samples = signal.slice(start, end)
   const n = samples.length
-  const levels = new Float64Array(96)
+  const levels = new Float64Array(wide ? 107 : 96)
   if (n < 320) return levels
   for (let i = 0; i < n; i++) samples[i]! *= 1 - Math.cos((2 * Math.PI * i) / n)
-  for (let midi = 48; midi < levels.length; midi++) {
-    const w = 2 * Math.cos((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12)) / analysisRate)
+  for (let midi = detune ? 60 : wide ? 36 : 48; midi < levels.length; midi++) {
+    const w = 2 * Math.cos((2 * Math.PI * 440 * 2 ** ((midi - 69 + detune) / 12)) / analysisRate)
     let a = 0,
       b = 0
     for (const sample of samples) {
@@ -66,6 +67,15 @@ export function introLine(
   downbeat?: { bass: Float32Array; offset: number; roots: number[] },
 ) {
   const width = analysisRate * step
+  // 用较短且靠近拍头的窗捕捉右手高音。只拿候选音做比较，不移动拍子，
+  // 同一首歌从混合伴奏恢复时也可使用，不能要求用户重新跑分轨。
+  const size = Math.round(Math.min(analysisRate * 0.17, width * 0.88))
+  const upper = upperLine(bars * 8, (i, detune) => {
+    const center = Math.round((fromBar * 8 + i + 0.31) * width)
+    const from = center - Math.floor(size / 2)
+    return partials(harmony, Math.max(0, from), from + size, true, detune)
+  })
+  if (upper) return upper
   const frames = Array.from({ length: bars * 8 }, (_, i) =>
     partials(
       harmony,

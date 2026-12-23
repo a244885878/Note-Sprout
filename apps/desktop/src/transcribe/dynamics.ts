@@ -40,16 +40,16 @@ export function dynamics(
     // 连续同键也分轻重，弱拍轻带，长音、拍头与上行的落脚音保持支撑。
     const phase = (note.start / beat) * 2 - offset
     const pulse = Math.cos(Math.PI * phase)
-    const edge = !before ? -2 : after ? 0 : -8
-    const repeated = repeat ? (pulse < 0 ? -7 : -3) : 0
-    const measure = Math.cos((Math.PI * phase) / 2) * (repeat ? 6 : 3)
-    const support = strong?.(note.start) ? 6 : 0
+    const edge = !before ? -1 : after ? 0 : -5
+    const repeated = repeat ? (pulse < 0 ? -4 : -2) : 0
+    const measure = Math.cos((Math.PI * phase) / 2) * 1.5
+    const support = strong?.(note.start) ? 4 : 0
     const accent =
-      support + 13 * (stretch - 0.58) + 0.8 * slope + edge + pulse * 5 + repeated + measure
+      support + 7 * (stretch - 0.58) + 0.45 * slope + edge + pulse * 2.4 + repeated + measure
     // 分轨输入的绝对电平随母带而变。相对整曲和附近一拍定力度，防止
     // 较小的字头和释放前的短音被多次扣减后淹没在乐队中。
-    const level = note.velocity * 0.48 + (volume / count) * 0.52
-    return Math.max(39, Math.min(96, Math.round(73 + (level - centerLevel) * 0.85 + accent)))
+    const level = note.velocity * 0.58 + (volume / count) * 0.42
+    return Math.max(42, Math.min(87, Math.round(69 + (level - centerLevel) * 0.72 + accent)))
   })
   phraseShape(notes, strengths, beat, offset)
   notes.forEach((n, i) => {
@@ -123,8 +123,8 @@ function phraseShape(
             ? (peak - i) / Math.max(1, peak - first)
             : (i - peak) / Math.max(1, end - 1 - peak)
         const depth = Math.min(1, (end - first) / 5)
-        const shape = (6 - 15 * distance ** 1.25) * depth
-        strengths[i] = Math.round(Math.min(97, Math.max(39, strengths[i]! + shape)))
+        const shape = (4 - 10 * distance ** 1.25) * depth
+        strengths[i] = Math.round(Math.min(88, Math.max(42, strengths[i]! + shape)))
       }
     }
     first = end

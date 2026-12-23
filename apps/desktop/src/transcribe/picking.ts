@@ -7,6 +7,7 @@ export function phraseEndings(
   notes: Onset[],
   step: number,
   offset: number,
+  fourthBeats?: number[],
 ) {
   let head = 0
   for (const [i, bar] of bars.entries()) {
@@ -23,10 +24,25 @@ export function phraseEndings(
     }
     const next = bars[i + 1]
     const transition = next && (next.chorus !== chorus || next.pattern !== 'loop')
+    // 弱起会把第四拍推到下一小节的格子里。只在连续强奏、没有气口，
+    // 且录音里确有独立起音的地方保留它，不给主歌或换段处补拍。
+    const fourth = fourthBeats?.[i]
+    if (
+      offset >= 2 &&
+      chorus &&
+      !transition &&
+      !breath &&
+      fourth &&
+      next?.strum &&
+      next.strum[offset]! > 0
+    ) {
+      next.strum[offset - 2] = fourth
+      next.strum[offset - 1] = -1
+    }
     if (!breath && !transition) continue
     const last = offset + (chorus ? 6 : 4)
     if (!chorus && bar.symbol.includes('/')) continue
-    if (strum[last]! > 0 && strum[last - 1] !== 0) {
+    if (last < strum.length && strum[last]! > 0 && strum[last - 1] !== 0) {
       strum[last] = -1
       const landing = last - 2
       if (strum[landing]! > 0) strum[landing] = Math.max(32, strum[landing]! - 4)
@@ -66,9 +82,17 @@ export function pickingPattern(
     accents[i % 8]! += attack
   }
   const strongest = Math.max(...accents)
+  // 轻声分解和弦里每次起音都不强，但前后两半小节会反复落在同一拍位。
+  // 只有两处都有足够的起音、且合计明显高于其他拍位时才接受这种弱起。
+  const phase = accents.indexOf(strongest) % 4
+  const pair = accents[phase]! + accents[phase + 4]!
+  const repeated =
+    count >= 8 &&
+    Math.min(accents[phase]!, accents[phase + 4]!) > count * 0.06 &&
+    pair > accents.reduce((sum, value) => sum + value, 0) * 0.4
   const offset =
-    count >= 4 && strongest > count * 0.22 && strongest > accents[0]! * 1.45
-      ? accents.indexOf(strongest) % 4
+    count >= 4 && (strongest > count * 0.22 || repeated) && strongest > accents[0]! * 1.45
+      ? phase
       : 0
   // 以连续小节的能量判断伴奏织体，避免一个鼓点或一次扫弦触发整段变化。
   const power = Array.from({ length: count }, (_, bar) => {
@@ -90,7 +114,7 @@ export function pickingPattern(
     const chorus = adjacent === 2 || (adjacent === 1 && strong[bar]!)
     const strum: number[] = []
     const barStart = bar * 8 + offset
-    const barPeak = Math.max(...strength.slice(barStart, bar * 8 + 8))
+    const barPeak = Math.max(...strength.slice(barStart, barStart + 8))
     const present = barPeak >= 0.1 && p >= 0.035
     let playing = false
     for (let j = 0; j < 8; j++) {
@@ -116,10 +140,15 @@ export function pickingPattern(
         ),
       )
     }
-    const from = bar * 8
-    const early = Math.max(...low.slice(from + offset, from + 4))
-    const late = Math.max(...low.slice(from + 4 + offset, from + 8))
-    return { strum, chorus, fade: early > 0.18 && late < early * 0.28 }
+    const early = Math.max(...low.slice(barStart, barStart + 4))
+    const late = Math.max(0, ...low.slice(barStart + 4, barStart + 8))
+    const at = barStart + 6
+    const lift = (x: number[]) => (x[at] ?? 0) - (x[at - 1] ?? 0)
+    const fourth =
+      offset >= 2 && chorus && Math.max(lift(low), lift(high)) > barPeak * 0.16
+        ? Math.round(43 + 10 * Math.min(1, strength[at] ?? 0))
+        : 0
+    return { strum, chorus, fourth, fade: early > 0.18 && late < early * 0.28 }
   })
   return lines.some((line) => line.strum.some((v) => v > 0)) ? { offset, lines } : undefined
 }

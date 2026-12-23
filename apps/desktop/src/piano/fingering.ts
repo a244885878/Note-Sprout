@@ -25,12 +25,14 @@ export function transpose(score: ScoreData, register: number) {
     for (const note of measure) pitches[note.offset] = note.rest ? 0 : note.key.midi + shift
     return [pitches, measure.map((note) => note.velocity)]
   })
-  return compileScore(
+  const shifted: ScoreData = compileScore(
     bars,
     score.bpm,
     score.phrasing?.map(([a, b, m, v]) => [a, b, m + shift, v]),
     score.demo?.map((n) => n.expression),
   )
+  if (score.pianoPedal) shifted.pianoPedal = score.pianoPedal
+  return shifted
 }
 
 // 调整的是物理键位，绝不改变示范的 MIDI 音高。超出键盘时沿用原谱的自动换区。

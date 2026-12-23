@@ -1,6 +1,6 @@
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { hammerGain, instrument, toneCutoff } from './instrument'
+import { hammerGain, instrument, sustainGain, toneCutoff } from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import { createRhythmSection } from '../band/voices'
 import { createLegato, type DemoTrack, type Release } from './legato'
@@ -46,6 +46,7 @@ export function createSynth(tone: Tone) {
       curve?: Expression
       speed?: number
       vocal?: boolean
+      pedal?: number
       pianoNote?: { seconds: number; gap: number; overlap: number; offset: number; repeat: boolean }
     } = {},
   ): Release {
@@ -56,9 +57,11 @@ export function createSynth(tone: Tone) {
     const gate = context.createGain()
     // 分轨的人声力度来自持续元音。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
     const pianoLead = tone === 'piano' && (options.vocal || vocalExpression(curve))
+    const withPedal = tone === 'piano' && !!options.pedal
+    const phrased = pianoLead || withPedal
     const trim = pianoLead ? 0.66 / Math.max(1, (velocity / 84) ** 0.85) : 1
     // 人声主旋律的钢琴轻触时收暗琴槌声。其他声部仍走原来的短反射。
-    if (pianoLead) {
+    if (phrased) {
       pianoRoom ??= phraseRoom(context, master, true)
       body.frequency.value = Math.min(
         body.frequency.value,
@@ -71,14 +74,14 @@ export function createSynth(tone: Tone) {
     const elapsed = pianoNote && pianoNote.offset > 0.001 ? pianoNote.offset / speed : 0
     const base = frequency(midi) / unit
     // 录音进入循环前已有自然衰减，避免长音被两次衰减。
-    const sustainTime = pianoLead && source.loop ? source.loopStart / base : 0.28
+    const sustainTime = phrased && source.loop ? source.loopStart / base : 0.28
     const levelAt = (at: number) =>
       peak * Math.exp((-5 * Math.max(0, at - start + elapsed - sustainTime)) / (decay ?? 60))
     let tail = 0
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const rise = Math.min(elapsed ? 0.01 : pianoLead ? 0.009 : attack, held * 0.3)
+    const rise = Math.min(elapsed ? 0.01 : phrased ? 0.009 : attack, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
     if (follow) {
@@ -144,7 +147,7 @@ export function createSynth(tone: Tone) {
       envelope.gain.exponentialRampToValueAtTime(0.00001, tail)
     }
     finishAt(start, held, speed)
-    if (manual && pianoLead) {
+    if (manual && phrased) {
       // 再击同一琴键时旧弦的余振迅速退去。不能用全局门限截断同时按住的其他键。
       for (const [key, voice] of dampers) if (voice.until <= start) dampers.delete(key)
       const previous = dampers.get(midi)
@@ -153,9 +156,11 @@ export function createSynth(tone: Tone) {
         dampers.delete(midi)
       }
     }
-    envelope.connect(gate).connect(pianoLead ? pianoRoom! : room)
+    envelope.connect(gate).connect(phrased ? pianoRoom! : room)
     const nodes: AudioScheduledSourceNode[] = [source]
-    const hammerLevel = pianoLead && !elapsed && source.buffer ? hammerGain(source.buffer) : 1
+    const hammerLevel = phrased && !elapsed && source.buffer ? hammerGain(source.buffer) : 1
+    const support =
+      phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
     if (tone === 'vibraphone') {
       const rotor = context.createOscillator()
       const depth = context.createGain()
@@ -167,13 +172,23 @@ export function createSynth(tone: Tone) {
       rotor.connect(depth).connect(resonance.gain)
       body.connect(resonance).connect(envelope)
       nodes.push(rotor)
-    } else if (hammerLevel < 1) {
+    } else if (hammerLevel < 1 || support > 1) {
       // 只减轻过响的槌头，再平滑回到原来的力度。独立于制音踏板，
       // 极短按键提前抬起、暂停或换速时不会因后续的回升重新发声。
       const hammer = context.createGain()
-      hammer.gain.value = hammerLevel
-      hammer.gain.setValueAtTime(hammerLevel, start + 0.058 / base)
-      hammer.gain.linearRampToValueAtTime(1, start + 0.135 / base)
+      const lift = 0.18 / base
+      // 高音弦在前 300 毫秒已明显衰减，踏板托音要赶在这里，不能等到循环点。
+      const supportAt = withPedal && unit > 650 ? Math.min(sustainTime, 0.3 / base) : sustainTime
+      const portion = Math.max(0, Math.min(1, (elapsed - lift) / (supportAt - lift)))
+      hammer.gain.value = elapsed ? support ** portion : hammerLevel
+      if (!elapsed) {
+        hammer.gain.setValueAtTime(hammerLevel, start + 0.058 / base)
+        hammer.gain.linearRampToValueAtTime(1, start + 0.135 / base)
+      }
+      if (support > 1 && elapsed < supportAt) {
+        hammer.gain.setValueAtTime(support ** portion, start + Math.max(0, lift - elapsed))
+        hammer.gain.exponentialRampToValueAtTime(support, start + supportAt - elapsed)
+      }
       body.connect(hammer).connect(envelope)
     } else body.connect(envelope)
     nodes.forEach((node) => {
@@ -187,9 +202,10 @@ export function createSynth(tone: Tone) {
       const now = context.currentTime
       if (now >= tail) return
       const fade = manual ? Math.max(now, start + Math.max(attack, 0.025)) : now
-      const seconds = manual && !voiced ? release : 0.045
+      const seconds =
+        manual && !voiced ? release + (withPedal ? Math.min(0.5, options.pedal!) : 0) : 0.045
       gate.gain.setTargetAtTime(0, fade, seconds / 6)
-      if (manual && pianoLead) dampers.set(midi, { until: fade + seconds, gain: gate.gain })
+      if (manual && phrased) dampers.set(midi, { until: fade + seconds, gain: gate.gain })
       nodes.forEach((node) => node.stop(now < start ? now : Math.min(tail, fade + seconds)))
     }
     if (pianoNote) {
@@ -243,13 +259,13 @@ export function createSynth(tone: Tone) {
     length: number,
     velocity: number,
     heldSeconds = length,
+    pedal?: number,
   ) {
     return schedule(start, () => {
       const ringing = timbres[tone].decay && tone !== 'bass'
-      const held = ringing
-        ? Math.min(length, heldSeconds + (tone === 'acoustic' ? 0.56 : 0.34))
-        : heldSeconds
-      return voice(midi, start, held, velocity)
+      const tail = tone === 'piano' && pedal ? pedal : tone === 'acoustic' ? 0.56 : 0.34
+      const held = ringing ? Math.min(length, heldSeconds + tail) : heldSeconds
+      return voice(midi, start, held, velocity, { pedal })
     })
   }
 
@@ -294,8 +310,21 @@ export function createSynth(tone: Tone) {
     })
   }
 
-  function playKey(midi: number, velocity = 80, curve?: Expression, speed = 1, vocal = false) {
-    return voice(midi, context.currentTime, 60, velocity, { manual: true, curve, speed, vocal })
+  function playKey(
+    midi: number,
+    velocity = 80,
+    curve?: Expression,
+    speed = 1,
+    vocal = false,
+    pedal?: number,
+  ) {
+    return voice(midi, context.currentTime, 60, velocity, {
+      manual: true,
+      curve,
+      speed,
+      vocal,
+      pedal,
+    })
   }
   return { context, play, playDemo, playKey, playBand, changeTone, volume: output.gain }
 }

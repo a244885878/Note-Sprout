@@ -81,7 +81,8 @@ export function createPlayback(
       const duration = note.seconds / speed
       const remaining = duration - offset
       if (('midi' in note || !note.rest) && remaining > 0.01) {
-        const length = remaining + (demo ? demoTail : 0.9)
+        const pedal = (score.pianoPedal?.[pending] ?? 0) / speed
+        const length = remaining + (demo ? demoTail : Math.max(0.9, pedal + 0.24))
         const velocity = note.velocity * (remaining / duration)
         const release =
           demo && audio.playDemo
@@ -92,6 +93,7 @@ export function createPlayback(
                 length,
                 velocity,
                 remaining,
+                ...(pedal ? [pedal] : []),
               )
         voices.set(pending, { start: attack, end: attack + length, release })
       }

@@ -2,9 +2,96 @@
 // 只在有冲突的帧检查频谱。另一条声部必须确实有能量，不能把真跳进拉回平均音高。
 const hann = Float32Array.from({ length: 640 }, (_, i) => 1 - Math.cos((2 * Math.PI * i) / 640))
 const coefficients = Array.from(
-  { length: 89 },
+  { length: 101 },
   (_, i) => 2 * Math.cos((2 * Math.PI * 440 * 2 ** ((i - 69) / 12)) / 8000),
 )
+
+function amplitude(pcm: Float32Array, start: number, key: number) {
+  const w = coefficients[key]!
+  let a = 0,
+    b = 0
+  for (let j = 0; j < hann.length; j++) {
+    const next = pcm[start + j]! * hann[j]! + w * a - b
+    b = a
+    a = next
+  }
+  return Math.sqrt(Math.max(0, a * a + b * b - w * a * b))
+}
+
+// 短暂掉到下方声部时，在两端之间寻找实际仍在唱的音。
+// 候选键必须同时有基频和倍频，不能只凭旋律距离或调内音纠正。
+export function upperVoice(pcm: Float32Array, from: number, to: number, low: number, high: number) {
+  let best = 0,
+    key = low,
+    baseline = 0
+  for (let k = low; k <= high; k++) {
+    let support = 0
+    for (let t = from + 2; t < to - 2; t += 2) {
+      const start = t * 80 - 280
+      if (start < 0 || start + hann.length > pcm.length) continue
+      const root = amplitude(pcm, start, k)
+      const overtone = amplitude(pcm, start, k + 12)
+      support +=
+        Math.sqrt(root * overtone) +
+        Math.min(0.28 * root, 2 * overtone) +
+        0.7 * Math.min(root, overtone)
+    }
+    if (k === low) baseline = support
+    if (support > best) {
+      best = support
+      key = k
+    }
+  }
+  return best > 2 * baseline && best > (to - from) * hann.length * 0.012 ? key : low
+}
+
+// 合唱长音中，模型有时跟着三度、五度和声走，又跳回原音。
+// 比较整个候选区间内两条声部各自的基音和第二谐波。只有原声部
+// 在大部分窗中同时存在且持续占优，才留在同一键上。
+export function holdsLead(
+  pcm: Float32Array,
+  from: number,
+  to: number,
+  held: number,
+  candidate: number,
+) {
+  let frames = 0,
+    heard = 0,
+    stronger = 0,
+    loudest = 0,
+    first = 0
+  const step = to - from <= 7 ? 2 : 3
+  for (let t = from + 2; t < to - 1; t += step) {
+    const start = t * 80 - 280
+    if (start < 0 || start + hann.length > pcm.length) continue
+    frames++
+    const root = amplitude(pcm, start, held)
+    const other = amplitude(pcm, start, candidate)
+    if (frames === 1) first = root
+    loudest = Math.max(loudest, other)
+    const lead = root + amplitude(pcm, start, held + 12) * 0.6
+    const alternate = other + amplitude(pcm, start, candidate + 12) * 0.6
+    if (root > 0.005 * hann.length && lead > alternate * 0.45) heard++
+    if (lead > alternate) stronger++
+  }
+  if (frames < 2) return false
+  if (heard >= frames * 0.79 && stronger >= frames * 0.62) return true
+  // 主唱收声时和声会短暂露出。若此前两条声部已同时存在，
+  // 不能在主唱减弱后才按一次和声。真正换音通常先放开原音。
+  if (to - from > 28 || from < 20) return false
+  let overlap = 0,
+    peak = 0
+  for (let t = from - 14; t <= from - 4; t += 3) {
+    const start = t * 80 - 280
+    const root = amplitude(pcm, start, held)
+    peak = Math.max(peak, root)
+    if (root > 0.012 * hann.length && amplitude(pcm, start, candidate) > root * 0.3) overlap++
+  }
+  if (peak < 0.015 * hann.length) return false
+  if (first > peak * 0.45 && loudest < peak * 0.38) return true
+  return to - from <= 17 && overlap >= 3 && first > peak * 0.25 && heard > 0
+}
+
 export function peak(pcm: Float32Array, frame: number, low: number, high: number, minShare = 0) {
   const start = frame * 80 - 280
   if (start < 0 || start + hann.length > pcm.length) return 0

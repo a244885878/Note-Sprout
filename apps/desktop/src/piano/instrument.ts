@@ -10,6 +10,8 @@ const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
 const zones = JSON.parse(atob(bank.slice(start + 8, data))) as Record<Tone, Zone[]>
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
 const attackPeaks = new WeakMap<AudioBuffer, number>()
+type PianoSample = Pick<AudioBuffer, 'getChannelData'>
+const sustainLevels = new WeakMap<PianoSample, number>()
 
 // 不同音区的钢琴录音已按平均响度归一，但锤击相对音身的峰值仍可相差一倍。
 // 仅测量采样开头，每个分区只读一次，不能直接裁剪波形。
@@ -21,6 +23,26 @@ export function hammerGain(buffer: AudioBuffer) {
   for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
   const gain = Math.min(1, 0.4 / Math.max(0.001, peak))
   attackPeaks.set(buffer, gain)
+  return gain
+}
+
+// 不同琴弦采样从音身到循环点的衰减相差十余分贝。只托住衰减过快的
+// 长音，让循环前仍保留约 10 dB 的自然回落，不能用再次触键补音量。
+export function sustainGain(buffer: PianoSample, loopStart: number) {
+  const saved = sustainLevels.get(buffer)
+  if (saved !== undefined) return saved
+  const samples = buffer.getChannelData(0)
+  const width = Math.round(0.12 * rate)
+  const loop = Math.round(loopStart * rate)
+  if (loop < 3 * width || loop > samples.length) return 1
+  function power(from: number) {
+    let sum = 0
+    for (let i = from; i < from + width; i++) sum += samples[i]! ** 2
+    return sum
+  }
+  const ratio = power(width) / Math.max(1e-6, power(loop - width))
+  const gain = Math.max(1, Math.min(2.8, Math.sqrt(ratio * 0.1)))
+  sustainLevels.set(buffer, gain)
   return gain
 }
 

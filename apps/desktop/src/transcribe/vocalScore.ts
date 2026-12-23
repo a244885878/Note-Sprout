@@ -6,6 +6,7 @@ import { vocalLine } from './vocals'
 import { centerSyllables, repeatedKeys } from './repetition'
 import { clearEchoes, settleRhythm, restorePhrases } from './rhythm'
 import { syllables } from './syllables'
+import { sustain } from './sustain'
 import type { Phrasing } from '../library/phrasing'
 import { analysisRate } from './pitch'
 import { instrumentalBars, introLine, preludeBars } from './intro'
@@ -46,7 +47,8 @@ export function sing(
     : onsets
   if (detected) layeredEntries(keys, pitch, levels, detected, voice, bpm)
   const expression: ReturnType<typeof contour>[] = []
-  const notes = keys.map((note) => {
+  const line = detected ? sustain(keys, bpm, voice, levels, pitch, detected) : keys
+  const notes = line.map((note) => {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)
     let energy = 0
@@ -107,7 +109,7 @@ export function vocalScore({
     const sounding = (j: number) => !strum || strum.slice(j, j + 4).some((n) => n > 0)
     const whole: Chord =
       sounding(0) || sounding(4)
-        ? harmonyAt(bass, harmony, downbeat * step, (start + 8) * step, last, priorKey)
+        ? harmonyAt(bass, harmony, downbeat * step, (downbeat + 8) * step, last, priorKey)
         : last
     // 旧曲库的分轨分析留下了独立贝斯的证据。混合伴奏中还包含底鼓，
     // 整小节稳定的原和弦比从混合低频重新猜测更可靠。
@@ -121,7 +123,7 @@ export function vocalScore({
     last =
       stable || !sounding(4) || patterns?.lines[i]?.fade
         ? left
-        : harmonyAt(bass, harmony, (start + 4) * step, (start + 8) * step, whole, priorKey)
+        : harmonyAt(bass, harmony, (downbeat + 4) * step, (downbeat + 8) * step, whole, priorKey)
     for (let j = 0; j < 8; j++) {
       const time = (i * 8 + j) * step
       while (head < notes.length && notes[head]!.end <= time) head++
@@ -148,6 +150,7 @@ export function vocalScore({
       pitches,
       strengths,
       strum,
+      carry: undefined as number | undefined,
       pattern: (strum ? 'loop' : undefined) as 'loop' | number[] | undefined,
       chorus,
       beatOffset: offset,
@@ -170,15 +173,25 @@ export function vocalScore({
           offset,
           roots: roots.slice(start, end),
         })
+        const hasMelody = phrase.some((line) => line.strum.some((v) => v > 0))
         for (const [i, line] of phrase.entries()) {
           const bar = bars[start + i]!
           bar.chorus = false
-          if (line.strum.some((v) => v > 0)) Object.assign(bar, line)
+          // 一旦识别出旋律，整段里的空小节也是休止，不能突然换回和弦循环。
+          if (hasMelody) Object.assign(bar, line)
         }
       }
       start = end
     }
-    phraseEndings(bars, notes, step, offset)
+    phraseEndings(
+      bars,
+      notes,
+      step,
+      offset,
+      patterns.lines.map((line) => line.fourth),
+    )
+    // 起拍偏移量不改变每个和弦占用的拍数。末音经过小节线后让它自然延续。
+    if (offset) for (const bar of bars) if (bar.pattern === 'loop') bar.carry = offset
     // 尾部空白保留原来的时长。结束在最后一个有伴奏的小节，不在静音中再添音。
     const lastBar = bars
       .slice()

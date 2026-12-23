@@ -113,4 +113,5 @@ export function compileScore(
 export type ScoreData = ReturnType<typeof compileScore> & {
   preferredOctave?: number
   precise?: boolean
+  pianoPedal?: number[]
 }
