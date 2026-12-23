@@ -307,8 +307,96 @@
   color: #746d62;
 }
 .ant-popconfirm.delete-song-confirm {
-  max-width: min(22rem, calc(100vw - 4rem));
+  width: min(max(21.5rem, 320px), calc(100vw - 4rem));
   overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.delete-song-confirm .ant-popover-arrow {
+  --antd-arrow-background-color: var(--paper);
+}
+.delete-song-confirm .delete-panel {
+  border-radius: 1.18rem;
+  padding: 1.22rem 1.4rem 1.08rem;
+  background: var(--paper);
+  font-size: max(14px, 0.9rem);
+  box-shadow:
+    0 0 0 1px #53654518,
+    0 3px 7px #3e4b3709,
+    0 12px 32px #374c3424;
+}
+.delete-song-confirm .ant-popconfirm-message {
+  display: block;
+  margin-bottom: 0.95rem;
+}
+.delete-song-confirm .ant-popconfirm-message .delete-heading {
+  font-size: 1.27em;
+  line-height: 1.4;
+  color: var(--ink);
+  font-weight: 700;
+  letter-spacing: 0.025em;
+}
+.delete-heading strong {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4em;
+  margin-top: 0.46rem;
+  font: 600 0.87em/1.48 var(--font-content);
+  color: var(--accent);
+  letter-spacing: normal;
+}
+.delete-heading strong img {
+  flex: none;
+  width: 1.04em;
+  margin-top: 0.14em;
+}
+.delete-song-confirm .ant-popconfirm-message .delete-details {
+  margin-top: 0.78rem;
+  line-height: 1.7;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.delete-song-confirm .ant-popconfirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.62rem;
+}
+.delete-song-confirm .ant-popconfirm-buttons .ant-btn {
+  margin: 0;
+  height: max(38px, 2.4rem);
+  border-radius: 0.8rem;
+  font-weight: 600;
+  font-size: inherit;
+  padding-inline: 1.06em;
+}
+.delete-song-confirm .ant-btn-text {
+  color: var(--accent);
+}
+.delete-song-confirm .ant-popconfirm-buttons .ant-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.delete-song-confirm .ant-btn-dangerous:not(:disabled) {
+  color: #9d4332;
+  background: #fff0e8;
+  border-color: #f1d2bf;
+  box-shadow: none;
+  gap: 0.45em;
+}
+@media (hover: hover) {
+  .delete-song-confirm .ant-btn-dangerous:not(:disabled):hover {
+    color: #873422;
+    background: #ffe4d5;
+    border-color: #e7b99e;
+  }
+}
+.delete-song-confirm .ant-btn-dangerous:not(:disabled):active {
+  color: #7d3021;
+  background: #ffdac8;
+}
+@media (pointer: coarse) {
+  .delete-song-confirm .ant-popconfirm-buttons .ant-btn {
+    min-height: 44px;
+  }
 }
 .original-audio {
   padding: 0.3rem 0 0 4rem;

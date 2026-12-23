@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Popconfirm, Tag, Tooltip } from 'antd'
 import {
   CheckOutlined,
@@ -7,8 +7,16 @@ import {
   SoundOutlined,
   ReadOutlined,
 } from '@ant-design/icons'
+import sprout from '@/assets/sprout.svg'
 import { originalFile } from './cache'
-import { useCollection, canRemove, lyricLabel, PreviewVolume, type Entry } from './context'
+import {
+  useCollection,
+  canRemove,
+  lyricLabel,
+  removalNote,
+  PreviewVolume,
+  type Entry,
+} from './context'
 
 function Original({ id }: { id: string }) {
   const [url, setUrl] = useState<string>()
@@ -70,14 +78,36 @@ export default function SongRow({
   choose: () => void
   edit: () => void
 }) {
-  const { song, data } = entry
+  const { song } = entry
   const { remove, ready } = useCollection()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const original = song.source === 'original'
   const label = lyricLabel(entry)
   const title = useRef<HTMLElement>(null)
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
+  const confirmId = useId()
   const [showTitle, setShowTitle] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [beside, setBeside] = useState(false)
+  useLayoutEffect(() => {
+    if (!confirmOpen) return
+    const shortScreen = window.matchMedia('(min-width: 430px) and (max-height: 580px)')
+    const reposition = () => setBeside(shortScreen.matches)
+    reposition()
+    shortScreen.addEventListener('change', reposition)
+    return () => shortScreen.removeEventListener('change', reposition)
+  }, [confirmOpen])
+
+  function toggleConfirmation(open: boolean) {
+    if (saving) return
+    setConfirmOpen(open)
+    const focused = document.activeElement
+    if (!open && (focused === document.body || focused?.closest('.delete-song-confirm'))) {
+      deleteTrigger.current?.focus({ preventScroll: true })
+    }
+  }
+
   async function deleteSong() {
     setSaving(true)
     setError('')
@@ -151,20 +181,55 @@ export default function SongRow({
         </Button>
         {canRemove(entry) && (
           <Popconfirm
-            classNames={{ root: 'delete-song-confirm' }}
-            placement="topRight"
-            title={'删除《' + song.title + '》？'}
+            classNames={{
+              root: 'delete-song-confirm',
+              container: 'delete-panel',
+              title: 'delete-heading',
+              content: 'delete-details',
+            }}
+            placement={beside ? 'left' : 'topRight'}
+            align={{ overflow: { adjustY: true, shiftY: true, shiftX: true } }}
+            getPopupContainer={(node) => node.closest<HTMLElement>('.ant-modal') ?? document.body}
+            open={confirmOpen}
+            onOpenChange={toggleConfirmation}
+            destroyOnHidden
+            icon={null}
+            title={
+              <div id={confirmId}>
+                删除这首曲子？
+                <strong>
+                  <img src={sprout} alt="" />
+                  {song.title}
+                </strong>
+              </div>
+            }
             description={
-              data
-                ? '同时删除本机缓存的曲谱、歌词和音频。原文件不受影响。'
-                : '从当前浏览器的曲库移除这首曲子，并删除已编辑的歌词。原谱文件保留，可重新导入。'
+              <div id={confirmId + '-details'}>
+                <p>{removalNote(entry)}</p>
+                <p>原文件不受影响，可重新导入。</p>
+              </div>
             }
             okText="确认删除"
             cancelText="取消"
-            okButtonProps={{ danger: true, loading: saving }}
+            cancelButtonProps={{
+              size: 'middle',
+              type: 'text',
+              autoFocus: true,
+              disabled: saving,
+              'aria-describedby': confirmId + ' ' + confirmId + '-details',
+            }}
+            okButtonProps={{
+              size: 'middle',
+              type: 'default',
+              danger: true,
+              loading: saving,
+              icon: <DeleteOutlined aria-hidden="true" />,
+              'aria-describedby': confirmId,
+            }}
             onConfirm={deleteSong}
           >
             <Button
+              ref={deleteTrigger}
               disabled={!ready || saving}
               type="text"
               className="delete-song"

@@ -99,10 +99,13 @@ export default function TonePicker({
             <div className="recommended-tone" style={{ maxHeight: space }}>
               <div className="tone-note">
                 <div>
-                  <strong>自动推荐 · {recommendation.label}</strong>
+                  <strong>
+                    <span>自动推荐</span>
+                    {recommendation.label}
+                  </strong>
                   <p>
-                    {recommendation.reason}常用音域 {recommendation.melody}
-                    。箭头只换键位，演奏音域会改变音高。
+                    {recommendation.reason}常用音域 <span>{recommendation.melody}</span>。
+                    箭头只换键位，切换八度会改变音高。
                   </p>
                 </div>
                 <Button

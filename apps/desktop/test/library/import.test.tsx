@@ -3,7 +3,13 @@ import { expect, test } from 'vitest'
 import { buildSong, legacyKey, prepare, type Definition } from '../../src/importer/definition'
 import { fromMelody } from '../../src/importer/melody'
 import { readMusic, readWords, sample } from '../../src/importer/read'
-import { canRemove, defaults, lyricLabel, restoreEntries } from '../../src/collection/context'
+import {
+  canRemove,
+  defaults,
+  lyricLabel,
+  removalNote,
+  restoreEntries,
+} from '../../src/collection/context'
 import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
 import ImportProgress from '../../src/collection/ImportProgress'
 import Guide from '../../src/score/Guide'
@@ -84,6 +90,18 @@ test('示例曲谱可导入，歌词可以同传，拒绝重复曲目和错误�
   const row = { id: 'local', song: buildSong(json), revision: 1, raw: '' }
   expect(lyricLabel(row)).toBe('无歌词')
   expect(lyricLabel({ ...row, raw: words })).toBe('有歌词')
+})
+
+test('删除提示只列出将移除的曲谱、歌词和音频', () => {
+  const row = { id: 'test', song, raw: '', revision: 1 }
+  expect(removalNote(row)).toContain('只从当前浏览器')
+  expect(removalNote({ ...row, raw: '雨' })).toContain('编辑的歌词')
+  expect(removalNote({ ...row, data: tune })).not.toMatch(/歌词|音频/)
+  const data: Definition = { ...tune, format: '音频', melody }
+  const audio = { ...row, data, song: buildSong(data) }
+  expect(removalNote(audio)).toMatch(/曲谱.*音频/)
+  expect(removalNote(audio)).not.toContain('歌词')
+  expect(removalNote({ ...audio, raw: '雨' })).toMatch(/曲谱.*歌词.*音频/)
 })
 
 test('本地谱删除后刷新不再出现，保留内置示范并允许同名重新导入', () => {

@@ -75,21 +75,57 @@
   background: var(--paper);
   border-radius: 0.95rem;
   overflow: auto;
-  box-shadow: 0 4px 24px #483d262e;
+  overscroll-behavior: contain;
+  box-shadow:
+    0 0 0 1px #273d3026,
+    0 3px 8px #23382b14,
+    0 14px 34px #23382b29;
 }
 .recommended-tone .tone-note {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 1rem;
   padding: 0.78rem 1rem;
-  background: #eff3e9;
-  color: var(--accent);
-  line-height: 1.52;
+  background: #385949;
+  color: var(--paper);
+  line-height: 1.55;
+}
+.tone-note strong {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.tone-note strong span {
+  color: #e0f2c4;
+  padding-inline-end: 0.65em;
+  margin-inline-end: 0.65em;
+  border-inline-end: 1px solid #ffffff57;
 }
 .tone-note p {
-  color: var(--muted);
-  font-size: 0.83rem;
-  margin: 0.22rem 0 0;
+  color: #f3f7ef;
+  font-size: max(13px, 0.86rem);
+  margin: 0.3rem 0 0;
+  text-wrap: pretty;
+}
+.tone-note p span {
+  white-space: nowrap;
+}
+.tone-note .ant-btn {
+  flex: none;
+  height: max(32px, 2.1rem);
+  padding-inline: 0.72em;
+  font-size: max(13px, 0.84rem);
+  font-weight: 600;
+  box-shadow: none;
+}
+.tone-note .ant-btn:disabled {
+  color: #e0e8de;
+  border-color: #ffffff52;
+  background: transparent;
+}
+.tone-note .ant-btn:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 3px;
 }
 .tone-menu.tempo-menu .recommended-tone .ant-dropdown-menu {
   width: 100%;

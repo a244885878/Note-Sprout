@@ -1,0 +1,67 @@
+import { expect, test, vi } from 'vitest'
+import { read } from '../../../../tools/converter/src/score'
+import { restoreEntries } from '../../src/collection/context'
+import { readMusic } from '../../src/importer/read'
+
+// 只替代耗时的音频分析，标签读取、转谱和曲库还原均使用实际实现。
+vi.mock('../../src/transcribe/separate', () => ({
+  separate: (_file: File, _signal: AbortSignal, options: { mode: string }) =>
+    options.mode === 'song'
+      ? { bpm: 90, sections: [{ name: '练习', bars: ['C 12345432'] }] }
+      : { bpm: 120, duration: 2, notes: [{ start: 0, end: 1, midi: 60 }] },
+}))
+
+function recording(name: string, artist = '', title = '') {
+  // 合成短 ID3v2.4 文本帧和静音 MPEG 帧，不依赖外部音频文件。
+  function frame(id: string, text: string) {
+    const content = new TextEncoder().encode(text)
+    return [...new TextEncoder().encode(id), 0, 0, 0, content.length + 1, 0, 0, 3, ...content]
+  }
+  const tags = [...(artist ? frame('TPE1', artist) : []), ...(title ? frame('TIT2', title) : [])]
+  const audio = new Uint8Array(417 * 4)
+  for (let i = 0; i < audio.length; i += 417) audio.set([0xff, 0xfb, 0x90, 0x64], i)
+  const header = new Uint8Array([73, 68, 51, 4, 0, 0, 0, 0, 0, tags.length, ...tags])
+  return new File(tags.length ? [header, audio] : [audio], name, { type: 'audio/mpeg' })
+}
+
+const signal = new AbortController().signal
+const song = { mode: 'song', progress: vi.fn(), store: vi.fn() } as const
+
+test('歌曲分轨和独奏导入优先读取内嵌歌手、曲名，转谱工具保留作者', async () => {
+  const audio = recording('别名-录音.mp3', '青叶', '窗边练习')
+  const info = { title: '窗边练习', author: '青叶' }
+  expect(await readMusic(audio, signal, song)).toMatchObject({ ...info, backing: true })
+  expect(await readMusic(audio, signal, { ...song, mode: 'solo' })).toMatchObject(info)
+  expect((await read(audio, signal, 'song', vi.fn())).draft).toMatchObject(info)
+  const hyphen = recording('雨点-现场版.mp3', '青叶', '雨点-现场版')
+  expect(await readMusic(hyphen, signal, song)).toMatchObject({
+    title: '雨点-现场版',
+    author: '青叶',
+  })
+})
+
+test('缺少标签时从文件名补全歌手，保留合作信息和艺名中的连字符', async () => {
+  const audio = recording('青叶-窗边练习 (with 小白).mp3')
+  expect(await readMusic(audio, signal, song)).toMatchObject({
+    title: '窗边练习 (with 小白)',
+    author: '青叶',
+  })
+  const partial = recording('01 - A-Lin - 雨点（现场版）.mp3', 'Unknown Artist', '雨点')
+  expect(await readMusic(partial, signal, song)).toMatchObject({
+    title: '雨点（现场版）',
+    author: 'A-Lin',
+  })
+  expect((await readMusic(recording('01 - 雨点.mp3'), signal, song)).author).toBe('')
+})
+
+test('旧版分轨曲目按标题补全未知作者，保留手填作者和原始记录', async () => {
+  const data = await readMusic(recording('雨点.mp3'), signal, song)
+  const old = { ...data, title: '青叶-雨点', author: '作者未知' }
+  const record = { id: 'old', data: old, raw: '', revision: 1 }
+  const { rows } = restoreEntries(
+    [],
+    [record, { ...record, id: 'edited', data: { ...old, author: '手填歌手' } }],
+  )
+  expect(rows.map((row) => row.song.author)).toEqual(['青叶', '手填歌手'])
+  expect(record.data.author).toBe('作者未知')
+})

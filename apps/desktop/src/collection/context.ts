@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { library, type Song } from '../library/catalog'
+import { cachedAudioAuthor } from '../importer/audioInfo'
 import { buildSong, legacyKey, legacyLyrics, type Definition } from '../importer/definition'
 import { embedded, measureWords, isInstrumental } from '../lyrics/source'
 import { parseLines } from '../lyrics/timeline'
@@ -9,6 +10,16 @@ export interface Entry extends Saved {
 }
 export const canRemove = (row: Entry) => row.song.source === 'personal'
 export const hasWords = (row: Entry) => !!row.raw || embedded(row.song)
+export function removalNote(row: Entry) {
+  if (!row.data) {
+    return row.raw ? '同时删除在此浏览器中编辑的歌词。' : '只从当前浏览器的曲库中移除。'
+  }
+  const files = ['曲谱']
+  if (hasWords(row)) files.push('歌词')
+  if (row.song.format === '音频') files.push('音频')
+  return '将清除本机缓存的' + files.join('、') + '。'
+}
+
 export function lyricLabel(row: Entry) {
   if (!hasWords(row)) return '无歌词'
   const lines = row.raw
@@ -29,6 +40,8 @@ export function restoreEntries(catalog: Entry[], records: Saved[]) {
     if (record.deleted || !record.data) continue
     try {
       const song = buildSong(record.data, record.id)
+      // 旧版音频直接用文件名做曲名。只补全显示信息，不改写曲库索引或重读音频。
+      if (song.format === '音频') song.author = cachedAudioAuthor(song.title, song.author)
       if (record.raw) parseLines(record.raw, song)
       songs.push({ ...record, song })
     } catch {

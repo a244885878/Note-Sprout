@@ -2,6 +2,7 @@ import { decodeLyrics } from '../lyrics/decode'
 import { separate, type ImportOptions } from '../transcribe/separate'
 import { audioExtensions, decodeMelody } from '../transcribe/audio'
 import { readNotation } from '../notation/read'
+import { readAudioInfo } from './audioInfo'
 import { fromMelody } from './melody'
 import { buildSong, type Definition } from './definition'
 
@@ -62,12 +63,12 @@ export async function readMusic(
     }
   }
   if (audioExtensions.includes(ext)) {
-    const result = options && (await separate(file, signal, options))
-    if (result && 'sections' in result)
-      return { title: fallback, author: '作者未知', format: 'JSON', backing: true, sheet: result }
-    const melody = result ?? (await decodeMelody(file, signal))
+    const result =
+      (options && (await separate(file, signal, options))) ?? (await decodeMelody(file, signal))
     signal.throwIfAborted()
-    return { title: fallback, author: '', format: '音频', melody: fromMelody(melody) }
+    const info = await readAudioInfo(file, signal)
+    if ('sections' in result) return { ...info, format: 'JSON', backing: true, sheet: result }
+    return { ...info, format: '音频', melody: fromMelody(result) }
   }
   throw new Error('无法识别这个文件，请选择音芽曲谱、MIDI、MusicXML 或音频。')
 }

@@ -105,7 +105,7 @@ export async function read(
       },
     })
     const draft = unpack(buildSong({ ...data, author: data.author || '作者未知' }))
-    draft.author = ''
+    draft.author = data.author
     return { draft, audio: true, backing }
   }
   const sequence = await readSequence(file)
