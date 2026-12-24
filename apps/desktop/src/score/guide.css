@@ -1,6 +1,7 @@
 /* 中间这列始终对齐琴面中心，按错、倒数、换区和松手都不移动目标键。 */
 .playing-guide {
   width: 100%;
+  container: guide / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 5.8em minmax(0, 1fr);
   gap: 0.9em;
@@ -137,6 +138,16 @@
     transform: scaleX(1);
   }
 }
+/* 换区和松手提示会同时出现。先收短提示，给右侧的切谱和播放按钮留位。 */
+.hold + .next .long-label {
+  display: none;
+}
+@container guide (width < 87em) {
+  .workspace[data-immersive='true'] .next > span > .long-label,
+  .workspace[data-immersive='true'] .hold + .next .next-name {
+    display: none;
+  }
+}
 @media (max-width: 1150px) {
   .playing-guide,
   .instruction,
@@ -148,8 +159,8 @@
     display: none;
   }
 }
-@media (max-width: 760px) {
-  .upcoming:has(.hold) .next .anticon {
+@container guide (width < 60em) {
+  .hold + .next .anticon {
     display: none;
   }
 }
@@ -160,6 +171,9 @@
 }
 
 @media (min-width: 751px) {
+  .playing-guide {
+    --key-shift: clamp(0.45em, 9vw - 4.5em, 1.3em);
+  }
   .instruction .session-label {
     position: absolute;
     width: 1px;
@@ -168,10 +182,10 @@
     clip-path: inset(50%);
   }
   .playing-guide .target:has(kbd) {
-    transform: translateX(1.3em);
+    transform: translateX(var(--key-shift));
   }
   .playing-guide .upcoming {
-    padding-left: 1.3em;
+    padding-left: var(--key-shift);
   }
 }
 @media (max-width: 1150px) {
