@@ -45,7 +45,7 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
     ? '../voice.mjs'
     : './voice.mjs'
   const url = new URL(path, location.href)
-  url.searchParams.set('v', '3')
+  url.searchParams.set('v', '4')
   return new Promise<Score | Melody>((resolve, reject) => {
     let worker = new Worker(url, { type: 'module' })
     let timer: number

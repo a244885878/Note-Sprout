@@ -26,9 +26,28 @@ export function vocalWindows({ voice, harmony, rhythm, bass }) {
   return [...selected.values()]
 }
 
+// 擦弦和明亮的管乐也有高过零率。只在已达到响度和高频门限的 20 ms
+// 窗里核对自相关。周期性强的声音不能单独作为清辅音的证据。
+function periodic(voice, start) {
+  for (let lag = 6; lag <= 48; lag++) {
+    let a = 0,
+      b = 0,
+      cross = 0
+    for (let i = start + lag; i < start + 160; i++) {
+      const x = voice[i]
+      const y = voice[i - lag]
+      a += x * x
+      b += y * y
+      cross += x * y
+    }
+    if (cross * cross > 0.25 * a * b) return true
+  }
+  return false
+}
+
 // 连弓、揉弦也可能有很高的歌唱概率。另找短暂清辅音和气口，连续的
 // 高频声只算一次。按独立声部音量设门限，不能把几乎无声的底噪算成咬字。
-export function consonants(voice, windows) {
+export function consonants(voice, windows, includePitched = false) {
   const floor = Math.max(1e-6, ...windows.map((w) => (w.lead / size) * 0.0016))
   let last = -1000,
     count = 0
@@ -44,37 +63,44 @@ export function consonants(voice, windows) {
       if (sample * prior < 0) crossings++
     }
     if (power < floor * 160 || change < power * 1.6 || crossings < 70) continue
+    if (!includePitched && periodic(voice, j)) continue
     if (j - last > 800) count++
     last = j
   }
   return count
 }
 
-export function hasSinging(windows, labels, attacks) {
+export function hasSinging(windows, labels, attacks, candidates = attacks) {
   if (windows.length < 2) return false
   // 一次弓擦声或泄漏的镲片声不足以确认有人唱。短片段仍允许少量咬字。
-  const articulated =
-    attacks >= Math.max(windows.length < 5 ? 1 : 2, Math.ceil(windows.length / 10))
+  const minimum = Math.max(windows.length < 5 ? 1 : 2, Math.ceil(windows.length / 10))
   // 分类模型不可用时只信任跨片段、相对伴奏足够突出的独立声部。
   if (!labels)
     return (
-      articulated && windows.filter((w) => w.share >= 0.12).length >= Math.min(3, windows.length)
+      attacks >= minimum &&
+      windows.filter((w) => w.share >= 0.12).length >= Math.min(3, windows.length)
     )
   let votes = 0,
     speechVotes = 0,
-    choirVotes = 0
+    choirVotes = 0,
+    clear = false
   for (let i = 0; i < windows.length; i++) {
     const { share } = windows[i]
     // 第一个输出是说话声。孤立对白、鼓声和一次高分不算整首有人演唱。
     const speech = labels[11 * i]
     let song = 0
     for (let j = 1; j < 11; j++) song = Math.max(song, labels[11 * i + j])
+    if (speech >= 0.75 || song >= 0.4) clear = true
     if (speech >= 0.33) speechVotes++
     if (Math.max(labels[11 * i + 2], labels[11 * i + 9]) > 0.28) choirVotes++
     if (song >= 0.12 || (song >= 0.043 && share >= 0.05) || (speech >= 0.3 && share >= 0.08))
       votes++
   }
   const required = Math.max(2, Math.ceil(windows.length * 0.12))
+  // 短句里咬字很少。多个片段支持且至少有一次明确的人声判断时，
+  // 允许有周期成分的候选参与计数。单独一次高分仍不足以决定分类。
+  const short = windows.length <= 8 && clear && votes >= windows.length / 2
+  const articulated = attacks >= minimum || (short && candidates >= minimum)
   return votes >= required && (articulated || speechVotes >= required || choirVotes >= required)
 }
 
@@ -157,7 +183,8 @@ export async function detectSinging(stems, ort, fft, getHannWindow, weights) {
       probability.dispose()
       patches.dispose()
     }
-    return hasSinging(windows, labels, attacks)
+    const candidates = windows.length <= 8 ? consonants(stems.voice, windows, true) : attacks
+    return hasSinging(windows, labels, attacks, candidates)
   } catch {
     return hasSinging(windows, undefined, attacks)
   } finally {

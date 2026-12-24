@@ -3,7 +3,7 @@ import * as ort from './engine/ort.wasm.min.mjs'
 import { DemucsProcessor } from './engine/processor.js'
 import { fft, getHannWindow } from './engine/fft.js'
 import { loadModel, loadRuntime } from './model.mjs'
-import { detectSinging, loadClassifier } from './pitch/singing.mjs?v=2'
+import { detectSinging, loadClassifier } from './pitch/singing.mjs?v=3'
 
 const post = (progress) => globalThis.postMessage({ progress })
 const rate = 44100
