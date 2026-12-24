@@ -298,7 +298,18 @@
 .audio-mode .ant-segmented {
   font-weight: 500;
 }
+.audio-mode .ant-alert {
+  flex: 1 0 100%;
+  align-items: center;
+  min-width: 0;
+}
 
 .collection .collection-body:has(.import-form) {
   max-height: calc(94dvh - 5rem);
+}
+@media (max-width: 380px) {
+  .audio-mode .ant-segmented .ant-segmented-item-label {
+    padding-inline: 0.4rem;
+    line-height: 36px;
+  }
 }

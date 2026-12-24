@@ -125,6 +125,7 @@ export default function App() {
                   <BandHelp
                     enabled={piano.selection.bandEnabled}
                     recorded={!!piano.selection.song.backing}
+                    instrumental={piano.selection.song.solo.instrumental}
                   />
                   <Switch
                     id="band"

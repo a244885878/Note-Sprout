@@ -196,10 +196,8 @@ export function arrange(input: unknown) {
       melody.push([pitches, velocities])
     }
   }
-  const { lyricPage, phraseSizes, practiceText, leadIn, phrasing, expression } = input as Record<
-    string,
-    unknown
-  >
+  const { lyricPage, phraseSizes, practiceText, leadIn, phrasing, expression, instrumental } =
+    input as Record<string, unknown>
   if (
     phraseSizes !== undefined &&
     (!Array.isArray(phraseSizes) ||
@@ -207,6 +205,13 @@ export function arrange(input: unknown) {
       !phraseSizes.every((size) => Number.isInteger(size) && size >= 0 && size <= 24))
   )
     throw new Error('请检查歌词节拍')
+  const scores = makeScores(
+    melody,
+    harmony,
+    bpm,
+    readPhrasing(phrasing, (melody.length * 240) / bpm),
+    expression,
+  )
   return {
     source: 'personal' as const,
     leadIn: typeof leadIn === 'number' && leadIn >= 0 && leadIn <= 900 ? leadIn : undefined,
@@ -220,13 +225,8 @@ export function arrange(input: unknown) {
     title,
     author,
     search,
-    ...makeScores(
-      melody,
-      harmony,
-      bpm,
-      readPhrasing(phrasing, (melody.length * 240) / bpm),
-      expression,
-    ),
+    ...scores,
+    solo: { ...scores.solo, ...(instrumental === true && { instrumental: true }) },
   }
 }
 

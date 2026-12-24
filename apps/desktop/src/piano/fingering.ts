@@ -31,6 +31,7 @@ export function transpose(score: ScoreData, register: number) {
     score.phrasing?.map(([a, b, m, v]) => [a, b, m + shift, v]),
     score.demo?.map((n) => n.expression),
   )
+  if (score.instrumental) shifted.instrumental = true
   if (score.pianoPedal) shifted.pianoPedal = score.pianoPedal
   return shifted
 }

@@ -1,3 +1,4 @@
+import { audioStage } from '../importer/audioModes'
 import { Button, Progress, Spin, Tooltip } from 'antd'
 
 interface Props {
@@ -7,14 +8,7 @@ interface Props {
 }
 
 export default function ImportProgress({ file, progress, cancel }: Props) {
-  const stage =
-    progress === undefined
-      ? '正在本机读取文件'
-      : progress < 14
-        ? '正在加载分轨模型'
-        : progress < 97
-          ? '正在分离人声与伴奏'
-          : '正在识别音符与和弦'
+  const stage = progress === undefined ? '正在本机读取文件' : audioStage(progress)
   return (
     <div className="analyzing">
       <Spin aria-hidden="true" />

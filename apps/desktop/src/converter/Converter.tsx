@@ -1,3 +1,4 @@
+import { audioModes as modes, audioStage, audioTip } from '../importer/audioModes'
 import { useRef, useState } from 'react'
 import { Button, Modal, Select, Progress } from 'antd'
 import { FolderOpenOutlined, FileOutlined } from '@ant-design/icons'
@@ -8,17 +9,6 @@ import { offline } from '../../../../tools/converter/src/save'
 import Editor from './Editor'
 
 type Mode = Parameters<typeof read>[2]
-const modes: { label: string; value: Mode }[] = [
-  { label: '自动', value: 'auto' },
-  { label: '歌曲分轨', value: 'song' },
-  { label: '独奏 / 哼唱', value: 'solo' },
-]
-const tips = {
-  auto: '自动模式下，清晰的单旋律可跳过分轨。首次分轨需加载约 186 MB。',
-  song: '分离人声与伴奏，再识别人声旋律。首次分轨需加载约 186 MB。',
-  solo: '直接识别单旋律，跳过分轨。适合清唱、哼唱和独奏。',
-}
-
 export default function Converter() {
   const [mode, setMode] = useState<Mode>(offline ? 'solo' : 'auto')
   const [item, setItem] = useState<{ file: File; input: Input; id: number }>()
@@ -64,13 +54,7 @@ export default function Converter() {
       const input = await read(file, token.signal, next, (value) => {
         if (token.signal.aborted) return
         setPercent(value)
-        setStatus(
-          value < 14
-            ? '正在加载分轨模型…'
-            : value < 97
-              ? '正在本机分离人声与伴奏，可能需要几分钟'
-              : '正在识别音符与和弦…',
-        )
+        setStatus(audioStage(value) + '…')
       })
       token.signal.throwIfAborted()
       setMode(next)
@@ -174,8 +158,8 @@ export default function Converter() {
         </div>
         <p id="modeTip" className="sub">
           {offline
-            ? '离线版适合独奏和哼唱。要分离人声与伴奏，请从音芽网页打开转谱工具。'
-            : tips[mode]}
+            ? '离线版适合独奏和哼唱。要分离人声或主奏，请从音芽网页打开转谱工具。'
+            : audioTip(mode)}
         </p>
       </section>
       <p id="status" role="status" data-error={error}>

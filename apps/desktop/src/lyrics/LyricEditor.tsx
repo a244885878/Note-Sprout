@@ -116,7 +116,7 @@ export default function LyricEditor({ song, raw, aligned, save, close, measure }
     >
       <div className="lyric-tools">
         <ImportLyrics disabled={loading} onFile={load} />
-        {song.localId && song.backing && !bars && (
+        {song.localId && song.backing && !song.solo.instrumental && !bars && (
           <AlignLyrics
             ref={alignment}
             source={{ id: song.localId }}
@@ -149,7 +149,7 @@ export default function LyricEditor({ song, raw, aligned, save, close, measure }
       <p className="lyric-help" id="lyric-help">
         {bars
           ? '每行对应一小节，保留空行可以让后面的歌词留在原位。'
-          : song.backing
+          : song.backing && !song.solo.instrumental
             ? hasTiming && initial === text
               ? '已按人声对齐。这里保留原文，取消自动对齐并保存可改用估算时间。'
               : '支持逐字 LRC。中文纯文本每行一句，无法对齐时按唱句估算。'

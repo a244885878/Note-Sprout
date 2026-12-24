@@ -1,0 +1,99 @@
+import { expect, test } from 'vitest'
+import { pack, unpack } from '../../../../tools/converter/src/score'
+import { buildSong } from '../../src/importer/definition'
+import { recommendScore } from '../../src/piano/recommendation'
+import { principal, isolatedInstrument, instrumentalTempo } from '../../src/transcribe/principal'
+import { instrumentalScore } from '../../src/transcribe/vocalScore'
+
+function evidence() {
+  // 模拟两种模型各自时间轴上的置信度，不依赖真实歌曲或下载模型。
+  const pcm = new Float32Array(16000).fill(0.05)
+  const detected = Float32Array.from({ length: 250 }, (_, i) => (i % 2 ? 0.97 : 60))
+  const frames = 172
+  const key = 60 - 21
+  const map = new Uint8Array(2 * frames * 88)
+  for (let i = 0; i < frames; i++) map[i * 88 + key] = 233
+  const hit = (frame: number, strength: number) => {
+    map[88 * (frames + frame) + key] = strength
+  }
+  return { pcm, detected, map, hit }
+}
+
+test('持续音不因瞬时八度抖动、弱起音峰而断开，两种模型的时间轴分别换算', () => {
+  const { pcm, detected, map, hit } = evidence()
+  detected[80] = 72
+  hit(43, 122)
+  const result = principal(pcm, map, detected)
+  expect(result.distinct).toBe(true)
+  expect(result.notes).toHaveLength(1)
+  expect(result.notes[0]?.midi).toBe(60)
+  expect(result.notes[0]?.end).toBeCloseTo(2, 2)
+  hit(86, 231)
+  const replay = principal(pcm, map, detected)
+  expect(replay.notes).toHaveLength(2)
+  expect(replay.notes[1]?.start).toBeCloseTo(1, 1)
+  expect(replay.notes[0]?.end).toBe(replay.notes[1]?.start)
+})
+
+test('保留真实的休止，只有多音证据时不自动认定为清晰主奏', () => {
+  const { pcm, detected, map } = evidence()
+  pcm.fill(0, 6400, 9600)
+  detected.fill(0, 100, 150)
+  map.fill(0, 69 * 88, 103 * 88)
+  const { notes } = principal(pcm, map, detected)
+  expect(notes).toHaveLength(2)
+  expect(notes[0]?.end).toBeCloseTo(0.8, 1)
+  expect(notes[1]?.start).toBeCloseTo(1.2, 1)
+  expect(principal(pcm, map, detected.fill(0)).distinct).toBe(false)
+  expect(principal(pcm, map.fill(0), detected).notes).toEqual([])
+})
+
+test('单旋律跳过乐队录音，有独立低音或持续第二声部时保留乐队', () => {
+  const { pcm, map } = evidence()
+  const silence = new Float32Array(pcm.length)
+  expect(isolatedInstrument(pcm, silence, silence, map)).toBe(true)
+  expect(isolatedInstrument(pcm, silence, pcm, map)).toBe(false)
+  for (let i = 0; i < map.length / 2; i += 88) map[i + 12] = 200
+  expect(isolatedInstrument(pcm, silence, silence, map)).toBe(false)
+})
+
+test('合奏没有鼓时，不把鼓轨中很弱的周期噪声当速度', () => {
+  const pcm = new Float32Array(80000)
+  const drums = new Float32Array(pcm.length)
+  for (let frame = 0; frame < pcm.length; frame += 4000) pcm.fill(0.1, frame, frame + 80)
+  for (let frame = 0; frame < drums.length; frame += 6000) drums.fill(0.0001, frame, frame + 80)
+  expect(instrumentalTempo(pcm, drums, [])).toBe(120)
+  expect(
+    instrumentalTempo(
+      pcm,
+      drums.map((sample) => sample * 1000),
+      [],
+    ),
+  ).toBe(80)
+})
+
+test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人声旧谱升级', () => {
+  const samples = new Float32Array(32000)
+  const stems = { bass: samples, rhythm: samples, harmony: samples, voice: samples }
+  const sheet = instrumentalScore(stems, 120, [
+    { start: 0.082, end: 0.91, midi: 60, velocity: 58 },
+    { start: 1.24, end: 3.54, midi: 60, velocity: 75 },
+  ])
+  const song = buildSong({
+    format: 'JSON',
+    sheet,
+    title: '器乐测试',
+    author: '本地',
+    backing: true,
+  })
+  expect(song.legacyVoice).toBe(false)
+  expect(song.solo.instrumental).toBe(true)
+  expect(recommendScore(song.solo).reason).not.toContain('人声')
+  const saved = pack(unpack(song))
+  expect(saved.instrumental).toBe(true)
+  expect(saved.phrasing).toEqual([
+    [82, 910, 60, 58],
+    [1240, 3540, 60, 75],
+  ])
+  expect(saved.expression).toBeUndefined()
+})

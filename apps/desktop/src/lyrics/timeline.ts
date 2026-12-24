@@ -13,6 +13,7 @@ export function checkedAlignment(song: Song, raw: string, aligned?: string) {
   if (
     !raw ||
     !song.backing ||
+    song.solo.instrumental ||
     !aligned ||
     typeof aligned !== 'string' ||
     /[[\]<>]/.test(raw) ||

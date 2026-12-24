@@ -49,10 +49,10 @@ export function pitchAt(pcm: Float32Array, start: number, vocal = false) {
 
 // 自动模式只对单音证据充分的录音省去分轨。分散取样，避免用一段独奏前奏代表整首歌。
 export function clearSolo(left: Float32Array, right: Float32Array, rate: number) {
-  const samples = 128
   const step = rate / analysisRate
   const length = Math.ceil(frame * step)
-  if (left.length < samples * length || left.length !== right.length) return false
+  const samples = Math.min(128, Math.floor(left.length / length))
+  if (samples < 32 || left.length !== right.length) return false
   const pcm = new Float32Array(frame)
   const keys = new Set<number>()
   let active = 0,

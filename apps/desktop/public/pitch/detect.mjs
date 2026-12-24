@@ -13,7 +13,7 @@ async function read(path) {
 }
 
 // 复用分轨的本地 WASM。新导入和从伴奏还原的旧曲都从同一 8 kHz 采样原点开始。
-export async function estimate(pcm, deadline = Infinity) {
+export async function estimate(pcm, deadline = Infinity, instrumental = false) {
   ort.env.wasm.numThreads = 1
   ort.env.wasm.wasmPaths = new URL('../engine/', import.meta.url).href
   const [model, runtime] = await Promise.all([
@@ -40,8 +40,8 @@ export async function estimate(pcm, deadline = Infinity) {
       }
       const { pitch, confidence } = await session.run({
         audio: new ort.Tensor('float32', samples, [1, samples.length]),
-        fmin: scalar(70),
-        fmax: scalar(860),
+        fmin: scalar(instrumental ? 50 : 70),
+        fmax: scalar(instrumental ? 1350 : 860),
       })
       for (let i = start; i < end; i++) {
         const hz = pitch.data[i - left]

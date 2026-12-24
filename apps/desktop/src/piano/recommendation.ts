@@ -99,7 +99,7 @@ export function recommendScore(score: ScoreData, chords = false) {
   return recommend(
     register ? notes.map((n) => ({ ...n, midi: n.midi + register * 12 })) : notes,
     chords,
-    !!score.demo,
+    !!score.demo && !score.instrumental,
     register,
   )
 }

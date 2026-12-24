@@ -1,12 +1,18 @@
-import { draft, vocalScore, type Stems } from './vocalScore'
+import { draft, vocalScore, instrumentalScore, type Stems } from './vocalScore'
+import { principal, isolatedInstrument, instrumentalTempo, type Played } from './principal'
+import { analysisRate } from './pitch'
+import { estimateTempo } from './tempo'
 import { preludeBars } from './intro'
 import { verificationRanges, type Span } from './keyEvidence'
 import { analysisVersion } from './version'
 
-type Input = Stems & { detector: string }
+type Input = Stems & {
+  detector: string
+  backing?: { bed: Int16Array; wav: ArrayBuffer; auto: boolean }
+}
 
 type Detector = {
-  estimate: (pcm: Float32Array, deadline: number) => Promise<Float32Array>
+  estimate: (pcm: Float32Array, deadline: number, instrumental?: boolean) => Promise<Float32Array>
   verifyKeys: (
     voice: Float32Array,
     harmony: Float32Array,
@@ -14,6 +20,47 @@ type Detector = {
     instrumental: Span[],
     deadline: number,
   ) => Promise<Pick<Stems, 'voiceModel' | 'harmonyModel'>>
+}
+
+type Isolation = {
+  focus: (pcm: Float32Array, stereo: Int16Array) => Float32Array
+  subtractLead: (
+    wav: ArrayBuffer,
+    stereo: Int16Array,
+    notes: Played[],
+    flexible: boolean,
+  ) => ArrayBuffer
+}
+
+async function instrument(data: Input, backing: NonNullable<Input['backing']>, source: string) {
+  const { bed, wav, auto } = backing
+  const { voice, harmony, rhythm, bass } = data
+  const pcm = harmony.map((sample, index) => sample + voice[index]!)
+  const path = new URL('instrumental.mjs?v=1', source).href
+  const detector: Detector = await import(/* @vite-ignore */ source)
+  const isolation: Isolation = await import(/* @vite-ignore */ path)
+  const focus = isolation.focus(pcm, bed)
+  // 先从较清楚的声像追踪连续基频，复音键位则在完整声部上判断。
+  // 全曲主奏依赖完整结果，不能用只分析到一半的窗口生成剩余部分。
+  const detected = await detector.estimate(focus, Infinity, true)
+  globalThis.postMessage({ progress: 98 })
+  const seconds = pcm.length / analysisRate
+  const { harmonyModel } = await detector.verifyKeys(voice, pcm, [], [[0, seconds]], Infinity)
+  if (!harmonyModel) throw new Error('主奏识别资源不可用')
+  const { notes, distinct, flexible } = principal(focus, harmonyModel, detected)
+  if (notes.length < 2 || (auto && !distinct)) {
+    globalThis.postMessage({ error: 'uncertain' })
+    return
+  }
+  if (isolatedInstrument(pcm, rhythm, bass, harmonyModel)) {
+    globalThis.postMessage({ melody: { notes, duration: seconds, bpm: estimateTempo(notes) } })
+    return
+  }
+  globalThis.postMessage({ progress: 99 })
+  const bpm = instrumentalTempo(pcm, rhythm, notes)
+  const audio = isolation.subtractLead(wav, bed, notes, flexible)
+  const sheet = instrumentalScore(data, bpm, notes)
+  globalThis.postMessage({ sheet, wav: audio }, { transfer: [audio] })
 }
 
 async function optional<T>(fn: () => Promise<T>, ms: number) {
@@ -39,6 +86,10 @@ globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
     // 等待预算，慢设备或缺少某个模型时仍保留已完成的分轨和谱面。
     const deadline = performance.now() + 20000
     const source = data.detector + '?v=' + analysisVersion
+    if (data.backing) {
+      await instrument(data, data.backing, source)
+      return
+    }
     const result = await optional(async () => {
       const detector: Detector = await import(/* @vite-ignore */ source)
       return { detector, detected: await detector.estimate(data.voice, deadline) }
@@ -60,6 +111,6 @@ globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
     }
     globalThis.postMessage({ sheet: vocalScore(data, take) })
   } catch {
-    globalThis.postMessage({ error: true })
+    globalThis.postMessage({ error: data.backing ? 'model' : 'voice' })
   }
 }

@@ -1,3 +1,4 @@
+import type { ImportOptions } from '../../../apps/desktop/src/transcribe/separate'
 import type { Expression } from '../../../apps/desktop/src/library/expression'
 import type { Phrasing } from '../../../apps/desktop/src/library/phrasing'
 import { arrange, type Chord } from '../../../apps/desktop/src/library/arrangement'
@@ -30,6 +31,7 @@ export type Draft = {
   author: string
   bpm: number
   bars: Measure[]
+  instrumental?: boolean
   phrasing?: Phrasing
   expression?: (Expression | null)[]
   leadIn: number
@@ -66,6 +68,7 @@ export function unpack(song: Song): Draft {
     title: song.title,
     author: song.author,
     bpm: song.solo.bpm,
+    ...(song.solo.instrumental ? { instrumental: true } : {}),
     phrasing: song.solo.phrasing,
     expression: song.solo.demo?.some((n) => n.expression)
       ? song.solo.demo.map((n) => n.expression ?? null)
@@ -91,7 +94,7 @@ export function convert(track: Transcription, title: string, author = '') {
 export async function read(
   file: File,
   signal: AbortSignal,
-  mode: 'auto' | 'solo' | 'song',
+  mode: ImportOptions['mode'],
   progress: (value: number) => void,
 ): Promise<Input> {
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()

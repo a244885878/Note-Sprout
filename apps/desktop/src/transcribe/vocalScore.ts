@@ -8,6 +8,7 @@ import { centerSyllables, repeatedKeys } from './repetition'
 import { alignAttacks, clearEchoes, settleRhythm, restorePhrases } from './rhythm'
 import { syllables } from './syllables'
 import { sustain } from './sustain'
+import type { Played } from './principal'
 import type { Phrasing } from '../library/phrasing'
 import { analysisRate } from './pitch'
 import { instrumentalBars, introLine, preludeBars } from './intro'
@@ -88,7 +89,7 @@ function render(
   return { notes, phrasing, expression }
 }
 export function vocalScore(stems: Stems, take = draft(stems)) {
-  const { voice, rhythm, bass, harmony, detected, voiceModel, isolatedChords } = stems
+  const { voice, rhythm, bass, harmony, detected, voiceModel } = stems
   const { bpm } = take
   const step = 30 / bpm
   const count = Math.ceil(voice.length / analysisRate / (8 * step))
@@ -105,11 +106,51 @@ export function vocalScore(stems: Stems, take = draft(stems)) {
       expression[i]!.backingDb = level(n.start)
     })
   }
+  return {
+    bpm,
+    sections: scoreSections(stems, bpm, notes, patterns, false),
+    phrasing,
+    expression,
+    // 只有模型确实运行后才记为新版。网络中断时保留可演奏的基础谱，日后可再分析。
+    vocalAnalysis: detected ? analysisVersion : 'periodic',
+  }
+}
+
+// 器乐主奏保留检测出的原始毫秒位置和力度。没有人声曲线，不经过元音、滑音
+// 和换气处理。和声及可弹奏的伴奏谱仍使用分出的低音、和弦与鼓点。
+export function instrumentalScore(stems: Stems, bpm: number, notes: Played[]) {
+  const step = 30 / bpm
+  const count = Math.ceil(stems.harmony.length / analysisRate / (8 * step))
+  const patterns = pickingPattern(stems.bass, stems.harmony, step, count)
+  const phrasing: Phrasing = notes.map((n) => [
+    Math.round(n.start * 1000),
+    Math.round(n.end * 1000),
+    n.midi,
+    n.velocity,
+  ])
+  return {
+    bpm,
+    sections: scoreSections(stems, bpm, notes, patterns, true),
+    phrasing,
+    instrumental: true as const,
+  }
+}
+
+function scoreSections(
+  stems: Stems,
+  bpm: number,
+  notes: Played[],
+  patterns: ReturnType<typeof pickingPattern>,
+  instrumental: boolean,
+) {
+  const { voice, bass, harmony, isolatedChords } = stems
+  const step = 30 / bpm
+  const count = Math.ceil(voice.length / analysisRate / (8 * step))
   const bars = []
   const roots: number[] = []
   const offset = patterns?.offset ?? 0
   const priorKey = tonalPrior(notes)
-  const opening = patterns ? preludeBars(voice, notes, step) : 0
+  const opening = patterns && !instrumental ? preludeBars(voice, notes, step) : 0
   let prior: (typeof notes)[number] | undefined,
     last: Chord = 'C',
     head = 0
@@ -181,12 +222,14 @@ export function vocalScore(stems: Stems, take = draft(stems)) {
       symbol: left === last ? left : left + '/' + last,
     })
   }
-  const labels = instrumentalBars(
-    voice,
-    step,
-    bars.map((b) => b.symbol),
-    opening,
-  )
+  const labels = instrumental
+    ? Array<string>(count).fill('')
+    : instrumentalBars(
+        voice,
+        step,
+        bars.map((b) => b.symbol),
+        opening,
+      )
   if (patterns) {
     for (let start = 0; start < count;) {
       let end = start + 1
@@ -255,12 +298,5 @@ export function vocalScore(stems: Stems, take = draft(stems)) {
     })
     start = end
   }
-  // 只有模型确实运行后才记为新版。网络中断时保留可演奏的基础谱，日后可再分析。
-  return {
-    bpm,
-    sections,
-    phrasing,
-    expression,
-    vocalAnalysis: detected ? analysisVersion : 'periodic',
-  }
+  return sections
 }

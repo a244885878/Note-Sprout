@@ -1,3 +1,5 @@
+import { audioModes, audioTip, type AudioMode } from '../importer/audioModes'
+import { SeparationError } from '../transcribe/separate'
 import { recommendScore } from '../piano/recommendation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Tag, Segmented, Tooltip } from 'antd'
@@ -46,11 +48,12 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     audioLyrics?: string[]
   }>()
   const [progress, setProgress] = useState<number>()
-  const [mode, setMode] = useState<'auto' | 'solo' | 'song'>('auto')
+  const [mode, setMode] = useState<AudioMode>('auto')
   const [title, setTitle] = useState('')
   const [author, setAuthor] = useState('')
   const [raw, setRaw] = useState<string>()
   const [error, setError] = useState('')
+  const [retry, setRetry] = useState<File[]>()
   const [reading, setReading] = useState<File>()
   const loading = !!reading
   const [drag, setDrag] = useState(false)
@@ -70,6 +73,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
   }
   async function read(files: File[]) {
     if (!files.length || busy || loading) return
+    setRetry(undefined)
     const tunes = files.filter((file) => !isLyric(file))
     const words = files.filter(isLyric)
     if (tunes.length > 1 || words.length > 1) {
@@ -109,12 +113,14 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         if (!request.signal.aborted) setRaw(content)
       }
     } catch (reason) {
-      if (!request.signal.aborted)
+      if (!request.signal.aborted) {
+        if (reason instanceof SeparationError) setRetry(files)
         setError(
           reason instanceof Error && !(reason instanceof DOMException)
             ? reason.message
             : '无法读取文件，请检查文件后重试。',
         )
+      }
     } finally {
       if (!request.signal.aborted) setReading(undefined)
     }
@@ -221,22 +227,25 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
       {!item && !loading && (
         <div className="audio-mode">
           <span>音频识别</span>
-          <Segmented<'auto' | 'song' | 'solo'>
+          <Segmented<AudioMode>
             aria-label="音频识别"
             value={mode}
             onChange={setMode}
-            options={[
-              { label: '自动', value: 'auto' },
-              { label: '歌曲分轨', value: 'song' },
-              { label: '独奏 / 哼唱', value: 'solo' },
-            ]}
+            options={audioModes}
           />
-          <small>
-            {mode === 'solo'
-              ? '快速识别单旋律，不分轨。'
-              : (mode === 'auto' ? '清晰的单旋律可跳过分轨。' : '分离人声与伴奏。') +
-                '首次分轨需加载约 186 MB。'}
-          </small>
+          <small>{audioTip(mode)}</small>
+          {error && retry && (
+            <Alert
+              type="error"
+              title={error}
+              showIcon
+              action={
+                <Button size="small" onClick={() => void read(retry)}>
+                  重新识别
+                </Button>
+              }
+            />
+          )}
         </div>
       )}
       {!item && !loading && (
@@ -274,7 +283,9 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           )}
           {item.backing && (
             <p className="draft-note">
-              已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。
+              {item.preview.solo.instrumental
+                ? '已提取器乐主奏。开启乐队时由你弹主奏，原曲中的其他乐器为你伴奏。同音区可能留有主奏原声。'
+                : '已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。'}
             </p>
           )}
           {item.data.format !== 'JSON' && (
@@ -346,7 +357,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
               : '选填 · 推荐带时间标记的 LRC'}
           </small>
         </label>
-        {item?.backing && (
+        {item?.backing && !item.preview.solo.instrumental && (
           <AlignLyrics
             ref={alignment}
             key={item.file.name + item.file.lastModified}
@@ -371,7 +382,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
         rows={item ? 8 : 5}
         placeholder="每行一句，或粘贴带时间标记的 LRC 歌词"
       />
-      {error && <Alert type="error" title={error} showIcon />}
+      {error && !retry && <Alert type="error" title={error} showIcon />}
       <div className="import-actions">
         <small>文件仅保存在本机，请使用有权用于学习的曲目。</small>
         <Button disabled={busy} onClick={back}>

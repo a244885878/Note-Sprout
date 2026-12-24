@@ -163,8 +163,10 @@ test('跨八度转换保留钢琴两端的真实音高', () => {
 test.each([
   [undefined, '正在本机读取文件'],
   [0, '正在加载分轨模型'],
-  [27, '正在分离人声与伴奏'],
+  [27, '正在本机分离声部'],
   [97, '正在识别音符与和弦'],
+  [98, '正在核对主奏音高'],
+  [99, '正在保留其他乐器伴奏'],
 ] as const)('导入阶段 %s 显示真实进度并保留取消入口', (progress, stage) => {
   const file = new File(['test'], '合奏.wav')
   const html = renderToStaticMarkup(

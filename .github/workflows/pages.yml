@@ -48,6 +48,7 @@ jobs:
         run: |
           for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
             pitch/detect.mjs pitch/swift-f0-*.onnx pitch/basic-pitch-*.onnx \
+            pitch/singing.mjs pitch/instrumental.mjs pitch/yamnet-v1-int8.onnx pitch/YAMNet-LICENSE.txt \
             pitch/LICENSE.txt pitch/Basic-Pitch-LICENSE.txt FluidR3-LICENSE.txt Folk-LICENSE.txt \
             alignment/mandarin.mjs alignment/features.mjs \
             engine/ort-wasm-simd-threaded.wasm engine/mandarin-tokens.txt \

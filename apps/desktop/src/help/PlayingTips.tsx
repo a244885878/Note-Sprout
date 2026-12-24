@@ -16,9 +16,9 @@ const examples = [
   { label: '同时按', keys: ['Q', '3', 'T'], result: 'C 小三和弦', together: true },
 ]
 
-type BandProps = { enabled: boolean; recorded: boolean }
+type BandProps = { enabled: boolean; recorded: boolean; instrumental?: boolean }
 
-export function BandTip({ enabled, recorded }: BandProps) {
+export function BandTip({ enabled, recorded, instrumental }: BandProps) {
   return (
     <div className="band-help">
       <h2>
@@ -34,7 +34,9 @@ export function BandTip({ enabled, recorded }: BandProps) {
             <p>
               {on
                 ? recorded
-                  ? '你弹人声旋律，伴奏来自原曲分轨。'
+                  ? instrumental
+                    ? '你弹主奏，原录音中其他乐器为你伴奏。'
+                    : '你弹人声旋律，伴奏来自原曲分轨。'
                   : '你弹旋律，乐队负责节奏与和声。'
                 : '你边弹和弦边唱，乐队不再伴奏。'}
             </p>
@@ -46,7 +48,7 @@ export function BandTip({ enabled, recorded }: BandProps) {
   )
 }
 
-export function BandHelp({ enabled, recorded }: BandProps) {
+export function BandHelp({ enabled, recorded, instrumental }: BandProps) {
   const [open, setOpen] = useState(false)
   return (
     <Popover
@@ -54,7 +56,7 @@ export function BandHelp({ enabled, recorded }: BandProps) {
       classNames={{ root: 'playing-tip', container: 'tip-panel' }}
       open={open}
       onOpenChange={setOpen}
-      content={<BandTip enabled={enabled} recorded={recorded} />}
+      content={<BandTip enabled={enabled} recorded={recorded} instrumental={instrumental} />}
     >
       <Button
         type="text"

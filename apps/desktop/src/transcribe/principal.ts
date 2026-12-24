@@ -1,0 +1,262 @@
+import { analysisRate, type Onset } from './pitch'
+import { pulse } from './pulse'
+import { estimateTempo } from './tempo'
+
+export type Played = Onset & { velocity: number }
+const hop = 256 / 22050
+const keys = 88
+const gap = keys
+const states = gap + 1
+
+// 比较瞬时音高与多音检测。分析帧都从原录音零点换算，不能把
+// 16 ms 的基频和 11.61 ms 的琴键概率按相同帧号相加。
+function tracked(pcm: Float32Array, map: Uint8Array, detected: Float32Array) {
+  const length = map.length / 2 / keys
+  const links = new Uint8Array(length * states)
+  let cost = new Float64Array(states).fill(-5),
+    next = new Float64Array(states)
+  const rms = new Float32Array(length)
+  for (let t = 0; t < length; t++) {
+    const a = Math.round(t * hop * analysisRate)
+    let level = 0
+    for (let j = Math.max(0, a - 96); j < Math.min(a + 96, pcm.length); j++) level += pcm[j]! ** 2
+    rms[t] = Math.sqrt(level / 192)
+  }
+  const typical = rms.slice().sort()[Math.floor(length * 0.77)] ?? 0.04
+  let sliding = 0,
+    stable = 0
+  for (let i = 0; i < detected.length; i += 2)
+    if (detected[i + 1]! > 0.65) {
+      stable++
+      if (Math.abs(detected[i]! - Math.round(detected[i]!)) > 0.2) sliding++
+    }
+  const flexible = sliding > 0.23 * stable
+  let sounding = 0,
+    clear = 0
+  // 用动态规划跟踪一条连续的主线，另设休止状态。起音、转音和
+  // 持续的代价不同；有明显滑音的声部经过半音时尤其不应反复按键。
+  cost[gap] = 0
+  for (let t = 0; t < length; t++) {
+    const at = t * keys
+    const model = 2 * Math.round((t * hop) / 0.016)
+    const midi = detected[model] ?? 0
+    const q = Math.min(1, Math.max(0, ((detected[model + 1] ?? 0) - 0.2) * 1.35))
+    let high = 0,
+      winner = 0
+    for (let k = 0; k < keys; k++) {
+      if (cost[k]! > cost[winner]!) winner = k
+      if (map[at + k]! > high) high = map[at + k]!
+    }
+    const offset = states * t
+    const silent = cost[gap]! >= cost[winner]! - 1.6 ? gap : winner
+    links[offset + gap] = silent
+    next[gap] = cost[silent]! - (silent === gap ? 0 : 1.6)
+    const level = Math.min(1.3, rms[t]! / Math.max(typical, 0.001))
+    if (level > 0.26) {
+      sounding++
+      if (q > 0.52) clear++
+    }
+    for (let k = 0; k < keys; k++) {
+      const a = map[at + k]! / 255
+      const delta = Math.abs(k + 21 - midi)
+      const same = delta < 1.6 ? Math.exp(-(flexible ? 0.72 : 1.3) * delta * delta) : 0
+      if (a < 0.18 && same * q < 0.22) {
+        next[k] = next[gap]! - 11
+        links[offset + k] = gap
+        continue
+      }
+      const hint = at + k + map.length / 2
+      let peak = 0
+      for (let i = -Math.min(4, t); i < 3; i++) peak = Math.max(peak, map[hint + keys * i] ?? 0)
+      const attack = Math.max(0, peak / 255 - 0.46) * 5.6
+      const bass = Math.min(0.36, Math.max(0, 50 - k - 21) * 0.023)
+      const observation =
+        (flexible ? 0.8 : 1.37) * (a - 0.614) +
+        q * (1.77 * same - 0.53) +
+        0.3 * (a - high / 255) +
+        0.44 * (level - 0.5) -
+        bass -
+        0.04
+      let prev = k,
+        value = cost[k]!
+      const start = cost[gap]! - (flexible ? 7 : 4.7) + attack
+      if (start > value) {
+        value = start
+        prev = gap
+      }
+      if (cost[winner]! - 5 + attack > value) {
+        for (let j = 0; j < keys; j++) {
+          const dist = Math.abs(k - j)
+          const prior =
+            cost[j]! -
+            5.6 -
+            (dist === 1 && flexible ? 6.8 : 0) -
+            Math.min(3.6, Math.max(0, dist - 3) * 0.37) +
+            attack
+          if (prior > value) {
+            value = prior
+            prev = j
+          }
+        }
+      }
+      next[k] = value + observation
+      links[offset + k] = prev
+    }
+    const tmp = cost
+    cost = next
+    next = tmp
+  }
+  let key = cost.indexOf(Math.max(...cost))
+  const line = new Uint8Array(length)
+  for (let t = length - 1; t >= 0; t--) {
+    line[t] = key
+    key = links[t * states + key]!
+  }
+  return { line, rms, typical, flexible, distinct: clear >= sounding * 0.34 && clear * hop > 0.44 }
+}
+// 连奏中逐帧认出的同音只需落一次键。再次出现起音峰并伴随
+// 响度或音高概率恢复，才拆成两次。保留真实休止和谱面毫秒精度。
+export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32Array) {
+  const { line, rms, typical, flexible, distinct } = tracked(pcm, map, detected)
+  const notes: Played[] = []
+  const read = (t: number, k: number) => map[(t + line.length) * keys + k]! / 255
+  for (let a = 0; a < line.length;) {
+    const k = line[a]!
+    let b = a + 1
+    while (b < line.length && line[b] === k) b++
+    if (k !== gap && b - a >= (flexible ? 7 : 5)) {
+      let best = a
+      for (let t = Math.max(0, a - (flexible ? 10 : 5)); t < Math.min(a + 5, b); t++)
+        if (read(t, k) > read(best, k)) best = t
+      // 连弓和气声在基频唱稳前已经起音，取起音峰前两帧。
+      // 拨弦、击弦仍跟随清晰的瞬态，不统一提前整首。
+      const peak = read(best, k) > 0.42
+      const boundary = peak ? best : a
+      let first = Math.max(0, boundary + (flexible ? -2 : peak ? 1 : 0))
+      const put = (last: number) => {
+        if (last - first < 5) return
+        const start = first * hop,
+          end = Math.min(last * hop, pcm.length / analysisRate)
+        if (end - start < 0.03) return
+        const prior = notes.at(-1)
+        if (prior && prior.end > start) {
+          if (start - prior.start < 0.04) return
+          prior.end = start
+        }
+        let top = 0
+        for (let f = first; f < Math.min(last, first + 15); f++) top = Math.max(top, rms[f]!)
+        const velocity = Math.round(
+          39 + Math.min(59, 33 * Math.sqrt(top / Math.max(0.001, typical))),
+        )
+        notes.push({ midi: k + 21, start, end, velocity })
+        first = last
+      }
+      for (let t = first + 9; t < b - 5; t++) {
+        const attack = read(t, k)
+        if (
+          attack < (flexible ? 0.55 : 0.36) ||
+          read(t - 1, k) >= attack ||
+          read(t + 1, k) > attack
+        )
+          continue
+        const before = map[(t - 5) * keys + k]! / 255,
+          after = map[(t + 4) * keys + k]! / 255
+        const loud = Math.max(...rms.subarray(t, t + 7))
+        const quiet = Math.min(...rms.subarray(t - 6, t))
+        if (
+          flexible
+            ? loud > quiet * 1.65 && after > before + 0.15 && after > 0.46
+            : (attack > 0.76 ||
+                loud > quiet * 1.58 ||
+                after > before + 0.165 ||
+                (attack > 0.55 && loud > quiet * 1.22)) &&
+              after > 0.48
+        )
+          put(t + 1)
+      }
+      put(b)
+    }
+    a = b
+  }
+  const clean: Played[] = []
+  for (const [j, n] of notes.entries()) {
+    const last = clean.at(-1),
+      next = notes[j + 1]
+    const duration = n.end - n.start
+    const before = last ? n.start - last.end : 10
+    const after = next ? next.start - n.end : 10
+    if (
+      last &&
+      n.midi === last.midi &&
+      before > 0.001 &&
+      before < 0.092 &&
+      (flexible || duration < 0.15)
+    ) {
+      last.end = n.end
+      continue
+    }
+    if (
+      flexible &&
+      next &&
+      duration < 0.164 &&
+      after < 0.081 &&
+      next.end - next.start > duration * 1.4 &&
+      Math.abs(n.midi - next.midi) === 1
+    ) {
+      next.start = n.start
+      continue
+    }
+    if (
+      flexible &&
+      last &&
+      before < 0.05 &&
+      duration < 0.138 &&
+      Math.abs(n.midi - last.midi) <= 2 &&
+      (after > 0.045 || next?.midi === last.midi)
+    ) {
+      last.end = n.end
+      continue
+    }
+    clean.push(n)
+  }
+  return { notes: clean, flexible, distinct }
+}
+
+function power(pcm: Float32Array) {
+  let total = 0
+  for (let i = 0; i < pcm.length; i += 4) total += pcm[i]! ** 2
+  return total
+}
+
+// 弦乐、钢琴合奏里可能没有鼓。很弱的串音也会给出确定的 BPM，
+// 此时改听主奏与和声；差一倍且起音足够密时，优先保留能容纳它们的网格。
+export function instrumentalTempo(pcm: Float32Array, rhythm: Float32Array, notes: Onset[]) {
+  if (power(rhythm) > power(pcm) * 0.001) {
+    const drums = pulse(rhythm)
+    if (drums) return drums
+  }
+  const tempo = estimateTempo(notes)
+  const beat = pulse(pcm)
+  if (!beat || (notes.length >= 8 && Math.abs(beat * 2 - tempo) <= 3)) return tempo
+  return beat
+}
+
+// 只有一个独奏声部时，没有可分离的乐队。单看鼓和贝斯会误判
+// 弦乐二重奏，因此还需核对是否有持续的第二个独立音高。
+export function isolatedInstrument(
+  pcm: Float32Array,
+  rhythm: Float32Array,
+  bass: Float32Array,
+  map: Uint8Array,
+) {
+  if (power(rhythm) + power(bass) > power(pcm) * 0.025) return false
+  let active = 0,
+    polyphony = 0
+  for (let i = 0; i < map.length / 2; i += keys) {
+    let count = 0
+    for (let j = 0; j < keys; j++) if (map[i + j]! > 127) count++
+    if (count) active++
+    if (count > 1) polyphony++
+  }
+  return polyphony < 0.22 * active
+}
