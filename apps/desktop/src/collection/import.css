@@ -129,6 +129,21 @@
 .parsed-file .ant-btn-text {
   color: var(--accent);
 }
+.saved-audio small {
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.6;
+  margin-top: 0.25rem;
+}
+.saved-audio > div {
+  flex-basis: min(19rem, calc(100% - 2.25rem));
+}
+.recognize-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-inline-start: auto;
+}
 .parsed-file > .ant-btn:last-child {
   color: #935333;
 }

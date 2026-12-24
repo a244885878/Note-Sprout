@@ -26,6 +26,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [open, setOpen] = useState(true)
   const [listeningId, setListeningId] = useState<string>()
   const [editing, setEditing] = useState<Entry>()
+  const [source, setSource] = useState<Entry>()
   const [view, setView] = useState(initial)
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -64,7 +65,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
           ) : (
             <ReadOutlined aria-hidden="true" />
           )}
-          {adding ? '添加曲子' : '我的曲库'}
+          {adding ? (source ? '重新识别' : '添加曲子') : '我的曲库'}
           {!adding && <small>{entries.length} 首</small>}
         </div>
       }
@@ -90,7 +91,13 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
           />
         )}
         {adding ? (
-          <ImportForm back={() => setView('list')} select={select} setBusy={setBusy} busy={busy} />
+          <ImportForm
+            source={source}
+            back={() => setView('list')}
+            select={select}
+            setBusy={setBusy}
+            busy={busy}
+          />
         ) : (
           <>
             <div className="shelf-tools">
@@ -113,6 +120,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                 disabled={!ready}
                 onClick={() => {
                   setListeningId(undefined)
+                  setSource(undefined)
                   setView('add')
                 }}
               >
@@ -128,6 +136,11 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                   toggleOriginal={() =>
                     setListeningId((id) => (id === entry.id ? undefined : entry.id))
                   }
+                  recognize={() => {
+                    setListeningId(undefined)
+                    setSource(entry)
+                    setView('add')
+                  }}
                   edit={() => {
                     setListeningId(undefined)
                     setEditing(entry)

@@ -295,7 +295,9 @@ export function usePiano() {
     controls: {
       unavailable: !!unavailable,
       preparing: !!unavailable && backing.preparing,
-      oldScore: !!song.legacyVoice && !!(backing.audio || backing.error) && !backing.restored,
+      oldScore:
+        !!song.legacyInstrumental ||
+        (!!song.legacyVoice && !!(backing.audio || backing.error) && !backing.restored),
       backingError: !!unavailable && !!backing.error,
       suggestion: recommendation
         ? toneLabels[recommendation.tone] + ' · 常用音域 ' + recommendation.melody

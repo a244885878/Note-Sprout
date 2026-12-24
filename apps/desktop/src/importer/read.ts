@@ -11,7 +11,9 @@ import { buildSong, type Definition } from './definition'
 
 const notation = ['.mid', '.midi', '.kar', '.musicxml', '.xml']
 export const musicFiles = ['.json', ...notation, ...audioExtensions].join(',')
+export const audioFiles = audioExtensions.join(',')
 const suffix = (file: File) => file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+export const isAudio = (file: File) => audioExtensions.includes(suffix(file))
 export const lyricFiles = '.txt,.lrc'
 export const isLyric = (file: File) => lyricFiles.split(',').includes(suffix(file))
 export async function readWords(file: File) {
@@ -79,15 +81,23 @@ export async function readMusic(
       melody: fromMelody(result),
     }
   }
-  if (audioExtensions.includes(ext)) {
-    const result =
-      (options && (await separate(file, signal, options))) ?? (await decodeMelody(file, signal))
-    signal.throwIfAborted()
-    const info = await readAudioInfo(file, signal)
-    if ('sections' in result) return { ...info, format: 'JSON', backing: true, sheet: result }
-    return { ...info, format: '音频', melody: fromMelody(result) }
-  }
+  if (isAudio(file)) return readAudio(file, signal, options)
   throw new Error('无法识别这个文件，请选择音芽曲谱、MIDI、MusicXML 或音频。')
+}
+
+// 本机旧曲库保存的是音频字节，没有原始文件名。直接解码并沿用已确认的曲名和作者。
+export async function readAudio(
+  file: File,
+  signal: AbortSignal,
+  options?: ImportOptions,
+  cached?: Pick<Song, 'title' | 'author'>,
+): Promise<Definition & { audioLyrics?: string[] }> {
+  const result =
+    (options && (await separate(file, signal, options))) ?? (await decodeMelody(file, signal))
+  signal.throwIfAborted()
+  const info = cached ?? (await readAudioInfo(file, signal))
+  if ('sections' in result) return { ...info, format: 'JSON', backing: true, sheet: result }
+  return { ...info, format: '音频', melody: fromMelody(result) }
 }
 
 export const sample =

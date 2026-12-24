@@ -6,6 +6,7 @@ export interface Song {
   localId?: string
   backing?: boolean
   legacyVoice?: boolean
+  legacyInstrumental?: boolean
   format?: string
   draft?: boolean
   leadIn?: number

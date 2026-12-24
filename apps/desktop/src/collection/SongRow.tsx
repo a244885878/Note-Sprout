@@ -5,6 +5,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   SoundOutlined,
+  RedoOutlined,
   ReadOutlined,
 } from '@ant-design/icons'
 import sprout from '@/assets/sprout.svg'
@@ -68,6 +69,7 @@ export default function SongRow({
   selected,
   listening,
   toggleOriginal,
+  recognize,
   choose,
   edit,
 }: {
@@ -75,6 +77,7 @@ export default function SongRow({
   selected: boolean
   listening: boolean
   toggleOriginal: () => void
+  recognize: () => void
   choose: () => void
   edit: () => void
 }) {
@@ -250,6 +253,18 @@ export default function SongRow({
           >
             {listening ? '收起原音' : '试听原音'}
           </Button>
+          {(song.legacyInstrumental || song.legacyVoice) && (
+            <Button
+              type="link"
+              size="small"
+              icon={<RedoOutlined aria-hidden="true" />}
+              disabled={!ready || saving}
+              aria-label={'重新识别 ' + song.title}
+              onClick={recognize}
+            >
+              重新识别
+            </Button>
+          )}
           {listening && <Original id={entry.id} />}
         </div>
       )}

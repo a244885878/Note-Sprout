@@ -1,4 +1,4 @@
-import { analysisVersion } from '../transcribe/version'
+import { analysisVersion, instrumentalVersion } from '../transcribe/version'
 import { arrange } from '../library/arrangement'
 import type { Song } from '../library/catalog'
 import { fromMelody, practiceScore } from './melody'
@@ -18,15 +18,17 @@ export function buildSong(data: Definition, localId?: string): Song {
     throw new Error('请检查曲名和作者。')
   if (data.format === 'JSON') {
     const arranged = arrange({ ...data.sheet, title, author })
+    // 转谱工具保存的曲谱自带曲名，可能已被手工校正，不能按旧版自动谱处理。
+    const automatic = !!data.backing && !data.sheet.title
     return {
       ...arranged,
       backing: data.backing,
-      // 转谱工具保存的曲谱自带曲名，可能已被手工校正，不能按旧版自动谱处理。
       legacyVoice:
-        !!data.backing &&
-        !arranged.solo.instrumental &&
-        !data.sheet.title &&
-        data.sheet.vocalAnalysis !== analysisVersion,
+        automatic && !arranged.solo.instrumental && data.sheet.vocalAnalysis !== analysisVersion,
+      legacyInstrumental:
+        automatic &&
+        !!arranged.solo.instrumental &&
+        data.sheet.instrumentalAnalysis !== instrumentalVersion,
       format: data.backing ? '音频' : format,
       localId,
     }
@@ -49,6 +51,19 @@ export const normalizeTitle = (title: string) =>
     .normalize('NFKC')
     .replace(/[\s《》]/g, '')
     .toLowerCase()
+
+// 旧谱仍可试听，重新识别的副本使用可编辑的独立曲名。不要截断代理对。
+export function copyTitle(title: string, titles: string[]) {
+  const taken = new Set(titles.map(normalizeTitle))
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? ' · 新谱' : ' · 新谱 ' + i
+    const base = title
+      .slice(0, 30 - suffix.length)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd()
+    if (!taken.has(normalizeTitle(base + suffix))) return base + suffix
+  }
+}
 export function prepare(data: Definition, raw: string, titles: string[]) {
   const name = normalizeTitle(data.title)
   if (!name) throw new Error('请填写曲名。')

@@ -1,5 +1,5 @@
 import { audioModes, audioTip, type AudioMode } from '../importer/audioModes'
-import { SeparationError } from '../transcribe/separate'
+import { SeparationError, type ImportOptions } from '../transcribe/separate'
 import { recommendScore } from '../piano/recommendation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Tag, Segmented, Tooltip } from 'antd'
@@ -11,17 +11,21 @@ import {
   SoundOutlined,
 } from '@ant-design/icons'
 import {
+  audioFiles,
+  isAudio,
   musicFiles,
   lyricFiles,
   isLyric,
   importWords,
+  readAudio,
   readMusic,
   readWords,
   sample,
 } from '../importer/read'
-import { buildSong, type Definition } from '../importer/definition'
+import { buildSong, copyTitle, type Definition } from '../importer/definition'
 import type { Song } from '../library/catalog'
-import { useCollection } from './context'
+import { useCollection, type Entry } from './context'
+import { originalFile } from './cache'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
@@ -31,13 +35,14 @@ import { savedText } from '../lyrics/source'
 import './import.css'
 
 type Props = {
+  source?: Entry
   back: () => void
   select: (song: Song) => void
   busy: boolean
   setBusy: (busy: boolean) => void
 }
-export default function ImportForm({ back, select, busy, setBusy }: Props) {
-  const { add, ready } = useCollection()
+export default function ImportForm({ back, select, busy, setBusy, source }: Props) {
+  const { add, ready, entries } = useCollection()
   const attempt = useRef<AbortController | null>(null)
   const alignment = useRef<Alignment>(null)
   const [item, setItem] = useState<{
@@ -45,16 +50,17 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     file: File
     preview: Song
     backing?: Blob
+    original: boolean
     audioLyrics?: string[]
   }>()
   const [progress, setProgress] = useState<number>()
   const [mode, setMode] = useState<AudioMode>('auto')
   const [title, setTitle] = useState('')
   const [author, setAuthor] = useState('')
-  const [raw, setRaw] = useState<string>()
+  const [raw, setRaw] = useState<string | undefined>(source?.raw)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<File[]>()
-  const [reading, setReading] = useState<File>()
+  const [reading, setReading] = useState<Pick<File, 'name'>>()
   const loading = !!reading
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
@@ -65,14 +71,14 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
   )
   useEffect(() => () => attempt.current?.abort(), [])
   function clearFile() {
-    setRaw(undefined)
+    setRaw(source?.raw)
     setItem(undefined)
     setTitle('')
     setAuthor('')
     setError('')
   }
-  async function read(files: File[]) {
-    if (!files.length || busy || loading) return
+  async function read(files: File[], original = false) {
+    if ((!files.length && !original) || busy || loading) return
     setRetry(undefined)
     const tunes = files.filter((file) => !isLyric(file))
     const words = files.filter(isLyric)
@@ -80,20 +86,28 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
       setError('每次选择一首曲子，可同时选择一份歌词。')
       return
     }
+    if (source && tunes[0] && !isAudio(tunes[0])) {
+      setError('重新识别需要原音频，请选择 MP3、WAV 等音频文件。')
+      return
+    }
     attempt.current?.abort()
     const request = new AbortController()
     attempt.current = request
     setError('')
-    setReading(tunes[0] ?? words[0])
+    setReading(original && source ? { name: source.song.title } : (tunes[0] ?? words[0]))
     setProgress(undefined)
-    const file = tunes[0]
-    if (file) {
-      if (item) clearFile()
-    }
+    let file = tunes[0]
+    if (file && item) clearFile()
     try {
+      if (original && source) {
+        const audio = await originalFile(source.id)
+        if (request.signal.aborted) return
+        if (!audio?.size) throw new Error('本机没有保存原音频，请重新选择音频文件。旧谱仍可使用。')
+        file = new File([audio], source.song.title, { type: audio.type })
+      }
       if (file) {
         let backing: Blob | undefined
-        const { audioLyrics, ...data } = await readMusic(file, request.signal, {
+        const options: ImportOptions = {
           mode,
           progress: (value) => {
             if (!request.signal.aborted) setProgress(value)
@@ -101,10 +115,19 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           store: (blob) => {
             backing = blob
           },
-        })
+        }
+        const { audioLyrics, ...data } = source
+          ? await readAudio(file, request.signal, options, {
+              title: copyTitle(
+                source.song.title,
+                entries.map((row) => row.song.title),
+              ),
+              author: source.song.author,
+            })
+          : await readMusic(file, request.signal, options)
         if (request.signal.aborted) return
         const preview = buildSong({ ...data, author: data.author || '作者未知' })
-        setItem({ data, file, preview, backing, audioLyrics })
+        setItem({ data, file, preview, backing, audioLyrics, original })
         setTitle(data.title)
         setAuthor(data.author)
       }
@@ -114,7 +137,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
       }
     } catch (reason) {
       if (!request.signal.aborted) {
-        if (reason instanceof SeparationError) setRetry(files)
+        if (!original && reason instanceof SeparationError) setRetry(files)
         setError(
           reason instanceof Error && !(reason instanceof DOMException)
             ? reason.message
@@ -132,7 +155,11 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
     try {
       const data = { ...item.data, title: title.trim(), author: author.trim() || '作者未知' }
       const text = savedText(item.preview, words)
-      const aligned = text ? await alignment.current?.forSave() : undefined
+      const prior =
+        item.original && source?.raw === text && alignment.current?.automatic
+          ? source.aligned
+          : undefined
+      const aligned = text ? (prior ?? (await alignment.current?.forSave())) : undefined
       select(
         await add(
           data,
@@ -192,7 +219,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
             <LocalUpload
               disabled={busy}
               multiple
-              accept={musicFiles + ',' + lyricFiles}
+              accept={(source ? audioFiles : musicFiles) + ',' + lyricFiles}
               onFiles={read}
             >
               <Button disabled={busy}>更换</Button>
@@ -206,6 +233,24 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
             >
               移除
             </Button>
+          </div>
+        ) : source ? (
+          <div className="parsed-file saved-audio">
+            <SoundOutlined aria-hidden="true" />
+            <div>
+              <Tooltip title={source.song.title}>
+                <strong>{source.song.title}</strong>
+              </Tooltip>
+              <small>用本机原音重新识别，试听后可另存。旧谱和歌词会保留。</small>
+            </div>
+            <span className="recognize-actions">
+              <Button type="primary" disabled={busy} onClick={() => void read([], true)}>
+                开始识别
+              </Button>
+              <LocalUpload disabled={busy} accept={audioFiles} onFiles={read}>
+                <Button disabled={busy}>改选文件</Button>
+              </LocalUpload>
+            </span>
           </div>
         ) : (
           <LocalUpload
@@ -248,7 +293,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           )}
         </div>
       )}
-      {!item && !loading && (
+      {!item && !loading && !source && (
         <div className="instructions" aria-label="格式建议">
           <p>
             <Tag variant="filled">首选</Tag>
@@ -394,7 +439,7 @@ export default function ImportForm({ back, select, busy, setBusy }: Props) {
           disabled={!ready || !item || loading || !title.trim()}
           htmlType="submit"
         >
-          添加并选用
+          {source ? '另存并选用' : '添加并选用'}
         </Button>
       </div>
     </Form>

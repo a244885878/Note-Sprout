@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { pack, unpack } from '../../../../tools/converter/src/score'
-import { buildSong } from '../../src/importer/definition'
+import { buildSong, copyTitle } from '../../src/importer/definition'
 import { recommendScore } from '../../src/piano/recommendation'
 import {
   principal,
@@ -256,15 +256,22 @@ test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人�
     { start: 0.082, end: 0.91, midi: 60, velocity: 58 },
     { start: 1.24, end: 3.54, midi: 60, velocity: 75 },
   ])
-  const song = buildSong({
-    format: 'JSON',
+  const data = {
+    format: 'JSON' as const,
     sheet,
     title: '器乐测试',
     author: '本地',
     backing: true,
-  })
+  }
+  const song = buildSong(data)
   expect(sheet.instrumentalAnalysis).toBe('lead-1')
   expect(song.legacyVoice).toBe(false)
+  expect(song.legacyInstrumental).toBe(false)
+  const previous = { ...data, sheet: { ...sheet, instrumentalAnalysis: undefined } }
+  expect(buildSong(previous).legacyInstrumental).toBe(true)
+  expect(buildSong({ ...previous, backing: false }).legacyInstrumental).toBe(false)
+  const manual = { ...previous.sheet, title: '校对' }
+  expect(buildSong({ ...previous, sheet: manual }).legacyInstrumental).toBe(false)
   expect(song.solo.instrumental).toBe(true)
   expect(recommendScore(song.solo).reason).not.toContain('人声')
   const saved = pack(unpack(song))
@@ -274,4 +281,12 @@ test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人�
     [1240, 3540, 60, 75],
   ])
   expect(saved.expression).toBeUndefined()
+})
+
+test('重新识别保留旧曲名，副本避开规范化重名且不会截断表情', () => {
+  expect(copyTitle('练习', ['练习'])).toBe('练习 · 新谱')
+  expect(copyTitle('练习', ['《练习》·新谱', '练习 · 新谱 ２'])).toBe('练习 · 新谱 3')
+  const base = '音'.repeat(25)
+  expect(copyTitle(base + '🌱', [])).toBe(base + ' · 新谱')
+  expect(copyTitle('歌'.repeat(30), [])).toHaveLength(30)
 })

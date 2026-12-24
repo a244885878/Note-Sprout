@@ -400,8 +400,10 @@
 }
 .original-audio {
   padding: 0.3rem 0 0 4rem;
+  flex-wrap: wrap;
 }
 .original-audio audio {
+  max-width: 100%;
   min-width: 0;
   height: 2.4rem;
 }

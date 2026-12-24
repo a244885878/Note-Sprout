@@ -2,7 +2,7 @@ import { audioStage } from '../importer/audioModes'
 import { Button, Progress, Spin, Tooltip } from 'antd'
 
 interface Props {
-  file: File
+  file: Pick<File, 'name'>
   progress?: number
   cancel: () => void
 }
