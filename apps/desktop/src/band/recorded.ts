@@ -1,4 +1,4 @@
-// 同一播放器可从跟练切回示范。定位完成时只执行尚未被下一次落键撤销的暂停。
+// 三种模式共用播放器。定位完成时只执行尚未被下一次播放撤销的暂停。
 const pendingPause = new WeakSet<HTMLAudioElement>()
 function pauseAfterSeek(this: HTMLAudioElement) {
   if (this.seeking) return
@@ -10,13 +10,11 @@ function pauseAfterSeek(this: HTMLAudioElement) {
 export function recordedBand(player: HTMLAudioElement, eighth: number) {
   let first = 0,
     waiting = false,
-    failed = false,
-    starting = false,
-    practicing = false
+    failed = false
   function cancel() {
-    // WebKit 在极短按键或刚按播放就停止时，可能还没完成首次跳转。
-    // 此时同步暂停会卡住播放器。定位完成后再停，正常播放仍立即响应。
-    if (player.seeking && !player.paused && (practicing || starting || pendingPause.has(player))) {
+    // WebKit 在定位时同步 pause 可能卡住整个页面。播放中重新校准
+    // 时间轴也会触发定位，不能只保护首次播放和跟练中的短音。
+    if (player.seeking && !player.paused) {
       pendingPause.add(player)
       player.addEventListener('seeked', pauseAfterSeek)
       return
@@ -31,9 +29,6 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
   function schedule(_now: number, slot: number, seconds: number, until?: number) {
     const at = slot * eighth
     if (slot < first || failed || at >= player.duration) return
-    practicing = until !== undefined
-    // play() 的 Promise 可能早于 seeked 完成，以媒体元素实际定位为准。
-    if (!player.seeking) starting = player.paused
     const resumed = pendingPause.delete(player)
     const rate = eighth / seconds
     if (player.playbackRate !== rate) player.playbackRate = rate

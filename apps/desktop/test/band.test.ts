@@ -62,7 +62,44 @@ test('跟练在定位中松键等定位结束再停，下一键和新示范不�
   expect(audio.currentTime).toBe(2)
   audio.seeking = true
   demo.cancel()
+  expect(audio.pause).toHaveBeenCalledOnce()
+  seeked()
   expect(audio.pause).toHaveBeenCalledTimes(2)
+})
+
+test('正式演奏中途校准进度时退出，跳转完成再停，重开时撤销旧暂停', () => {
+  const audio = Object.assign(new EventTarget(), {
+    paused: false,
+    seeking: false,
+    currentTime: 1,
+    duration: 10,
+    playbackRate: 1,
+    pause: vi.fn(() => {
+      audio.paused = true
+    }),
+  })
+  const player = audio as unknown as HTMLAudioElement
+  const band = recordedBand(player, 0.25)
+  band.schedule(1, 4, 0.25)
+  band.schedule(1.2, 4.8, 0.25)
+  expect(audio.currentTime).toBeCloseTo(1.2)
+  audio.seeking = true
+  band.cancel()
+  audio.dispatchEvent(new Event('seeked'))
+  expect(audio.pause).not.toHaveBeenCalled()
+  const replay = recordedBand(player, 0.25)
+  replay.reset()
+  replay.schedule(2, 0, 0.25)
+  audio.seeking = false
+  audio.dispatchEvent(new Event('seeked'))
+  expect(audio.currentTime).toBe(0)
+  expect(audio.pause).not.toHaveBeenCalled()
+  audio.seeking = true
+  replay.cancel()
+  expect(audio.pause).not.toHaveBeenCalled()
+  audio.seeking = false
+  audio.dispatchEvent(new Event('seeked'))
+  expect(audio.pause).toHaveBeenCalledOnce()
 })
 
 test('示范刚开始就停止，播放已就绪但定位未完成时只在定位完成后暂停一次', async () => {
