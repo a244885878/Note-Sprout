@@ -1,6 +1,7 @@
 import { test, expect, vi, afterEach } from 'vitest'
 import * as harmony from '../../src/transcribe/harmony'
 import * as vowel from '../../src/transcribe/vowel'
+import type { Expression } from '../../src/library/expression'
 import { sustain } from '../../src/transcribe/sustain'
 import { syllables } from '../../src/transcribe/syllables'
 import { leadGain } from '../../src/piano/instrument'
@@ -92,6 +93,37 @@ test('同一字的上行滑音不重敲落点，渐强、换元音和低置信�
   expect(touch(1, 0.4)).toEqual([68, 77])
   color.mockReturnValue(0.6)
   expect(touch()).toEqual([68, 77])
+})
+
+test('长元音换键只调整钢琴的重音，气口、跳进和真实渐强保留原样', () => {
+  const color = vi.spyOn(vowel, 'glideColor').mockReturnValue(0.24)
+  function play({ interval = 2, pause = 0, growth = 1, confidence = 0.9, breath = false } = {}) {
+    const notes = [
+      { start: 0.1, end: 0.7 - pause, midi: 60, velocity: 72 },
+      { start: 0.7, end: 1, midi: 60 + interval, velocity: 72 },
+    ]
+    const before = structuredClone(notes)
+    const curves: Expression[] = notes.map(() => ({ cents: [], levels: [], step: 0.01 }))
+    const levels = new Float32Array(100).fill(0.1).fill(0.1 * growth, 70)
+    if (breath) levels.fill(0.01, 68, 72)
+    const detected = Float32Array.from({ length: 128 }, (_, i) =>
+      i % 2 ? confidence : 60 + interval * Math.min(1, Math.max(0, (i - 80) / 16)),
+    )
+    shapeGlides(notes, curves, 120, { levels, detected, voice: new Float32Array(8000) })
+    expect(notes).toEqual(before)
+    expect(curves[0]!.pianoJoinDb).toBeUndefined()
+    return curves[1]!.pianoJoinDb
+  }
+  expect(play()).toBeCloseTo(3.7)
+  expect(play({ interval: -2, growth: 0.6 })).toBe(4)
+  expect(play({ growth: 2 })).toBeUndefined()
+  expect(play({ interval: 0 })).toBeUndefined()
+  expect(play({ interval: 5 })).toBeUndefined()
+  expect(play({ pause: 0.07 })).toBeUndefined()
+  expect(play({ confidence: 0.2 })).toBeUndefined()
+  expect(play({ breath: true })).toBeUndefined()
+  color.mockReturnValue(0.6)
+  expect(play()).toBeUndefined()
 })
 
 test('旧曲恢复时混合伴奏只算一次，估算音量不修改采样或跟着一个鼓点跳动', () => {

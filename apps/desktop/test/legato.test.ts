@@ -2,12 +2,13 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { hammerGain, leadGain, pedalGain, sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
+import { readExpression } from '../src/library/expression'
 import { compileScore, type ScoreData } from '../src/library/score'
 import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 import { phraseRoom } from '../src/piano/room'
-import { pianoEnding, pianoLink, vocalTouch } from '../src/piano/vocalPiano'
+import { pianoEnding, pianoJoin, pianoLink, vocalTouch } from '../src/piano/vocalPiano'
 
 function param() {
   return {
@@ -522,6 +523,48 @@ test('人声钢琴示范与手弹的弱起相同，长音中间续播不再敲�
   expect(filters[2]!.setValueAtTime).not.toHaveBeenCalled()
   expect(nodes[2]!.start.mock.calls[0]![1]).toBeGreaterThan(0)
   expect(nodes).toHaveLength(3)
+})
+
+test('长音滑到邻键的支撑随速度变化，暂停续播不叠加新音，收声优先', () => {
+  const curve = {
+    step: 0.01,
+    cents: Array<number>(60).fill(0),
+    levels: Array<number>(60).fill(1),
+  }
+  const landing = { ...pianoCurve, brightness: Array<number>(20).fill(40), pianoJoinDb: 4 }
+  const track = demoTrack(
+    [
+      [0, 600, 60, 72],
+      [600, 800, 62, 72],
+    ],
+    [curve, landing],
+  )
+  const left = track[0]!,
+    right = track[1]!
+  const join = pianoJoin(left, right)
+  const gain = 10 ** (2 / 20)
+  expect(pianoEnding(curve, join)?.gain).toBeCloseTo(gain)
+  expect(pianoEnding(curve, pianoJoin(left, { ...right, start: 0.8 }))).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(left, right, true))).toBeUndefined()
+  const fading = { ...curve, levels: curve.levels.slice().fill(0.1, 41) }
+  expect(pianoEnding(fading, join)?.gain).toBeLessThan(1)
+  const { synth, gains, nodes } = instrument('piano')
+  const release = synth.playDemo(track, 0, 1, 0, 0.5)
+  const support = gains[4]!
+  expect(support.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(gain, expect.closeTo(2.14))
+  release.retime!(1.8, 0.4, 1)
+  expect(support.cancelScheduledValues).toHaveBeenLastCalledWith(1.8)
+  expect(support.setValueAtTime.mock.lastCall![0]).toBeGreaterThan(1)
+  expect(support.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(gain, expect.closeTo(1.97))
+  expect(nodes).toHaveLength(1)
+})
+
+test('读取转谱文件时限制钢琴衔接增益，忽略异常数值并保留人声曲线', () => {
+  const sample = { ...pianoCurve, brightness: Array<number>(20).fill(44), backingDb: -20 }
+  expect(readExpression({ ...sample, pianoJoinDb: 3.2 }, 200)?.pianoJoinDb).toBe(3.2)
+  for (const pianoJoinDb of [Infinity, NaN, 5, -1, '1.5', null]) {
+    expect(readExpression({ ...sample, pianoJoinDb }, 200)).toEqual(sample)
+  }
 })
 
 test('长气口回看最后的元音，按原速时间收弦，跳到气口中途不会重新放大', () => {

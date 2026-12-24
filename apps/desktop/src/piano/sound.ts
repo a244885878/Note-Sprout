@@ -279,7 +279,7 @@ export function createSynth(tone: Tone) {
         }
       }
     }
-    const ending = pianoLead && curve ? pianoEnding(curve) : undefined
+    const ending = pianoLead && curve ? pianoEnding(curve, pianoNote) : undefined
     const damper = ending && context.createGain()
     function taper(at: number, offset: number, rate: number) {
       if (!ending || !damper) return
@@ -303,9 +303,11 @@ export function createSynth(tone: Tone) {
     // 清晰落在键上的字头则保留槌声。示范与手动按键使用同一条曲线。
     const glide =
       pianoLead && curve ? Math.min(1, Math.max(0, (Math.abs(curve.cents[0] ?? 0) - 50) / 95)) : 0
+    const join = pianoLead ? (curve?.pianoJoinDb ?? 0) / 2 : 0
     const hammerLevel =
       phrased && !elapsed && source.buffer
-        ? hammerGain(source.buffer) * 10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
+        ? hammerGain(source.buffer) *
+          10 ** (-(bodyLift + join + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
     const strike = !elapsed && vocal ? hammerLevel * 10 ** (vocal.hammerDb / 20) : hammerLevel
     const support =

@@ -5,6 +5,8 @@ export type Expression = {
   levels: number[]
   brightness?: number[]
   backingDb?: number
+  // 长音连续滑到本键时分给前后两根弦的力度补偿，单位 dB。
+  pianoJoinDb?: number
 }
 
 // 单文件转谱工具会将长录音的曲线降采样到 20、40 或 80 ms。
@@ -13,7 +15,7 @@ export const vocalExpression = (curve?: Expression) => curve?.step === 0.01 || !
 
 export function readExpression(input: unknown, milliseconds: number): Expression | undefined {
   if (!input || typeof input !== 'object') return
-  const { step, cents, levels, brightness, backingDb } = input as Partial<Expression>
+  const { step, cents, levels, brightness, backingDb, pianoJoinDb } = input as Partial<Expression>
   if (step !== 0.01 && step !== 0.02 && step !== 0.04 && step !== 0.08) return
   const length = Math.ceil(milliseconds / (step * 1000))
   if (
@@ -25,16 +27,22 @@ export function readExpression(input: unknown, milliseconds: number): Expression
     !levels.every((n) => Number.isFinite(n) && n >= 0.08 && n <= 1.2)
   )
     return
+  const curve: Expression = { step, cents, levels }
   if (
     Array.isArray(brightness) &&
     brightness.length === length &&
     brightness.every((n) => Number.isInteger(n) && n >= 0 && n <= 100)
-  )
-    return typeof backingDb === 'number' &&
+  ) {
+    curve.brightness = brightness
+    if (
+      typeof backingDb === 'number' &&
       Number.isInteger(backingDb) &&
       backingDb >= -96 &&
       backingDb <= 0
-      ? { step, cents, levels, brightness, backingDb }
-      : { step, cents, levels, brightness }
-  return { step, cents, levels }
+    )
+      curve.backingDb = backingDb
+    if (typeof pianoJoinDb === 'number' && pianoJoinDb > 0 && pianoJoinDb <= 4)
+      curve.pianoJoinDb = pianoJoinDb
+  }
+  return curve
 }

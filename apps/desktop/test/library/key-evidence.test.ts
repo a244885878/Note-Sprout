@@ -27,6 +27,27 @@ const boundary = () => smooth
 
 afterEach(() => vi.restoreAllMocks())
 
+test('渐弱的滑尾需要两个模型都确认落点，不能被末尾无声帧和单帧响峰拉走', () => {
+  const { map, mark } = observations()
+  mark(62, 0.2, 0.4, 58)
+  mark(61, 0.2, 0.4, 106)
+  const resolve = (fading: boolean, pitch = 61.2) =>
+    reviewVoice(
+      map,
+      () => pitch,
+      (i) => (i < 36 ? 0.9 : 0),
+      stable,
+      boundary,
+      0.25,
+    ).center(62, 20, 40, fading)
+  expect(resolve(true)).toBe(61)
+  expect(resolve(false)).toBe(62)
+  expect(resolve(true, 61.8)).toBe(62)
+  mark(61, 0.2, 0.4, 82)
+  mark(61, 0.29, 0.3, 210)
+  expect(resolve(true)).toBe(62)
+})
+
 test('大跳越过长音后，只有短落点和回到长音都唱稳才分开同键', () => {
   const { map, mark } = observations()
   mark(60, 0.6, 0.88, 91)

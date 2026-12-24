@@ -208,13 +208,71 @@ function softenReplies(
   }
 }
 
+type VoiceSource = { voice: Float32Array; levels: Float32Array; detected: Float32Array }
+type PlayedNote = Onset & { velocity: number }
+const frame = (j: number) => 2 * Math.round((j * 10 + 5) / 16)
+
+// 长元音滑向下一键时，前一根琴弦已经衰减。按人声在交界两侧的实际
+// 强弱变化估算多出来的槌击重音。只记录钢琴需要的修正，保留谱面力度。
+function pianoTransition(left: PlayedNote, right: PlayedNote, source: VoiceSource) {
+  const length = left.end - left.start
+  const interval = right.midi - left.midi
+  if (
+    length < 0.26 ||
+    !interval ||
+    Math.abs(interval) > 4 ||
+    right.start - left.end > 0.025 ||
+    right.end - right.start < 0.09
+  )
+    return
+  const { detected, levels, voice } = source
+  const at = Math.round(right.start * 100)
+  if (at < 8 || at + 9 > levels.length) return
+  const raw = (i: number) => detected[frame(i)]!
+  // 至少有三次连续向目标键移动的迹象，不能是跳音、颤音或交叠的另一个声部。
+  const direction = Math.sign(interval)
+  let moved = 0,
+    reverse = 0
+  for (let i = at - 6; i <= at + 6; i++) {
+    if ((detected[frame(i) + 1] ?? 0) < 0.55) return
+    if (i === at - 6) continue
+    const step = direction * (raw(i) - raw(i - 1))
+    if (step > 1.1) return
+    if (step > 0.09) moved++
+    if (step < 0) reverse -= step
+  }
+  if (
+    moved < 3 ||
+    reverse > 0.65 ||
+    direction * (raw(at + 6) - raw(at - 6)) < Math.abs(interval) * 0.58
+  )
+    return
+  function power(from: number, to: number) {
+    let sum = 0
+    for (let i = from; i < to; i++) sum += levels[i]! ** 2
+    return sum / (to - from)
+  }
+  const before = power(at - 6, at - 1)
+  const after = power(at, at + 9)
+  const quiet = Math.min(before, after)
+  if (quiet < 0.0001 || power(at - 2, at + 2) < 0.54 * quiet || glideColor(voice, at, raw) > 0.41)
+    return
+  // 钢琴的振幅随力度的 1.25 次方变化。旧弦自然衰减按中音区估计，
+  // 给真实渐强留足空间，每根弦最多只调整 2 dB。
+  const decay = Math.min(5, 9 * (length - 0.14))
+  const difference =
+    decay + 25 * Math.log10(right.velocity / left.velocity) - 10 * Math.log10(after / before)
+  const excess = Math.min(4, 10 * (length - 0.15), difference - 0.4)
+  if (excess >= 0.5) return Math.round(excess * 10) / 10
+}
+
 // 两个音都唱稳的滑音保留两次落键。沿原始 10 ms 曲线检查交接前后各
 // 50 ms，音高连续滑向长音时才轻带前一键。换气、回转或跳进不减力。
 export function shapeGlides(
-  notes: (Onset & { velocity: number })[],
+  notes: PlayedNote[],
   expression: Expression[],
   bpm: number,
-  source?: { voice: Float32Array; levels: Float32Array; detected: Float32Array },
+  source?: VoiceSource,
 ) {
   function onsetPower(n: Onset, levels: Float32Array) {
     const from = Math.round(n.start * 100)
@@ -269,7 +327,6 @@ export function shapeGlides(
     // 曲线会在气口做插值。还需核实原始检测帧连贯，且两边的元音相似。
     const { voice, levels, detected } = source
     const at = Math.round(next.start * 100)
-    const frame = (j: number) => 2 * Math.round((j * 10 + 5) / 16)
     const raw = (j: number) => detected[frame(j)]!
     let clear = true
     for (let j = at - 5; j <= at + 5; j++) {
@@ -290,6 +347,12 @@ export function shapeGlides(
     const shared = (note.velocity + next.velocity - 5) / (1 + ratio)
     note.velocity = Math.round(Math.min(note.velocity + 5, Math.max(note.velocity, shared)))
     next.velocity = Math.round(Math.min(next.velocity, Math.max(next.velocity - 12, 46, target)))
+  }
+  if (source) {
+    for (let i = 1; i < notes.length; i++) {
+      const amount = pianoTransition(notes[i - 1]!, notes[i]!, source)
+      if (amount) expression[i]!.pianoJoinDb = amount
+    }
   }
 }
 

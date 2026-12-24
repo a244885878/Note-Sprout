@@ -207,6 +207,21 @@ export function settleVowels(
       const center = review.center(key, a, b)
       if (center !== key && scale(center)) return { ...n, midi: center }
     }
+    // 句末短滑尾的末几帧往往只剩混响。沿原本的方向检查唱稳的落点，
+    // 保护换气后的新字、已站稳的原键和向反方向回转的装饰音。
+    const prev = input[i - 1]
+    if (
+      review &&
+      prev &&
+      stable < 5 &&
+      b - a <= Math.min(28, step * 100 + 2) &&
+      n.start - prev.end < 0.03 &&
+      (input[i + 1]?.start ?? Infinity) - n.end > 0.14 &&
+      level(b - 2) < 0.5 * level(a)
+    ) {
+      const center = review.center(key, a, b, true)
+      if ((center - key) * (key - prev.midi) > 0 && scale(center)) return { ...n, midi: center }
+    }
     if (voiced < 5) return { ...n }
     const offset = mean > 0 ? 1 : -1
     const target = key + offset

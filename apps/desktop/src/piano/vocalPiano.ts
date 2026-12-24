@@ -41,7 +41,11 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
       ? pianoLink(note.expression, next.expression, repeat)
       : 0
 
-  return { seconds: note.seconds, gap, overlap, leap, repeat, link }
+  const support =
+    !instrumental && gap <= 0.025 && interval > 0 && interval <= 4 && note.seconds >= 0.26
+      ? next?.expression?.pianoJoinDb
+      : undefined
+  return { seconds: note.seconds, gap, overlap, leap, repeat, link, support }
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
@@ -103,11 +107,20 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
 }
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。
-export function pianoEnding(curve: Expression) {
+export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
   const { levels, step } = curve
   const size = Math.round(0.075 / step)
   const end = levels.length * step
-  if (size < 2 || end < 0.18 || levels.length < 2 * size) return
+  if (size < 2 || end < 0.18 || levels.length < 2 * size) return carry()
+  function carry() {
+    if (!join?.support) return
+    // 提前轻托原弦，另一半由新键减轻槌击。确有收声时仍优先换气。
+    return {
+      from: Math.min(0.16, join.seconds * 0.4),
+      end: join.seconds - 0.03,
+      gain: 10 ** (join.support / 40),
+    }
+  }
   function energy(until: number) {
     let total = 0
     for (let i = until - size; i < until; i++) total += levels[i]! ** 2
@@ -128,6 +141,6 @@ export function pianoEnding(curve: Expression) {
     }
   }
   const ratio = Math.sqrt(final / Math.max(0.01, energy(levels.length - size)))
-  if (ratio >= 0.72) return
+  if (ratio >= 0.72) return carry()
   return { from: Math.max(0.095, end - 0.135), end, gain: 1 - (0.72 - ratio) * 0.8 }
 }

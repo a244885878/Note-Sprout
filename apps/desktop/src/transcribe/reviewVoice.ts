@@ -24,9 +24,8 @@ export function reviewVoice(
   edge: Boundary,
   step: number,
 ) {
-  // 同键连唱时，前一字的滑入、滑出可能都停在后一字的键上。
-  // 只让两种模型都确认的元音中心改键。
-  function center(key: number, a: number, b: number) {
+  // 连唱和滑尾的两端可能停在邻键上。只让两种模型都确认的元音中心改键。
+  function center(key: number, a: number, b: number, fading = false) {
     if (b - a < 11) return key
     const trim = Math.min(8, Math.round((b - a) * 0.22))
     const from = a + trim,
@@ -43,7 +42,9 @@ export function reviewVoice(
       return key
     const current = keyEvidence(voiceModel, key, from / 100, to / 100)
     const other = keyEvidence(voiceModel, middle, from / 100, to / 100)
-    return current && other && other.mean > 0.44 && other.mean - current.mean > 0.14 ? middle : key
+    // 衰减中的尾音整体能量低，仍要求候选键在元音中持续领先。
+    const floor = fading ? 0.38 : 0.44
+    return current && other && other.mean > floor && other.mean - current.mean > 0.14 ? middle : key
   }
 
   // 两声部同时响时，单基频可能被短暂拉到另一个声部。只有主音
