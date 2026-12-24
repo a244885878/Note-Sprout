@@ -137,6 +137,62 @@ export function alignEntries(
     }
   }
 
+  // 大跳后人声可能先越过长音，再向回走半音。分音容易把这两处
+  // 都定成长音所在的键。只在滑动方向、两套检测和落点都支持时改键。
+  function resolveLeap(prev: Onset, n: Onset, next?: Onset) {
+    const leap = prev.midi - n.midi
+    if (Math.abs(leap) < 4 || n.start - prev.end > 0.025) return
+    const a = tick(n.start)
+    const b = tick(n.end)
+    if (a < 3 || b - a < 13) return
+    const direction = Math.sign(leap)
+    let before = 0
+    for (let i = a - 3; i < a; i++) {
+      if (confidence(i) > 0.52 && Math.abs(raw(i) - prev.midi) < 1.6) before++
+    }
+    if (before < 2) return
+    // 还在前一个音附近时不抢先按下远处的琴键。跨过中点才换指。
+    let at = a
+    while (
+      at < Math.min(a + 9, b - 8) &&
+      confidence(at) > 0.5 &&
+      (raw(at) - n.midi) * direction > Math.abs(leap) / 2 &&
+      (at === a || (raw(at) - raw(at - 1)) * direction <= 0.3)
+    )
+      at++
+    if (at - a < 2 || confidence(at) < 0.5 || (raw(at) - n.midi) * direction > Math.abs(leap) / 2)
+      return
+    if (prev.end === n.start) prev.end = at / 100
+    n.start = at / 100
+    const key = n.midi - direction
+    if (
+      !next ||
+      next.midi !== n.midi ||
+      next.start - n.end >= 0.05 ||
+      next.end - next.start < 0.33 ||
+      b - a > 42 ||
+      scale(key) < 0.3
+    )
+      return
+    const from = Math.max(at, a + 6)
+    const to = b - 5
+    const start = tick(next.start)
+    if (to - from < 6 || count(start, start + 24, next.midi) < 13) return
+    let support = 0,
+      original = 0,
+      voiced = 0
+    for (let i = from; i < to; i++) {
+      if (confidence(i) <= 0.65) continue
+      voiced++
+      if (Math.abs(raw(i) - key) < 0.45) support++
+      if (Math.abs(raw(i) - n.midi) < 0.3) original++
+    }
+    if (support < Math.max(6, voiced * 0.4) || original > voiced * 0.25) return
+    const other = keyEvidence(map, key, from / 100, to / 100)
+    const current = keyEvidence(map, n.midi, from / 100, to / 100)
+    if (other && current && other.mean > Math.max(0.35, current.mean + 0.025)) n.midi = key
+  }
+
   const output: Onset[] = []
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i]!,
@@ -148,8 +204,9 @@ export function alignEntries(
     } else {
       const at = linked(n)
       if (at) output.push({ ...n, end: at }, { ...n, start: at })
-      else output.push(landing(n))
+      else output.push({ ...landing(n) })
     }
   }
+  for (let i = 1; i < output.length; i++) resolveLeap(output[i - 1]!, output[i]!, output[i + 1])
   return output
 }

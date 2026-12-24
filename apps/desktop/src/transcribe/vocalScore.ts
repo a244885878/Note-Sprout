@@ -80,7 +80,7 @@ function render(
   })
   if (detected) {
     dynamics(notes, bpm, offset, strong, levels)
-    shapeGlides(notes, expression, bpm)
+    shapeGlides(notes, expression, bpm, { voice, levels, detected })
   }
   if (!notes.length) throw new Error('没有找到清晰的人声，请选择独奏模式或更换文件。')
   // 谱面保持八分音符精度，示范另存原唱的毫秒时间，含切分、弱起及跨小节长音。

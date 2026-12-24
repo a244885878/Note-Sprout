@@ -1,5 +1,6 @@
 import type { Expression } from '../library/expression'
 import { analysisRate, type Onset } from './pitch'
+import { glideColor } from './vowel'
 
 // 只测伴奏里和琴声重叠的频段，不改伴奏波形。两级高通降低底鼓和低音的
 // 影响。按 100 ms 存能量前缀和，取起音周围约 1.7 秒，避免跟着每一拍抽动。
@@ -213,7 +214,15 @@ export function shapeGlides(
   notes: (Onset & { velocity: number })[],
   expression: Expression[],
   bpm: number,
+  source?: { voice: Float32Array; levels: Float32Array; detected: Float32Array },
 ) {
+  function onsetPower(n: Onset, levels: Float32Array) {
+    const from = Math.round(n.start * 100)
+    const to = Math.min(from + 9, Math.round(n.end * 100), levels.length)
+    let power = 0
+    for (let i = from; i < to; i++) power += levels[i]! ** 2
+    return power / Math.max(1, to - from)
+  }
   for (let i = 0; i + 1 < notes.length; i++) {
     const note = notes[i]!,
       next = notes[i + 1]!
@@ -241,11 +250,46 @@ export function shapeGlides(
     const arc = [...left.cents.slice(-5), ...right.cents.slice(0, 5).map((v) => v + span)]
     if (Math.abs(arc[0]!) > 45 || Math.abs(arc.at(-1)! - span) > 45) continue
     const steps = arc.slice(1).map((value, j) => (value - arc[j]!) / span)
-    if (steps.some((d) => d < -0.05 || d > 0.42) || steps.filter((d) => d > 0.04).length < 5)
+    const moving = steps.filter((d) => d > 0.04).length
+    if (steps.every((d) => d >= -0.05 && d <= 0.42) && moving >= 5) {
+      const weight = Math.min(1, (bridge - 0.62) / 0.3)
+      const reduction = Math.min(8, Math.max(0, note.velocity - Math.max(50, next.velocity * 0.81)))
+      note.velocity -= Math.round(weight * reduction)
+    }
+    // 一个字唱过两个键时，第二次敲击叠在前一根弦的余音上。按两次
+    // 起音最初 90 ms 的实际强弱分配力度，保留真正的渐强和换字重音。
+    if (
+      !source ||
+      bridge < 0.75 ||
+      moving < 4 ||
+      Math.max(...steps) > 0.55 ||
+      steps.reduce((sum, d) => sum + Math.max(0, -d), 0) > 0.2
+    )
       continue
-    const weight = Math.min(1, (bridge - 0.62) / 0.3)
-    const reduction = Math.min(8, Math.max(0, note.velocity - Math.max(50, next.velocity * 0.81)))
-    note.velocity -= Math.round(weight * reduction)
+    // 曲线会在气口做插值。还需核实原始检测帧连贯，且两边的元音相似。
+    const { voice, levels, detected } = source
+    const at = Math.round(next.start * 100)
+    const frame = (j: number) => 2 * Math.round((j * 10 + 5) / 16)
+    const raw = (j: number) => detected[frame(j)]!
+    let clear = true
+    for (let j = at - 5; j <= at + 5; j++) {
+      if (
+        (detected[frame(j) + 1] ?? 0) < 0.55 ||
+        (j > at - 5 && Math.abs(raw(j) - raw(j - 1)) > 0.9)
+      )
+        clear = false
+    }
+    if (!clear || glideColor(voice, at, raw) > 0.38) continue
+    const leftPower = onsetPower(note, levels)
+    const rightPower = onsetPower(next, levels)
+    if (Math.min(leftPower, rightPower) < 1e-5) continue
+    // 钢琴增益随力度的 1.25 次方变化。给前一音的余响留约 0.65 dB。
+    const ratio = 0.94 * (rightPower / leftPower) ** 0.4
+    const target = note.velocity * ratio
+    if (target >= next.velocity) continue
+    const shared = (note.velocity + next.velocity - 5) / (1 + ratio)
+    note.velocity = Math.round(Math.min(note.velocity + 5, Math.max(note.velocity, shared)))
+    next.velocity = Math.round(Math.min(next.velocity, Math.max(next.velocity - 12, 46, target)))
   }
 }
 

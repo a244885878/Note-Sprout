@@ -69,6 +69,31 @@ test('一口气滑进长音时轻带短音，分开唱、重新发力或转向�
   expect(slide(0)[0]!.velocity).toBe(76)
 })
 
+test('同一字的上行滑音不重敲落点，渐强、换元音和低置信度时不压低第二键', () => {
+  const color = vi.spyOn(vowel, 'glideColor').mockReturnValue(0.2)
+  const expression = [
+    [0, 15, 36, 55, 77],
+    [-78, -52, -31, -12, 0],
+  ].map((cents) => ({ cents, levels: [1, 1, 1, 1, 1], step: 0.01 }))
+  function touch(rise = 1, confidence = 0.95) {
+    const notes = [
+      { start: 0.1, end: 0.25, midi: 60, velocity: 76 },
+      { start: 0.25, end: 0.68, midi: 62, velocity: 77 },
+    ]
+    const levels = new Float32Array(80).fill(0.1).fill(0.1 * rise, 25)
+    const detected = Float32Array.from({ length: 100 }, (_, i) =>
+      i % 2 ? confidence : Math.max(60, Math.min(62, 61 + (i - 32) * 0.18)),
+    )
+    shapeGlides(notes, expression, 120, { levels, detected, voice: new Float32Array(6400) })
+    return notes.map((n) => n.velocity)
+  }
+  expect(touch()).toEqual([72, 65])
+  expect(touch(2)).toEqual([68, 77])
+  expect(touch(1, 0.4)).toEqual([68, 77])
+  color.mockReturnValue(0.6)
+  expect(touch()).toEqual([68, 77])
+})
+
 test('旧曲恢复时混合伴奏只算一次，估算音量不修改采样或跟着一个鼓点跳动', () => {
   const buffer = new Float32Array(32000)
   buffer[2400] = 0.9

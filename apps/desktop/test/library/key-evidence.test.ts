@@ -27,6 +27,53 @@ const boundary = () => smooth
 
 afterEach(() => vi.restoreAllMocks())
 
+test('大跳越过长音后，只有短落点和回到长音都唱稳才分开同键', () => {
+  const { map, mark } = observations()
+  mark(60, 0.6, 0.88, 91)
+  mark(59, 0.6, 0.88, 126)
+  const line = [note(67, 0.1, 0.6), note(60, 0.6, 0.88), note(60, 0.88, 1.4)]
+  const resolve = (middle = 59.2, landing = 60, key = 0.48, transition = 65) =>
+    alignEntries(
+      line,
+      0.24,
+      map,
+      (i) => (i < 60 ? 67 : i < 63 ? transition : i < 88 ? middle : landing),
+      stable,
+      new Float32Array(170),
+      new Float32Array(13600),
+      () => key,
+    )
+  expect(resolve()).toEqual([note(67, 0.1, 0.63), note(59, 0.63, 0.88), line[2]])
+  expect(resolve(60)[1]!.midi).toBe(60)
+  expect(resolve(59.1, 58)[1]!.midi).toBe(60)
+  expect(resolve(59.1, 60, 0)[1]!.midi).toBe(60)
+  expect(resolve(59.1, 60, 0.48, 60)).toEqual(line)
+  mark(59, 0.6, 0.88, 83)
+  expect(resolve()[1]!.midi).toBe(60)
+  expect(line[0]!.end).toBe(0.6)
+  expect(line[1]).toEqual(note(60, 0.6, 0.88))
+})
+
+test('弱音快速滑向稍长的落点时合为一键，独立发声或音高阶跃时保留两键', () => {
+  const { map, mark } = observations()
+  mark(60, 0.2, 0.36, 65, 83)
+  mark(62, 0.36, 0.58, 185, 198)
+  const color = vi.spyOn(vowel, 'glideColor').mockReturnValue(0.2)
+  const glide = (pitch: (i: number) => number, dip = 0.58) =>
+    reviewVoice(map, pitch, stable, stable, () => ({ ...smooth, dip }), 0.25).glide(
+      note(60, 0.2, 0.36),
+      note(62, 0.36, 0.58),
+      new Float32Array(0),
+    )
+  const rise = (i: number) => (i < 28 ? 59 : i < 33 ? 60 : i < 36 ? 60.2 + 0.3 * (i - 33) : 62)
+  expect(glide(rise)).toBe(true)
+  expect(glide(rise, 0.3)).toBe(false)
+  expect(glide((i) => (i < 36 ? 59 : 62))).toBe(false)
+  expect(glide((i) => (i < 34 ? 60 : rise(i)))).toBe(false)
+  color.mockReturnValue(0.55)
+  expect(glide(rise)).toBe(false)
+})
+
 test('同音的新起音和换字错开时，还要核对最终落键位置的元音变化', () => {
   const { map, mark } = observations()
   const n = note(60, 0.2, 0.68)

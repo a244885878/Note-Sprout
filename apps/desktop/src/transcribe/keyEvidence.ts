@@ -34,7 +34,7 @@ export function possibleGlide(n: Onset, next: Onset, step: number) {
     next.midi - n.midi <= 2 &&
     span >= 0.075 &&
     span <= Math.min(0.205, step) &&
-    next.end - next.start >= Math.max(0.2, span * 1.5)
+    next.end - next.start >= Math.max(0.2, span * 1.2)
   )
 }
 

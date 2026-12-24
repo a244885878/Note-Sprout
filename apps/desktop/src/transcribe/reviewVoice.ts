@@ -112,10 +112,12 @@ export function reviewVoice(
       Math.min(next.end, next.start + 0.24),
     )
     if (!initial || !landing || landing.mean < Math.max(0.52, initial.mean + 0.09)) return false
-    let run = 0
+    let run = 0,
+      longest = 0
     for (let i = start; i < at; i++) {
       if (q(i) > 0.6 && Math.abs(pitch(i) - n.midi) < 0.39) {
-        if (++run >= 10) return false
+        longest = Math.max(longest, ++run)
+        if (longest >= 10) return false
       } else run = 0
     }
     let held = 0
@@ -126,14 +128,23 @@ export function reviewVoice(
     // 两个音都有清楚的音身时沿用更严格的换字检查。
     const pickup =
       landing.mean > initial.mean * 1.8 && next.end - next.start > 2 * (n.end - n.start)
-    if (held < 12 || edge(at, next.midi).dip < (pickup ? 0.6 : 0.62)) return false
+    if (held < 12) return false
+    const join = edge(at, next.midi)
+    // 快速滑过下方键时，检测器相邻帧可能跨过一个半音。只有短音
+    // 没有唱稳、落点明显更强且元音保持不变，才允许这种快滑入。
+    const weak =
+      longest <= 6 && initial.mean < 0.4 && landing.mean - initial.mean > 0.2 && join.change < 0.4
+    if (!weak && next.end - next.start < 1.5 * (next.start - n.start)) return false
+    if (join.dip < (weak ? 0.54 : pickup ? 0.6 : 0.62)) return false
     let moving = 0
     for (let j = at - 4; j <= at + 4; j++) {
       const delta = pitch(j) - pitch(j - 1)
-      if (q(j) < 0.6 || delta > 0.86 || delta < -0.28) return false
+      if (q(j) < 0.6 || delta > (weak ? 1.35 : 0.86) || delta < -0.28) return false
       if (delta > 0.14) moving++
     }
-    return moving >= 3 && glideColor(pcm, at, pitch) < (pickup ? 0.35 : 0.3)
+    const short = at - start <= 13 && longest <= 7 && join.dip > 0.8
+    const limit = join.dip < 0.6 ? 0.23 : pickup || short || weak ? 0.35 : 0.3
+    return moving >= 3 && glideColor(pcm, at, pitch) < limit
   }
 
   // 收声时音高会向下漂，基频跟踪器又把最后一口气拉回原键。
