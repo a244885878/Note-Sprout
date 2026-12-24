@@ -263,26 +263,66 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
   return { notes: clean, flexible, distinct }
 }
 
+function median(values: number[]) {
+  values.sort((a, b) => a - b)
+  return (values[(values.length - 1) >> 1]! + values[values.length >> 1]!) / 2
+}
+
+// 先确认主奏频繁出现在中央。前奏或过门中只听见两侧的和声时，识别器
+// 可能在高低声部间交替跳进。保留同声像的弱奏和有连贯旋律的独立声部。
+function distantPassages(notes: Played[], position: number[], energy: number[]) {
+  const distant = new Set<number>()
+  const count = notes.length
+  if (count < 24) return distant
+  const typical = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(count * 0.65)]!
+  const center = typical(position)
+  if (center < 0.68) return distant
+  const level = typical(energy)
+  const line: number[] = []
+  for (let i = 0; i < count; i++) {
+    if (position[i]! >= Math.max(0.5, center * 0.7) && energy[i]! >= level / 4) line.push(i)
+  }
+  if (line.length < count / 3 || level < 1e-8) return distant
+  let first = 0
+  for (const end of [...line, count]) {
+    const start = first
+    first = end + 1
+    const length = end - start
+    if (length < 6 || notes[end - 1]!.end - notes[start]!.start < 3.5) continue
+    const span = position.slice(start, end)
+    if (span.some((p) => p >= center)) continue
+    if (median(span) > center / 2 || median(energy.slice(start, end)) > level / 8) continue
+    let leaps = 0
+    for (let i = start + 1; i < end; i++) {
+      if (Math.abs(notes[i]!.midi - notes[i - 1]!.midi) > 7) leaps++
+    }
+    if (leaps < Math.max(2, (length - 1) / 5)) continue
+    for (let i = start; i < end; i++) distant.add(i)
+  }
+  return distant
+}
+
 // 主奏歇下来的空隙里，低声部有时会短暂成为最响的音。只有前后都能
 // 听见更集中的同一音区，且这一音明显偏弱、偏离声像时，才把它留给伴奏。
 // 用于减去主奏的音符和谱面必须一致，不能先扣掉再从谱上删除。
 export function excludeBackingJumps(notes: Played[], focus: Float32Array, mix: Float32Array) {
   if (focus === mix || notes.length < 5) return notes
+  const energy: number[] = []
   const concentration = notes.map(({ start, end }) => {
     const stop = Math.min(mix.length, Math.round(Math.min(end, start + 0.2) * analysisRate))
     let center = 0
     let total = 0
-    for (let i = Math.round(start * analysisRate); i < stop; i++) {
+    const begin = Math.round(start * analysisRate)
+    for (let i = begin; i < stop; i++) {
       center += focus[i]! ** 2
       total += mix[i]! ** 2
     }
+    energy.push(center / Math.max(1, stop - begin))
     return total > 1e-8 ? Math.sqrt(center / total) : 1
   })
-  function median(values: number[]) {
-    values.sort((a, b) => a - b)
-    return (values[(values.length - 1) >> 1]! + values[values.length >> 1]!) / 2
-  }
+  const distant = distantPassages(notes, concentration, energy)
   return notes.filter((note, i) => {
+    if (distant.has(i)) return false
     const strength = concentration[i]!
     // 同一声像内的弱音、完整的低声部乐句和长跳音照常保留。
     if (strength > 0.45 || note.end - note.start > 0.46) return true

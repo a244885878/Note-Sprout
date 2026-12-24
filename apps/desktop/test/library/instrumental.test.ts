@@ -40,6 +40,36 @@ test('器乐主奏两句间的弱低音留给伴奏，保留同声像跳进、�
   expect(excludeBackingJumps(notes, focus.fill(0.055), mix)).toEqual(notes)
 })
 
+test('主奏在长过门休止时，保留远处的多声部伴奏，保护连贯的弱奏和同声像跳进', () => {
+  // 连续主线中插入 4 秒低电平的宽声像片段。
+  const mix = new Float32Array(20 * 8000).fill(0.2)
+  const focus = mix.slice()
+  const notes = Array.from({ length: 40 }, (_, i) => ({
+    start: i / 2,
+    end: i / 2 + 0.45,
+    midi: 60 + (i % 4),
+    velocity: 74,
+  }))
+  for (const start of [0, 14, 32]) {
+    const end = start + 8
+    const polyphonic = notes.map((note, i) =>
+      i >= start && i < end ? { ...note, midi: i % 2 ? 70 : 46 } : note,
+    )
+    const outside = polyphonic.filter((_, i) => i < start || i >= end)
+    focus.fill(0.2)
+    focus.fill(0.04, start * 4000, end * 4000)
+    expect(excludeBackingJumps(polyphonic, focus, mix)).toEqual(outside)
+    expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes)
+    // 同一声像的弱奏，以及缺乏稳定主奏参照的宽声场，不删音。
+    const soft = mix.slice()
+    soft.fill(0.04, (start + 3) * 4000, (start + 4) * 4000)
+    expect(excludeBackingJumps(polyphonic, focus, soft)).toEqual(polyphonic)
+    soft.fill(0.045, start * 4000, end * 4000)
+    expect(excludeBackingJumps(polyphonic, focus, soft)).toEqual(polyphonic)
+    expect(excludeBackingJumps(polyphonic, focus.fill(0.04), mix)).toEqual(polyphonic)
+  }
+})
+
 function evidence() {
   // 模拟两种模型各自时间轴上的置信度，不依赖真实歌曲或下载模型。
   const pcm = new Float32Array(16000).fill(0.05)
