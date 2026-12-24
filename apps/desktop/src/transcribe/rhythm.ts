@@ -123,9 +123,24 @@ export function alignVowelOnsets(
 export function clearEchoes(notes: Onset[], levels: Float32Array, detected: Float32Array) {
   return notes.filter((n, i) => {
     const previous = notes[i - 1]
-    if (!previous || n.start - previous.end > 0.08) return true
+    if (!previous || n.start - previous.end > 0.3) return true
+    const delayed = n.start - previous.end > 0.08
+    const next = notes[i + 1]
+    // 较长气口里的同音残响，有时只在下一字起音前短暂露出。
+    // 仅复核紧贴强起音的同键弱音，独立弱起和远处的休止不动。
+    if (
+      delayed &&
+      (n.midi !== previous.midi ||
+        !next ||
+        next.midi === n.midi ||
+        next.start - n.end > 0.02 ||
+        n.end - n.start > 0.18)
+    )
+      return true
     const start = Math.round(n.start * 100),
       end = Math.round(n.end * 100)
+    if (start <= 0 || end <= start || end > levels.length || (delayed && end === levels.length))
+      return true
     const past = Math.max(...levels.subarray(Math.max(0, start - 45), start))
     if (!past || Math.max(...levels.subarray(start, start + 6)) > past * 0.42) return true
     const high = Math.max(...levels.subarray(start, end))
@@ -135,6 +150,12 @@ export function clearEchoes(notes: Onset[], levels: Float32Array, detected: Floa
       if (detected[k + 1]! > 0.62 && Math.abs(detected[k]! - n.midi) < 1) clear++
     }
     if (clear >= 3) return true
+    if (delayed) {
+      // 最后一帧可能已含下一字。两边都有明显更强的声音才舍去残响。
+      const following = Math.max(...levels.subarray(end, end + 12))
+      const body = Math.max(...levels.subarray(start, Math.max(start + 1, end - 1)))
+      return body >= Math.min(past, following) * 0.23
+    }
     const average =
       levels.subarray(start, end).reduce((sum, value) => sum + value, 0) / (end - start)
     if (end - start <= 24 && high < past * 0.42 && average < past * 0.2) return false

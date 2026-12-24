@@ -120,6 +120,24 @@ test('低置信的残响不重击，保留低音量的清楚短音，尾音中�
   expect(clearEchoes(delayed, levels.fill(0.12, 66), low)[1]!.start).toBe(0.66)
 })
 
+test('气口中的弱同音要在强起音之前且没有清楚基频才当作回声', () => {
+  const prior = { start: 0.1, end: 0.45, midi: 60 }
+  const weak = { start: 0.64, end: 0.77, midi: 60 }
+  const next = { start: 0.77, end: 0.99, midi: 62 }
+  const line = [prior, weak, next]
+  const levels = new Float32Array(110).fill(0.18).fill(0.022, 45, 76)
+  const low = new Float32Array(144)
+  const clear = Float32Array.from(low, (_, i) => (i % 2 ? 0.9 : 60))
+  expect(clearEchoes(line, levels, low)).toEqual([prior, next])
+  expect(clearEchoes(line, levels, clear)).toEqual(line)
+  expect(clearEchoes(line, levels.subarray(0, 77), low)).toEqual(line)
+  expect(clearEchoes([prior, weak], levels, low)).toEqual([prior, weak])
+  expect(clearEchoes([prior, weak, { ...next, start: 0.84 }], levels, low)).toContain(weak)
+  expect(clearEchoes([{ ...prior, midi: 61 }, weak, next], levels, low)).toContain(weak)
+  expect(clearEchoes(line, levels.slice().fill(0.065, 76), low)).toContain(weak)
+  expect(clearEchoes(line, levels.slice().fill(0.05, 64, 76), low)).toContain(weak)
+})
+
 test('同一个字收尾时滑低不额外敲键，停稳的低音和独立强调的跳进仍保留', () => {
   const notes = () => [
     { start: 0, end: 0.4, midi: 60 },

@@ -100,6 +100,59 @@ test('同音的新起音和换字错开时，还要核对最终落键位置的�
   expect(split()).toEqual([note(60, 0.2, 0.45), note(60, 0.45, 0.68)])
 })
 
+test('闭口到元音只敲一次，前面另有元音且连续发声时才把同键再次落下', () => {
+  const { map, mark } = observations()
+  const n = note(60, 0.2, 1.02)
+  mark(60, 0.2, 1.02, 186, 203)
+  mark(60, 0.6, 1.02, 181, 205)
+  const pcm = repeatedInput()
+  const initial = pcm.slice().fill(0.28, 0, 4800)
+  const reopened = pcm.slice().fill(0.28, 3600, 4800)
+  const breath = reopened.slice().fill(0, 2850, 3260)
+  const split = (data: Float32Array) =>
+    alignEntries([n], 0.2, map, () => 60, stable, new Float32Array(110), data, stable)
+  expect(vowel.nasalOpening(initial, 20, 60)).toBe('initial')
+  expect(vowel.nasalOpening(reopened, 20, 60)).toBe('reopened')
+  expect(vowel.nasalOpening(breath, 20, 60)).toBeUndefined()
+  expect(vowel.nasalOpening(reopened.subarray(0, 5000), 20, 60)).toBeUndefined()
+  vi.spyOn(vowel, 'glideColor').mockReturnValue(0.42)
+  const color = vi.spyOn(vowel, 'vowelBoundary').mockReturnValue({ at: 60, change: 0.52 })
+  expect(split(initial)).toEqual([n])
+  color.mockReturnValue({ at: 60, change: 0.08 })
+  expect(split(reopened)).toEqual([note(60, 0.2, 0.6), note(60, 0.6, 1.02)])
+  expect(split(breath)).toEqual([n])
+  mark(60, 0.6, 1.02, 181, 100)
+  expect(split(reopened)).toEqual([n])
+})
+
+test('半音连唱要有先后两个字头和交替的稳定音高，持续和声和滑音不分键', () => {
+  const { map, mark } = observations()
+  const n = note(60, 0.2, 0.64)
+  mark(60, 0.2, 0.64, 64, 90)
+  mark(61, 0.2, 0.42, 169, 207)
+  mark(60, 0.42, 0.64, 196, 221)
+  const split = (head = 61) =>
+    alignEntries(
+      [n],
+      0.22,
+      map,
+      (i) => (i < 42 ? head : 60),
+      stable,
+      new Float32Array(110),
+      new Float32Array(8100),
+      stable,
+    )
+  const color = vi.spyOn(vowel, 'glideColor').mockReturnValue(0.35)
+  vi.spyOn(vowel, 'vowelBoundary').mockReturnValue({ at: 42, change: 0.33 })
+  expect(split()).toEqual([note(61, 0.2, 0.42), note(60, 0.42, 0.64)])
+  expect(split(60)).toEqual([n])
+  color.mockReturnValue(0.12)
+  expect(split()).toEqual([n])
+  color.mockReturnValue(0.35)
+  mark(61, 0.42, 0.64, 150)
+  expect(split()).toEqual([n])
+})
+
 test('弱字头连续滑向长音时容许轻微音色变化，换气和独立短音都保留', () => {
   const { map, mark } = observations()
   mark(58, 0.3, 0.45, 75, 90)

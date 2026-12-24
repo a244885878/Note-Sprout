@@ -52,7 +52,7 @@ export function possibleDisplacement(n: Onset, next: Onset, step: number) {
 
 export function linkedSpan(n: Onset, step: number) {
   const duration = n.end - n.start
-  return duration >= Math.max(0.31, step * 1.6) && duration <= Math.min(0.95, 4 * step)
+  return duration >= Math.max(0.31, step * 1.6) && duration <= Math.min(0.95, 5 * step)
 }
 
 // 原始起音峰只作候选。略过键首和尾部，不能把同一次起音的余波重算一次。

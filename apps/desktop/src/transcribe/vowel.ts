@@ -40,6 +40,36 @@ export function glideColor(pcm: Float32Array, at: number, pitch: (tick: number) 
   return change / 4
 }
 
+// 闭口鼻音过渡到元音时，音高和响度可以很稳，起音模型却会在高频
+// 打开时再报一次。用二阶差分测高频占比，单纯的渐强不会通过检查。
+export function nasalOpening(pcm: Float32Array, start: number, at: number) {
+  if (start < 0 || at - start < 15 || (at + 9) * 80 > pcm.length) return
+  function band(a: number, b: number) {
+    let total = 0,
+      high = 0
+    for (let i = a * 80; i < b * 80; i++) {
+      total += pcm[i]! ** 2
+      high += (pcm[i]! - 2 * pcm[i - 1]! + pcm[i - 2]!) ** 2
+    }
+    return { power: total / ((b - a) * 80), ratio: Math.sqrt(high / Math.max(1e-8, total)) }
+  }
+  const closed = band(at - 11, at - 2)
+  if (closed.power < 0.0001 || closed.ratio > 0.16) return
+  const open = band(at + 2, at + 9)
+  const change = open.power / closed.power
+  if (change < 0.42 || change > 2.4 || open.ratio < Math.max(0.36, 3 * closed.ratio)) return
+
+  // 从这个音的开头就闭口，保留一次触键。前面已有清晰的元音时，
+  // 连续发声中的这一次重新开口可以作为换字证据。遇到气口沿用原判定。
+  let distinct = false
+  for (let i = start + 4; i <= at - 5; i += 2) {
+    const part = band(i, i + 3)
+    if (part.power < 0.25 * closed.power || part.power > 4 * closed.power) return
+    if (part.ratio > 0.17) distinct = true
+  }
+  return distinct ? 'reopened' : 'initial'
+}
+
 export function vowelBoundary(pcm: Float32Array, midi: number, tick: number) {
   const f = hz(midi)
   const count = Math.min(14, Math.floor(3920 / f))

@@ -1,6 +1,6 @@
 import { innerAttacks, keyEvidence, linkedSpan, possibleDisplacement } from './keyEvidence'
 import type { Onset } from './pitch'
-import { glideColor, vowelBoundary } from './vowel'
+import { glideColor, nasalOpening, vowelBoundary } from './vowel'
 
 const tick = (seconds: number) => Math.round(seconds * 100)
 
@@ -55,26 +55,68 @@ export function alignEntries(
     return n
   }
 
-  // 连唱同键有时完全没有音量谷。要求另一次起音、元音变化、
-  // 两侧持续发声同时成立。单有呼吸、渐强或连贯的滑音都不再敲键。
+  // 相邻两个字有时被归在较长的后一个音上。两边都有接近八分音符的
+  // 时值，且前一个键在换字后明显消退，才考虑分开。持续的和声不算。
+  function neighbor(n: Onset, at: number) {
+    const first = at - tick(n.start)
+    const last = tick(n.end) - at
+    const beat = step * 100
+    if (Math.min(first, last) < Math.max(16, beat * 0.75) || Math.max(first, last) > beat * 1.35)
+      return
+    const from = (at - 16) / 100
+    const to = (at - 2) / 100
+    const current = keyEvidence(map, n.midi, from, to)
+    for (const key of [n.midi - 1, n.midi + 1]) {
+      if (count(at - 16, at - 2, key) < 6) continue
+      const head = keyEvidence(map, key, from, to)
+      if (!head || head.mean <= Math.max(0.45, (current?.mean ?? 0) + 0.08) || head.peak <= 0.55)
+        continue
+      // 起音有时早于元音。前后两个窗口已由各自主键确认模型覆盖，
+      // 同一窗口内另一键没有输出表示它已消失。
+      const onset = Math.max(head.onset, keyEvidence(map, key, n.start, to)?.onset ?? 0)
+      const tail = keyEvidence(map, key, at / 100, (at + 12) / 100)
+      if (onset > 0.56 && (tail?.mean ?? 0) < head.mean * 0.45) return key
+    }
+  }
+
+  // 要求另一次起音、元音变化和两侧的持续发声同时成立。
+  // 单有呼吸、渐强或连贯的滑音都不再敲键。
   function linked(n: Onset) {
     if (!linkedSpan(n, step)) return
     const key = n.midi
     const a = tick(n.start),
       b = tick(n.end)
     for (const at of innerAttacks(map, n, Math.max(0.13, step * 0.62))) {
-      if (count(Math.max(a, at - 17), at, key) < 12 || count(at, Math.min(at + 17, b), key) < 12)
-        continue
-      const left = keyEvidence(map, key, (at - 12) / 100, at / 100)
+      const held = count(at, Math.min(at + 17, b), key)
+      if (held < 8) continue
       const right = keyEvidence(map, key, at / 100, (at + 12) / 100)
-      if (!left || !right || Math.min(left.mean, right.mean) < 0.51) continue
+      if (!right || right.mean < 0.51) continue
+      if (held >= 12 && right.mean > 0.6 && right.onset > 0.69) {
+        const first = neighbor(n, at)
+        if (
+          first &&
+          glideColor(pcm, at, raw) > 0.24 &&
+          (vowelBoundary(pcm, key, at)?.change ?? 0) > 0.2
+        )
+          return { time: at / 100, first }
+      }
+
+      const before = count(Math.max(a, at - 17), at, key)
+      if (before < 12) continue
+      const left = keyEvidence(map, key, (at - 12) / 100, at / 100)
+      if (!left || left.mean < 0.51) continue
+      const opening = nasalOpening(pcm, a, at)
+      if (opening === 'initial') continue
+      if (opening === 'reopened' && before >= 14 && at - a >= 28 && b - at >= 22)
+        return { time: at / 100, first: key }
+      if (held < 12) continue
       const edge = vowelBoundary(pcm, key, at)
       if (!edge || edge.change < 0.28 || glideColor(pcm, at, raw) < 0.25) continue
       // 模型的起音峰和换字位置可能错开。折中后的落键处也要听得到
       // 元音变化，避免在同一长音里因短时泛音波动再敲一次。
       const split = Math.round((edge.at + at) / 2)
       if (split !== at && (vowelBoundary(pcm, key, split)?.change ?? 0) < 0.28) continue
-      return split / 100
+      return { time: split / 100, first: key }
     }
   }
 
@@ -202,8 +244,9 @@ export function alignEntries(
       output.push(...replacement)
       i++
     } else {
-      const at = linked(n)
-      if (at) output.push({ ...n, end: at }, { ...n, start: at })
+      const split = linked(n)
+      if (split)
+        output.push({ ...n, midi: split.first, end: split.time }, { ...n, start: split.time })
       else output.push({ ...landing(n) })
     }
   }
