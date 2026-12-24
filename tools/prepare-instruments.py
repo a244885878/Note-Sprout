@@ -12,7 +12,7 @@ import sys
 import numpy as np
 from scipy.signal import resample_poly
 
-from pcm_bank import add_sample, balance_piano, loop, rate, rms, save_bank, tune
+from pcm_bank import add_sample, balance_piano, calm_piano_tail, loop, rate, rms, save_bank, tune
 
 sf = Path(sys.argv[1]).read_bytes()
 if hashlib.sha256(sf).hexdigest() != "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0":
@@ -89,6 +89,8 @@ for tone, i in instruments.items():
         drift = 0
         if tone == 'piano' and key in (50, 54):
             x, hz, drift = balance_piano(np.rint(x*32767)/32767, key, hz, point)
+        if tone == 'piano' and key >= 72:
+            x = calm_piano_tail(np.rint(x*32767)/32767, point)
         if tone == 'saxophone':
             body = np.tile(x[point:], int(np.ceil(rate/(len(x)-point))))
             drift = round(float(1200*np.log2(hz/tune(body, key))), 2)

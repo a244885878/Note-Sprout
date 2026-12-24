@@ -6,6 +6,7 @@ import {
   hammerHold,
   instrument,
   leadGain,
+  pedalGain,
   sustainGain,
   toneCutoff,
 } from './instrument'
@@ -96,7 +97,7 @@ export function createSynth(tone: Tone) {
     const gate = context.createGain()
     // 分轨的力度来自持续声部。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
     const pianoLead = tone === 'piano' && (options.lead || vocalExpression(curve))
-    const withPedal = tone === 'piano' && !!options.pedal
+    const withPedal = tone === 'piano' && !pianoLead && !!options.pedal
     const phrased = pianoLead || withPedal
     // 在连唱的元音中换键宜贴键，收声后重新开口则保留清楚的槌音。
     // 只改变触键和制音，不把歌声每一帧的抖动直接乘到钢琴采样上。
@@ -119,18 +120,30 @@ export function createSynth(tone: Tone) {
         : 0
     const trim = pianoLead
       ? (0.66 * balance * 10 ** ((presence + bodyLift) / 20)) / Math.max(1, (velocity / 84) ** 0.85)
-      : 1
-    // 人声主旋律的钢琴轻触时收暗琴槌声。其他声部仍走原来的短反射。
+      : withPedal && source.buffer
+        ? pedalGain(source.buffer, midi, velocity)
+        : 1
+    let filtered: AudioNode = body
     if (phrased) {
       if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
       else pianoRoom ??= phraseRoom(context, master, 'pedal')
       const cutoff = pianoLead
         ? 1150 + 6000 * (velocity / 110) ** 2.05 * (1 - 0.34 * touch) + 90 * presence
-        : 510 + 3400 * (velocity / 110) ** 2
-      // 弹唱前奏有轻触的高音，给实际基频留余量，收掉过亮的槌击泛音。
-      const floor = pianoLead ? unit * 3 : frequency(midi) * 1.16
+        : 520 + 3300 * (velocity / 110) ** 2
+      const floor = pianoLead ? unit * 3 : frequency(midi) * 1.25
       if (pianoLead) body.Q.value = -5.5
       body.frequency.value = Math.min(body.frequency.value, Math.max(floor, cutoff))
+      // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
+      if (withPedal) {
+        const mellow = context.createBiquadFilter()
+        mellow.type = 'lowpass'
+        mellow.Q.value = -3
+        mellow.frequency.value = Math.max(
+          1.42 * frequency(midi),
+          680 + 3800 * (velocity / 110) ** 2,
+        )
+        filtered = body.connect(mellow)
+      }
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
     const peak = gain * trim * (velocity / 80) ** 1.25
@@ -145,7 +158,7 @@ export function createSynth(tone: Tone) {
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const onset = pianoLead ? 0.002 + 0.004 * touch : withPedal ? 0.009 : attack
+    const onset = pianoLead ? 0.002 + 0.004 * touch : withPedal ? 0.004 + 0.005 * soft : attack
     const rise = Math.min(elapsed ? 0.01 : onset, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
@@ -264,8 +277,7 @@ export function createSynth(tone: Tone) {
       pianoLead && curve ? Math.min(1, Math.max(0, (Math.abs(curve.cents[0] ?? 0) - 50) / 95)) : 0
     const hammerLevel =
       phrased && !elapsed && source.buffer
-        ? hammerGain(source.buffer, pianoLead) *
-          10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
+        ? hammerGain(source.buffer) * 10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
@@ -286,7 +298,7 @@ export function createSynth(tone: Tone) {
       const hammer = context.createGain()
       const lift = 0.18 / base
       // 高音弦在前 300 毫秒已明显衰减，踏板托音要赶在这里，不能等到循环点。
-      const supportAt = withPedal && unit > 650 ? Math.min(sustainTime, 0.3 / base) : sustainTime
+      const supportAt = withPedal && unit > 550 ? Math.min(sustainTime, 0.34 / base) : sustainTime
       const portion = Math.max(0, Math.min(1, (elapsed - lift) / (supportAt - lift)))
       hammer.gain.value = elapsed ? support ** portion : hammerLevel
       if (!elapsed) {
@@ -297,8 +309,8 @@ export function createSynth(tone: Tone) {
         hammer.gain.setValueAtTime(support ** portion, start + Math.max(0, lift - elapsed))
         hammer.gain.exponentialRampToValueAtTime(support, start + supportAt - elapsed)
       }
-      body.connect(hammer).connect(envelope)
-    } else body.connect(envelope)
+      filtered.connect(hammer).connect(envelope)
+    } else filtered.connect(envelope)
     nodes.forEach((node) => {
       if (node === source) {
         const skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0

@@ -85,6 +85,62 @@ function answer(frames: Float64Array[], reference: number, from: Key, to: Key) {
 }
 
 // 弦乐等持续声部叠上来后，单帧最响的音经常是低音或内声部。
+// 合奏里几个和弦音能同时带出高八度的泛音。按整句统计高音区独立的
+// 谱峰。只有零星高峰时，让中声部的旋律更容易被选中，避免每一拍跳换声部。
+function middleWeight(frames: Float64Array[], start: number, end: number, reference: number) {
+  if (end - start < 8) return 0
+  let treble = 0
+  for (let i = start; i < end; i++) {
+    const frame = frames[i]!
+    for (let k = 76; k <= 93; k++) {
+      const level = frame[k]!
+      if (
+        level > reference * 0.3 &&
+        level > frame[k - 12]! * 1.3 &&
+        level > frame[k - 1]! &&
+        level > frame[k + 1]!
+      ) {
+        treble++
+        break
+      }
+    }
+  }
+  return Math.min(1, Math.max(0, (0.45 - treble / (end - start)) * 5))
+}
+
+// 低音和旋律同拍起奏，低音稍响时，检查有独立增长且持续到下一格的
+// 上方谱峰。低音的二至五次泛音不算另一个声部。
+function sustainedHits(
+  attacks: ReturnType<typeof attack>[],
+  frames: Float64Array[],
+  start: number,
+  end: number,
+  reference: number,
+) {
+  const hits = attacks.slice()
+  for (let i = start; i < end; i++) {
+    const hit = attacks[i]
+    if (!hit || hit.midi >= 67) continue
+    const frame = frames[i]!
+    let threshold = Math.max(0.32, hit.rise * 0.65)
+    for (let midi = 67; midi <= 93; midi++) {
+      const level = frame[midi]! / reference
+      const rise = level - (frames[i - 1]?.[midi] ?? 0) / reference
+      if (
+        rise < threshold ||
+        level < 0.36 ||
+        frame[midi]! <= Math.max(frame[midi - 1]!, frame[midi + 1]!) ||
+        (frames[i + 1]?.[midi] ?? 0) < reference * 0.27 ||
+        [12, 19, 24, 28].includes(midi - hit.midi)
+      )
+        continue
+      threshold = rise
+      hits[i] = { midi, level, rise }
+    }
+  }
+  return hits
+}
+
 // 在一整段上选有持续支持的旋律路径，只在换音时落键。
 function sustainedLine(
   frames: Float64Array[],
@@ -92,8 +148,13 @@ function sustainedLine(
   start: number,
   end: number,
   reference: number,
-  hits: ReturnType<typeof attack>[],
+  attacks: ReturnType<typeof attack>[],
+  evidence?: Evidence,
 ) {
+  const middle = middleWeight(frames, start, end, reference)
+  // 在这一组起音中选择声部，原始测量留给相邻乐段判断交界。
+  const hits = middle > 0.5 ? sustainedHits(attacks, frames, start, end, reference) : attacks
+  const center = 70 - 7 * middle
   let paths: Path[] = []
   for (let slot = start; slot < end; slot++) {
     const frame = frames[slot]!
@@ -114,12 +175,18 @@ function sustainedLine(
       const hit = hits[slot]
       const onset =
         hit?.midi === k && k >= 67 && held > reference * 0.2 ? Math.min(1, hit.rise) * 0.75 : 0
-      const score = (Math.log1p(level) + onset) * (1 + Math.min(2.1, Math.max(0, k - 70) * 0.15))
+      // 模型只辅助选择当前实测到的音，最多调整 15% 的权重。
+      const prob = middle > 0 && value > 0 ? evidence?.(slot, k)?.mean : undefined
+      const weight =
+        prob === undefined ? 1 : 1 + middle * Math.max(-0.15, Math.min(0.15, (prob - 0.27) * 0.6))
+      const register = 1 + Math.min(2.1, Math.max(0, k - center) * 0.15)
+      const score = (Math.log1p(level) + onset) * register * weight
       let previous: Path | undefined,
         best = 0
       for (const prior of paths) {
         const jump = Math.abs(prior.midi - k)
-        const continuity = prior.score - (jump ? 0.54 + jump * 0.043 : 0)
+        const leap = Math.max(0, jump - 5) * 0.12 * middle
+        const continuity = prior.score - (jump ? 0.54 + jump * 0.043 + leap : 0)
         if (!previous || continuity > best) {
           best = continuity
           previous = prior
@@ -144,7 +211,11 @@ function sustainedLine(
     // 渐强时第一次达到起音门限才落键。已发声后允许短时回落，
     // 除非有新的强起音或明确停顿，不因跨过同一门限再次敲键。
     if (level < 0.095) sounding = 0
-    const swelling = level >= 0.095 && level > before * 1.15 && after > 0.28
+    const swelling =
+      level >= 0.095 &&
+      level > before * 1.15 &&
+      after > 0.28 &&
+      (middle < 0.5 || after < level * 3.5)
     const renewed = before < 0.2 && level > 0.43 && keys.at(-1)?.slot !== slot - 1
     if ((level >= 0.2 || swelling) && (sounding !== midi || renewed)) {
       const strength = Math.min(1, Math.max(level, after * 0.85))
@@ -155,10 +226,15 @@ function sustainedLine(
   // 持续弦乐盖住换气间的钢琴时，旋律路径会连续几拍停在同一键。
   // 只接入原分轨里有独立起音、下一格仍在响的琴键。前后各留一格，
   // 不把一个和弦的几个泛音拆成跑动，也不跨过安静的休止。
+  // 合奏结束的最后一格也可能有收束音。只有独立起音、持续音都明确，
+  // 且还能向后核对一格时，才保留这个位置。
+  const terminal = hits[end - 1]
+  const landing = terminal && evidence?.(end - 1, terminal.midi)
+  const closing = landing && landing.onset > 0.7 && landing.mean > 0.48 && end < frames.length
   const result: Key[] = []
   for (const [i, note] of keys.entries()) {
     result.push(note)
-    const until = keys[i + 1]?.slot ?? end
+    const until = keys[i + 1]?.slot ?? (closing ? end + 1 : end)
     for (let slot = note.slot + 2; slot <= until - 2; slot++) {
       const hit = hits[slot]
       if (!hit || hit.midi < 60 || hit.midi === result.at(-1)!.midi) continue
@@ -268,7 +344,7 @@ export function upperLine(
     if (dense(i)) {
       const start = i
       while (i + 1 < frames.length && dense(i + 1)) i++
-      const sustained = sustainedLine(frames, crowded, start, i + 1, reference, hits)
+      const sustained = sustainedLine(frames, crowded, start, i + 1, reference, hits, evidence)
       const first = sustained[0]
       const prior = keys.at(-1)
       // 独奏进入合奏的第一格，跟踪器可能立即转向同一根弦的高八度。

@@ -39,6 +39,26 @@ def balance_piano(x, key, hz, point):
     return x + change*weight, hz, drift
 
 
+def calm_piano_tail(x, point):
+    # 高音区的个别弦组在约一秒处重新变响，踏板会把它放大成第二次击键。
+    # 只处理音身之后超过 4 dB 的回升，保留琴槌、小幅拍频和整个循环接缝。
+    start, window = round(.26*rate), round(.09*rate)
+    if point-start < 2*window:
+        return x
+    y = x[start:point]
+    level = np.sqrt(np.maximum(1e-6, uniform_filter1d(y*y, window)))
+    quiet = np.minimum.accumulate(level)
+    if np.max(level/quiet) < 10**(4/20):
+        return x
+    gain = uniform_filter1d(np.minimum(1, quiet/level), round(.035*rate))
+    fade = round(.055*rate)
+    gain[:fade] = np.linspace(1, gain[fade-1], fade)
+    gain[-fade:] = np.linspace(gain[-fade], 1, fade)
+    out = x.copy()
+    out[start:point] *= gain
+    return out
+
+
 def clean_guzheng_g4(x):
     # 原始 G4 在约 0.2 秒处混入另一根弦的拨弦声。去掉其高频瞬态和
     # 四个偏离 G4 的共振峰，滤波前后渐变，保留本弦的起音和长按接缝。

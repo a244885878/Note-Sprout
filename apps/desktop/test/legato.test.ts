@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { hammerGain, leadGain, sustainGain, zoneFor } from '../src/piano/instrument'
+import { hammerGain, leadGain, pedalGain, sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
 import { compileScore, type ScoreData } from '../src/library/score'
@@ -21,40 +21,43 @@ function param() {
 
 const connect = <T>(node: T) => node
 
-test('钢琴主奏只保留高通后的短反射，声卡切换不改变中音区的强弱', () => {
-  function response(sampleRate: number) {
-    const channels: Float32Array[] = []
-    const context = {
-      sampleRate,
-      createGain: () => ({ connect }),
-      createConvolver: () => ({ connect }),
-      createBuffer: (_count: number, length: number) => ({
-        getChannelData: (channel: number) => (channels[channel] = new Float32Array(length)),
-      }),
-    }
-    phraseRoom(context as unknown as AudioContext, {} as AudioNode, 'lead')
-    return channels
-      .map((data) => {
-        expect(data.slice(0, Math.floor(sampleRate * 0.015)).every((v) => v === 0)).toBe(true)
-        expect(Math.abs(data.reduce((sum, v) => sum + v, 0))).toBeLessThan(0.001)
-        return [165, 233, 262, 330, 440, 880].map((hz) => {
-          let real = 0,
-            imag = 0
-          for (let i = 0; i < data.length; i++) {
-            const phase = (2 * Math.PI * hz * i) / sampleRate
-            real += data[i]! * Math.cos(phase)
-            imag += data[i]! * Math.sin(phase)
-          }
-          return Math.hypot(real, imag)
+test.each(['lead', 'pedal'] as const)(
+  '钢琴 %s 只保留高通后的短反射，声卡切换不改变中音区的强弱',
+  (mode) => {
+    function response(sampleRate: number) {
+      const channels: Float32Array[] = []
+      const context = {
+        sampleRate,
+        createGain: () => ({ connect }),
+        createConvolver: () => ({ connect }),
+        createBuffer: (_count: number, length: number) => ({
+          getChannelData: (channel: number) => (channels[channel] = new Float32Array(length)),
+        }),
+      }
+      phraseRoom(context as unknown as AudioContext, {} as AudioNode, mode)
+      return channels
+        .map((data) => {
+          expect(data.slice(0, Math.floor(sampleRate * 0.015)).every((v) => v === 0)).toBe(true)
+          expect(Math.abs(data.reduce((sum, v) => sum + v, 0))).toBeLessThan(0.001)
+          return [165, 233, 262, 330, 440, 880].map((hz) => {
+            let real = 0,
+              imag = 0
+            for (let i = 0; i < data.length; i++) {
+              const phase = (2 * Math.PI * hz * i) / sampleRate
+              real += data[i]! * Math.cos(phase)
+              imag += data[i]! * Math.sin(phase)
+            }
+            return Math.hypot(real, imag)
+          })
         })
-      })
-      .flat()
-  }
-  const reference = response(48000)
-  expect(reference).toHaveLength(12)
-  expect(Math.max(...reference)).toBeGreaterThan(0.05)
-  response(44100).forEach((v, i) => expect(Math.abs(v - reference[i]!)).toBeLessThan(0.001))
-})
+        .flat()
+    }
+    const reference = response(48000)
+    expect(reference).toHaveLength(12)
+    expect(Math.max(...reference)).toBeGreaterThan(0.05)
+    response(44100).forEach((v, i) => expect(Math.abs(v - reference[i]!)).toBeLessThan(0.001))
+  },
+)
 
 const oscillator = () => ({
   frequency: param(),
@@ -112,7 +115,7 @@ function instrument(tone: Tone) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-test('相同波峰下保留自然衰减的琴槌，高音尖峰和弹唱和弦仍各自限幅', () => {
+test('相同波峰下保留自然衰减的琴槌，只压低过强的高音尖峰', () => {
   function sample(attack: number) {
     const pcm = new Float32Array(4800).fill(0.14)
     pcm.fill(attack, 0, 1440)
@@ -121,14 +124,38 @@ test('相同波峰下保留自然衰减的琴槌，高音尖峰和弹唱和弦�
   }
   const warm = sample(0.17)
   const sharp = sample(0.38)
-  expect(hammerGain(warm)).toBeCloseTo(0.4 / 0.55)
-  expect(hammerGain(warm, true)).toBe(1)
-  expect(hammerGain(sharp, true)).toBeCloseTo(0.4 / 0.55)
-  expect(hammerGain(sharp)).toBe(hammerGain(warm))
+  expect(hammerGain(warm)).toBe(1)
+  expect(hammerGain(sharp)).toBeCloseTo(0.4 / 0.55)
   expect(leadGain(warm)).toBeLessThan(1)
-  expect(hammerGain(warm)).toBeCloseTo(0.4 / 0.55)
+  expect(hammerGain(warm)).toBe(1)
   const tiny = { getChannelData: () => new Float32Array([0.8, 0]) }
-  expect(hammerGain(tiny, true)).toBeCloseTo(0.5)
+  expect(hammerGain(tiny)).toBeCloseTo(0.5)
+})
+
+test('弹唱踏板保留高音区轻重，音身补偿与主旋律各自限幅', () => {
+  const sample = { getChannelData: () => new Float32Array(4800).fill(0.08) }
+  const loud = pedalGain(sample, 84, 80)
+  expect(loud).toBeCloseTo(1.08 * 1.28)
+  expect(leadGain(sample)).toBeCloseTo(1.12)
+  expect(pedalGain(sample, 84, 35)).toBeLessThan(pedalGain(sample, 60, 35))
+  expect(pedalGain(sample, 60, 35)).toBeLessThan(loud)
+  expect(pedalGain(sample, 40, 35)).toBe(loud)
+  expect(pedalGain(sample, 84, 80)).toBe(loud)
+})
+
+test('弹唱示范和手弹共用踏板触键，松键仅衰减当前键且可截断', () => {
+  const { synth, gains, nodes, context } = instrument('piano')
+  const pedal = 0.3
+  synth.play(84, 0, 1, 45, 0.25, pedal)
+  const lift = synth.playKey(84, 45, undefined, 1, false, pedal)
+  expect(gains[2]!.linearRampToValueAtTime.mock.calls[0]).toEqual(
+    gains[4]!.linearRampToValueAtTime.mock.calls[0],
+  )
+  context.currentTime = 0.25
+  lift()
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledWith(0, 0.25, expect.closeTo(0.09))
+  expect(gains[3]!.setTargetAtTime).not.toHaveBeenCalled()
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.79))
 })
 
 test('只托住衰减过快的钢琴采样，保留自然回落且限制补偿幅度', () => {

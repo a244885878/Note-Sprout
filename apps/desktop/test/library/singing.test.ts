@@ -51,12 +51,12 @@ test('低音 D1 和分解和弦的休止随谱保存，手写谱继续保留原�
   expect(restored(data).legacyVoice).toBe(true)
   expect(restored({ ...data, title: '手动校正' }).legacyVoice).toBe(false)
 
-  for (let revision = 1; revision < 10; revision++) {
+  for (let revision = 1; revision < 11; revision++) {
     const vocalAnalysis = `swift-${revision}`
     expect(restored({ ...data, vocalAnalysis }).legacyVoice).toBe(true)
     expect(restored({ ...data, title: '手动校正', vocalAnalysis }).legacyVoice).toBe(false)
   }
-  expect(restored({ ...data, vocalAnalysis: 'swift-10' }).legacyVoice).toBe(false)
+  expect(restored({ ...data, vocalAnalysis: 'swift-11' }).legacyVoice).toBe(false)
   const song = arrange({ ...data, title: '低音练习', author: '测试' })
   expect(song.harmony[0]!.chords).toEqual(['D', 'D'])
   expect(song.vocal.notes[0]!.key.midi % 12).toBe(2)

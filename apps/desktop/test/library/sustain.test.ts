@@ -248,6 +248,67 @@ test('密集和声中的渐强高音只起一次，短暂变弱不重弹', () =>
   expect(keys[10]).toBe(82)
 })
 
+test('独奏转入合奏后不会在每次泛音衰减时掉八度，真正的高声部保留', () => {
+  const trace = (treble: boolean) =>
+    upperLine(32, (i) => {
+      const f = new Float64Array(107)
+      if (i < 8) {
+        if (i % 2 === 0) f[80 + i] = 1
+        return f
+      }
+      for (const k of [48, 51, 54, 57, 60]) f[k] = 0.4
+      const center = [70, 72, 70, 69][Math.floor((i - 8) / 6)]!
+      const phase = (i - 8) % 6
+      f[center] = phase ? 0.85 : 1
+      f[center + 12] = treble ? 1.4 : phase < 3 ? 0.52 : 0
+      if (!phase) f[58] = 1.4
+      return f
+    })!
+      .flatMap((bar) => bar.pattern)
+      .slice(8)
+      .flatMap((m, i) => (m ? [[i, m]] : []))
+  expect(trace(false)).toEqual([
+    [0, 70],
+    [6, 72],
+    [12, 70],
+    [18, 69],
+  ])
+  expect(trace(true)).toEqual([
+    [0, 82],
+    [6, 84],
+    [12, 82],
+    [18, 81],
+  ])
+})
+
+test('合奏过渡到稀疏尾奏时，只保留有独立起音并持续的收束音', () => {
+  function ending(onset: number, mean: number) {
+    const phrase = upperLine(
+      32,
+      (i) => {
+        const f = new Float64Array(107)
+        if (i < 8) {
+          if (i % 2 === 0) f[80 + i] = 1
+          return f
+        }
+        if (i < 25) for (const k of [48, 51, 54, 57, 60]) f[k] = 0.4
+        if (i < 29) f[70] = 0.68
+        if (i >= 25 && i < 29) f[62] = i === 25 ? 0.74 : 0.46
+        return f
+      },
+      undefined,
+      (i, midi) => (i === 25 && midi === 62 ? { mean, onset, peak: 0.83, floor: 0.2 } : undefined),
+    )
+    return phrase!
+      .flatMap((b) => b.pattern)
+      .slice(8)
+      .filter(Boolean)
+  }
+  expect(ending(0.86, 0.65)).toEqual([70, 62])
+  expect(ending(0.36, 0.65)).toEqual([70])
+  expect(ending(0.86, 0.14)).toEqual([70])
+})
+
 test('小节末的高音按实际余振跨线，下一小节不重复起音', () => {
   const phrase = upperLine(16, (i) => {
     const f = new Float64Array(107)
