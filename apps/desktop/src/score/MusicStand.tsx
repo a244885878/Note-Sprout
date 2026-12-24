@@ -1,13 +1,25 @@
 import { LeftOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, Flex, Tooltip } from 'antd'
+import { Button, Flex, Segmented, Tooltip } from 'antd'
+import { useState } from 'react'
 import type { Session } from '@/piano/session'
 import SongControls, { ImmersiveActions, type Controls, type Selection } from './SongControls'
 import Guide from './Guide'
 import Lyrics from '../lyrics/Lyrics'
 import Score from './Score'
+import type { Notation } from './numbered'
 import WindowScene from './window/WindowScene'
 import './windowsill.css'
 import './immersion.css'
+import './numbered.css'
+
+const notationKey = 'notesprout.notation'
+function savedNotation(): Notation {
+  try {
+    return localStorage.getItem(notationKey) === 'numbered' ? 'numbered' : 'staff'
+  } catch {
+    return 'staff'
+  }
+}
 
 interface Props {
   session: Session
@@ -27,6 +39,16 @@ export default function MusicStand({
   selection,
 }: Props) {
   const { score, song, arrangement } = selection
+  const [notation, setNotation] = useState(savedNotation)
+  const alternate = notation === 'staff' ? '简谱' : '五线谱'
+  function changeNotation(value: Notation) {
+    setNotation(value)
+    try {
+      localStorage.setItem(notationKey, value)
+    } catch {
+      // 禁用本地存储时，当前页面内的选曲和演奏仍沿用这次选择。
+    }
+  }
   const immersive = controls.immersion?.active
   const { notes, pageFor, measures } = score
   const complete = session.mode === 'complete'
@@ -139,6 +161,24 @@ export default function MusicStand({
               />
             )}
           </div>
+          <Segmented<Notation>
+            className="notation-choice"
+            aria-label="记谱方式"
+            value={notation}
+            onChange={changeNotation}
+            options={[
+              { label: '五线谱', value: 'staff' },
+              { label: '简谱', value: 'numbered' },
+            ]}
+          />
+          <Button
+            className="notation-toggle"
+            type="text"
+            aria-label={'切换到' + alternate}
+            onClick={() => changeNotation(notation === 'staff' ? 'numbered' : 'staff')}
+          >
+            {alternate}
+          </Button>
           {immersive ? (
             <ImmersiveActions session={session} controls={controls} />
           ) : (
@@ -170,6 +210,7 @@ export default function MusicStand({
         <div className="notation">
           <Score
             score={score}
+            notation={notation}
             title={song.title}
             chords={arrangement === 'vocal' ? harmony : undefined}
             current={current}

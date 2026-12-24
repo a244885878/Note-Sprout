@@ -1,5 +1,7 @@
 import type { ScoreData } from '../library/score'
 import type { Harmony } from '../library/arrangement'
+import { NumberedNote, NumberedSignature } from './NumberedSymbols'
+import { numberedBar, type Notation, type PrintedNote } from './numbered'
 import './score.css'
 
 // C 大调练习谱。五线谱的下加一线是 C4，相邻自然音相差半个线距。
@@ -18,6 +20,17 @@ function spaceNotes(bar: ScoreData['notes']) {
     const duration = Math.max(1, Math.round(Math.min(note.duration, 8 - note.offset)))
     return { ...note, offset, duration }
   })
+}
+
+function chordAt(measure: PrintedNote[], i: number) {
+  // 简谱按符号宽度排版，把和弦放在对应拍上方。
+  if (measure[0]?.figure) {
+    for (const note of measure) {
+      const symbol = note.figure?.symbols.find((s) => s.start >= 2 * i)
+      if (symbol) return symbol.x
+    }
+  }
+  return xAt(i * 4)
 }
 
 function Clef() {
@@ -42,9 +55,86 @@ function Clef() {
   )
 }
 
+function StaffNote({
+  note,
+  measure,
+  score,
+}: {
+  note: ScoreData['notes'][number]
+  measure: ScoreData['notes']
+  score: ScoreData
+}) {
+  const { key, degree, duration, offset, index, shift, tied } = note
+  const y = yAt(degree)
+  const { notes } = score
+  const previous = measure.filter((n) => !n.rest && n.index < index && n.degree === degree).at(-1)
+  const accidental = key.black ? '♯' : previous?.key.black ? '♮' : undefined
+  const firstOfPair = offset % 2 === 0
+  const neighbor = notes[firstOfPair ? index + 1 : index - 1]
+  const paired =
+    !score.precise &&
+    duration === 1 &&
+    !neighbor?.rest &&
+    neighbor?.duration === 1 &&
+    neighbor.measure === measure[0]!.measure
+  const dy = paired && neighbor ? (yAt(neighbor.degree) - y) * 0.32 : 0
+  const down = paired && neighbor ? degree + neighbor.degree >= 26 : degree >= 13
+  const dx = down ? -7 : 7
+  const end = (down ? 39 : -39) + dy
+  return (
+    <>
+      {[22, 106, 120]
+        .filter((line) => (line < 36 ? y <= line : y >= line))
+        .map((line) => (
+          <path key={line} d={`M-12 ${line - y}h24`} stroke="currentColor" strokeWidth="1.6" />
+        ))}
+      {tied && (
+        <path
+          d="M-19 7 Q-10 14 0 7"
+          stroke="currentColor"
+          fill="none"
+          strokeWidth="1.5"
+          aria-label="延音"
+        />
+      )}
+      {accidental && (
+        <text className="sharp-sign" x="-16" y="6">
+          {accidental}
+        </text>
+      )}
+      {shift !== 0 && (
+        <text className="octave-mark" textAnchor="middle" y={15 - y}>
+          {shift > 0 ? '↑' : '↓'}
+          {Math.abs(shift) * 7 + 1}
+        </text>
+      )}
+      <ellipse rx="8.2" ry="5.6" transform="rotate(-22)" fill="currentColor" />
+      {duration >= 4 && <ellipse rx="3.6" ry="5.2" transform="rotate(-40)" fill="var(--paper)" />}
+      {duration < 8 && <path d={`M${dx} 0V${end}`} stroke="currentColor" strokeWidth="1.8" />}
+      {(duration === 3 || duration === 6) && (
+        <circle cx="12" cy={y % 14 === 8 ? -6 : 0} r="2.2" fill="currentColor" />
+      )}
+      {duration === 1 && !paired && (
+        <path
+          transform={`translate(${dx},${end}) scale(1,${down ? -1 : 1})`}
+          d="M0 0Q1 5 8 12T9 28Q13 15 0 10Z"
+          fill="currentColor"
+        />
+      )}
+      {paired && firstOfPair && neighbor && (
+        <path
+          d={`M${dx - 0.8} ${end}l30.6 ${yAt(neighbor.degree) - y - 2 * dy}v${down ? -5 : 5}l-30.6 ${y - yAt(neighbor.degree) + 2 * dy}Z`}
+          fill="currentColor"
+        />
+      )}
+    </>
+  )
+}
+
 interface Props {
   score: ScoreData
   title: string
+  notation?: Notation
   chords?: Harmony[]
   current?: number
   hints: boolean
@@ -64,24 +154,33 @@ export default function Score({
   score,
   title,
   chords,
+  notation = 'staff',
 }: Props) {
   const { notes, measures } = score
   const barCount = measures.length
-  const visible = measures
-    .slice(first, first + perPage)
-    .map((bar) => (score.precise ? spaceNotes(bar) : bar))
+  const numbered = notation === 'numbered'
+  const visible: PrintedNote[][] = measures.slice(first, first + perPage).map((bar) => {
+    if (numbered) return numberedBar(bar)
+    return score.precise ? spaceNotes(bar) : bar
+  })
   // 每小节的 viewBox 宽 248。将空缺小节均分到两侧，翻页时保持谱号和音符大小不变。
   const margin = ((perPage - visible.length) * 248) / 2
   const spacer = margin > 0 && <div style={{ flex: margin }} aria-hidden="true" />
   const cursor =
     current === undefined ? undefined : visible.flat().find((note) => note.index === current)
-  const sprout = cursor && !chords && !cursor.shift && cursor.degree < 19
+  const cursorX = cursor && (cursor.figure?.x ?? xAt(cursor.offset))
+  const cursorWidth = Math.min(26, cursor?.figure?.symbols[0]?.width ?? 26)
+  const sprout = cursor && !chords && (numbered || (!cursor.shift && cursor.degree < 19))
   const cursorTop = sprout ? 17 : 5
   const next = current === undefined ? undefined : score.nextNote(current)?.index
   return (
-    <div className="score" aria-label={`《${title}》五线谱`}>
+    <div
+      className="score"
+      data-notation={notation}
+      aria-label={`《${title}》${numbered ? '简谱' : '五线谱'}`}
+    >
       {spacer}
-      <Clef />
+      {numbered ? <NumberedSignature /> : <Clef />}
       {visible.map((measure) => (
         <svg
           className="measure"
@@ -89,20 +188,20 @@ export default function Score({
           viewBox="0 0 248 160"
           aria-label={`第 ${measure[0]!.measure + 1} 小节`}
         >
-          {cursor && cursor.measure === measure[0]!.measure && (
+          {cursor && cursorX !== undefined && cursor.measure === measure[0]!.measure && (
             <>
               <rect
                 className="cursor"
-                x={xAt(cursor.offset) - 13}
+                x={cursorX - cursorWidth / 2}
                 y={cursorTop}
-                width="26"
+                width={cursorWidth}
                 height={156 - cursorTop}
                 rx="6"
               />
               {sprout && (
                 <g
                   className="cursor-sprout"
-                  transform={`translate(${xAt(cursor.offset)} ${cursorTop})`}
+                  transform={`translate(${cursorX} ${cursorTop})`}
                   aria-hidden="true"
                 >
                   <path fill="#638449" d="M-1 0 Q-1 -6 3 -10 L4 -9 Q1 -6 1 0 Z" />
@@ -114,21 +213,32 @@ export default function Score({
           )}
           {chords?.[measure[0]!.measure]?.chords.map((name, i, all) =>
             i === 0 || name !== all[0] ? (
-              <text key={i} className="chord-symbol" x={xAt(i * 4)} y="22" textAnchor="middle">
+              <text
+                key={i}
+                className="chord-symbol"
+                x={chordAt(measure, i)}
+                y="22"
+                textAnchor="middle"
+              >
                 {name}
               </text>
             ) : null,
           )}
-          <path className="staff" d={staff.map((y) => `M0 ${y}h248`).join(' ')} />
-          <path d="M247 36V92" stroke="currentColor" />
+          {!numbered && <path className="staff" d={staff.map((y) => `M0 ${y}h248`).join(' ')} />}
+          <path d={numbered ? 'M247 37V104' : 'M247 36V92'} stroke="currentColor" />
           {measure[0]!.measure === barCount - 1 && (
-            <path d="M241 36v56m5 0V36" stroke="currentColor" strokeWidth="2.5" />
+            <path
+              d={numbered ? 'M241 37v67m5 0V37' : 'M241 36v56m5 0V36'}
+              stroke="currentColor"
+              strokeWidth="2.5"
+            />
           )}
-          {measure.map(({ key, degree, duration, offset, index, shift, rest, tied }, ordinal) => {
-            const x = xAt(offset)
-            const y = yAt(degree)
+          {measure.map((note, ordinal) => {
+            const { key, degree, duration, offset, index, rest, tied, figure } = note
+            const x = figure?.x ?? xAt(offset)
+            const y = figure ? 0 : yAt(degree)
             const selected = index === current
-            if (rest)
+            if (rest && !figure)
               return (
                 <g key={index} className={selected ? 'current-note' : undefined} aria-label="休止">
                   {duration >= 4 ? (
@@ -161,100 +271,46 @@ export default function Score({
                   </text>
                 </g>
               )
-            const previous = measure
-              .filter((n) => !n.rest && n.index < index && n.degree === degree)
-              .at(-1)
-            const accidental = key.black ? '♯' : previous?.key.black ? '♮' : undefined
-            const firstOfPair = offset % 2 === 0
-            const neighbor = notes[firstOfPair ? index + 1 : index - 1]
-            const paired =
-              !score.precise &&
-              duration === 1 &&
-              !neighbor?.rest &&
-              neighbor?.duration === 1 &&
-              neighbor.measure === measure[0]!.measure
-            const dy = paired && neighbor ? (yAt(neighbor.degree) - y) * 0.32 : 0
-            const down = paired && neighbor ? degree + neighbor.degree >= 26 : degree >= 13
-            const dx = down ? -7 : 7
-            const end = (down ? 39 : -39) + dy
             return (
               <g
                 key={index}
                 transform={`translate(${x} ${y})`}
+                aria-label={rest ? '休止' : undefined}
                 className={
                   selected ? 'current-note' : index < (current ?? 0) ? 'past-note' : undefined
                 }
               >
-                {[22, 106, 120]
-                  .filter((line) => (line < 36 ? y <= line : y >= line))
-                  .map((line) => (
-                    <path
-                      key={line}
-                      d={`M-12 ${line - y}h24`}
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                    />
-                  ))}
-                {tied && (
-                  <path
-                    d="M-19 7 Q-10 14 0 7"
-                    stroke="currentColor"
-                    fill="none"
-                    strokeWidth="1.5"
-                    aria-label="延音"
-                  />
-                )}
-                {accidental && (
-                  <text className="sharp-sign" x="-16" y="6">
-                    {accidental}
-                  </text>
-                )}
-                {shift !== 0 && (
-                  <text className="octave-mark" textAnchor="middle" y={15 - y}>
-                    {shift > 0 ? '↑' : '↓'}
-                    {Math.abs(shift) * 7 + 1}
-                  </text>
-                )}
-                <ellipse rx="8.2" ry="5.6" transform="rotate(-22)" fill="currentColor" />
-                {duration >= 4 && (
-                  <ellipse rx="3.6" ry="5.2" transform="rotate(-40)" fill="var(--paper)" />
-                )}
-                {duration < 8 && (
-                  <path d={`M${dx} 0V${end}`} stroke="currentColor" strokeWidth="1.8" />
-                )}
-                {(duration === 3 || duration === 6) && (
-                  <circle cx="12" cy={y % 14 === 8 ? -6 : 0} r="2.2" fill="currentColor" />
-                )}
-                {duration === 1 && !paired && (
-                  <path
-                    transform={`translate(${dx},${end}) scale(1,${down ? -1 : 1})`}
-                    d="M0 0Q1 5 8 12T9 28Q13 15 0 10Z"
-                    fill="currentColor"
-                  />
-                )}
-                {paired && firstOfPair && neighbor && (
-                  <path
-                    d={`M${dx - 0.8} ${end}l30.6 ${yAt(neighbor.degree) - y - 2 * dy}v${down ? -5 : 5}l-30.6 ${y - yAt(neighbor.degree) + 2 * dy}Z`}
-                    fill="currentColor"
-                  />
+                {figure ? (
+                  <NumberedNote note={note} />
+                ) : (
+                  <StaffNote note={note} measure={measure} score={score} />
                 )}
                 {hints && index === next && (
-                  <rect className="next-note" x="-12" y={131 - y} width="24" height="25" rx="6" />
+                  <rect
+                    className="next-note"
+                    x={-Math.min(12, (figure?.width ?? 24) / 2)}
+                    y={131 - y}
+                    width={Math.min(24, figure?.width ?? 24)}
+                    height="25"
+                    rx="6"
+                  />
                 )}
                 {hints && (
-                  <text textAnchor="middle" y={150 - y}>
-                    {tied ? '延' : key.label}
+                  <text className="key-hint" textAnchor="middle" y={150 - y}>
+                    {rest ? '休' : tied ? '延' : key.label}
                   </text>
                 )}
-                {browse && (
+                {browse && !rest && (
                   <rect
                     className="note-hit"
-                    x={score.precise ? -10 : -14}
+                    x={figure ? figure.from - x : score.precise ? -10 : -14}
                     y={4 - y}
                     width={
-                      score.precise
-                        ? xAt(measure[ordinal + 1]?.offset ?? 8) - x - 1
-                        : duration * 29 - 2
+                      figure
+                        ? figure.width - 1
+                        : score.precise
+                          ? xAt(measure[ordinal + 1]?.offset ?? 8) - x - 1
+                          : duration * 29 - 2
                     }
                     height="152"
                     rx="6"
