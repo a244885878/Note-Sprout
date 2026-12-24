@@ -77,10 +77,10 @@ export function createSynth(tone: Tone) {
     const touch = 0.55 * soft + 0.45 * entry
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     const backingDb = pianoLead ? curve?.backingDb : undefined
-    // 伴奏变密时稍提琴声和高频，安静段留出人声原来的轻重。
+    // 录音的疏密只作缓和补偿，避免鼓点进来时琴声也突然变重。
     // 主旋律示范和跟弹读取同一个测量值，原伴奏增益保持不变。
     const presence =
-      backingDb !== undefined ? Math.min(2.9, Math.max(-1.5, (backingDb + 27) * 0.68)) : 0
+      backingDb !== undefined ? Math.min(2.5, Math.max(-0.45, (backingDb + 30) * 0.3)) : 0
     // 伴奏中的轻音不能连音头和音身一起被盖住。在琴槌之后提高一点
     // 音身的下限，保留强拍的冲击和原来轻触的明暗差异。
     const bodyLift =
@@ -119,8 +119,15 @@ export function createSynth(tone: Tone) {
         body.frequency.exponentialRampToValueAtTime(vowel, start + 0.072)
         body.frequency.exponentialRampToValueAtTime(normal, start + 0.15)
       }
-      // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
-      if (withPedal) {
+      if (vocal?.midDb) {
+        const middle = context.createBiquadFilter()
+        middle.type = 'peaking'
+        middle.frequency.value = 850
+        middle.Q.value = 0.8
+        middle.gain.value = vocal.midDb
+        filtered = body.connect(middle)
+      } else if (withPedal) {
+        // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
         const mellow = context.createBiquadFilter()
         mellow.type = 'lowpass'
         mellow.Q.value = -3

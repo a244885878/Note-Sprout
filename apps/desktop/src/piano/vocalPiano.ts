@@ -59,8 +59,23 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
     2360 * (light - 0.35) +
     72 * presence +
     640 * density ** 1.4
-  // 滤掉高音的同时补偿音身，保留原来的轻重对比。
-  return { cutoff, gainDb: 1.2 - 0.1 * hammerDb, rise: 0.002 * entry, hammerDb, colorShift }
+  // 鼓和低音会盖住钢琴的基音。给中频的弦音留一点空间，避免为了
+  // 听清轻声应答而把整句压成一样响。只用原来分轨时记录的伴奏响度。
+  const backing = Math.min(1, Math.max(0, ((backingDb ?? -39) + 39) / 16))
+  const weak = Math.min(1, Math.max(0, (50 - velocity) / 18))
+  const reply = weak * Math.min(1, Math.max(0, (light - 0.25) / 0.45))
+  // 起音相对整颗音的强弱，不能由伴奏决定。用这一键的平均能量
+  // 做小幅修正，避免把逐帧颤动或很短的辅音当成新的重音。
+  const accent =
+    backingDb === undefined ? 0 : Math.max(-1.1, Math.min(1.2, 4 * (Math.sqrt(power) - 1)))
+  return {
+    cutoff,
+    gainDb: 1.2 - 0.1 * hammerDb + accent + 1.6 * backing * reply,
+    midDb: backing * (4.4 + 1.8 * reply),
+    rise: 0.002 * entry,
+    hammerDb: hammerDb * (1 + 0.22 * backing),
+    colorShift,
+  }
 }
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。

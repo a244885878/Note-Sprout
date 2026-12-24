@@ -74,6 +74,7 @@ function instrument(tone: Tone) {
   const gains: ReturnType<typeof param>[] = []
   const rates: ReturnType<typeof param>[] = []
   const filters: ReturnType<typeof param>[] = []
+  const equalizers: { type: string; gain: ReturnType<typeof param> }[] = []
   const limiter = { connect, curve: new Float32Array() }
   const context = {
     createBufferSource: () => {
@@ -89,7 +90,9 @@ function instrument(tone: Tone) {
     createBiquadFilter() {
       const frequency = param()
       filters.push(frequency)
-      return { frequency, Q: param(), connect }
+      const filter = { frequency, Q: param(), gain: param(), type: 'lowpass', connect }
+      equalizers.push(filter)
+      return filter
     },
     createWaveShaper: () => limiter,
     createDynamicsCompressor: () => ({
@@ -118,7 +121,7 @@ function instrument(tone: Tone) {
   })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  return { nodes, gains, filters, context, rates, limiter, synth: createSynth(tone) }
+  return { nodes, gains, filters, equalizers, context, rates, limiter, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -388,6 +391,34 @@ test('按有效元音决定明暗，忽略微弱辅音和后半段的噪声，�
   expect(vocalTouch(pianoCurve, 74, 1, 0)).toBeUndefined()
 })
 
+test('分轨的轻声应答突出琴弦中频，强奏、普通弱音和没有伴奏的谱不跟着加重', () => {
+  const heard = (velocity: number, color: number, level: number, backingDb?: number) =>
+    vocalTouch(
+      {
+        ...pianoCurve,
+        levels: Array<number>(20).fill(level),
+        brightness: Array<number>(20).fill(color),
+        backingDb,
+      },
+      velocity,
+      1,
+      0,
+    )!
+  const reply = heard(32, 80, 1, -23)
+  const loud = heard(81, 80, 1, -23)
+  const soft = heard(32, 20, 1, -23)
+  expect(reply.midDb).toBeGreaterThan(loud.midDb)
+  expect(reply.midDb).toBeLessThan(6.3)
+  expect(reply.gainDb - soft.gainDb).toBeCloseTo(1.6)
+  expect(soft.gainDb).toBe(loud.gainDb)
+  expect(heard(81, 80, 0.6, -23).gainDb).toBeLessThan(loud.gainDb)
+  expect(heard(81, 80, 1.2, -23).gainDb).toBeGreaterThan(loud.gainDb)
+  expect(heard(32, 80, 1, -32).midDb).toBeLessThan(reply.midDb)
+  expect(heard(32, 80, 1, -49).midDb).toBe(0)
+  expect(heard(32, 80, 1).midDb).toBe(0)
+  expect(heard(32, 80, 0.6).gainDb).toBe(heard(32, 80, 1.2).gainDb)
+})
+
 test('字头和元音相对强弱只控制一次触键，压缩曲线按时间取窗', () => {
   const touch = (step: number, level: number, color: number, duration = 0.2) => {
     const length = Math.round(duration / step)
@@ -549,7 +580,7 @@ test('手弹按原唱收轻音尾但继续持键，颤音和短音不额外衰�
 
 test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限幅，未知响度仍按原力度', () => {
   const gain = (backingDb?: number) => {
-    const { synth, gains, nodes } = instrument('piano')
+    const { synth, gains, nodes, equalizers } = instrument('piano')
     const curve = { ...pianoCurve, brightness: Array<number>(20).fill(45), backingDb }
     const track = demoTrack([[0, 200, 60, 80]], [curve])
     synth.playDemo(track, 0, 1)
@@ -558,10 +589,17 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
     expect(demo).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
     expect(nodes[0]!.start).toHaveBeenCalledWith(1, 0)
     expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
+    const mids = equalizers.filter((filter) => filter.type === 'peaking')
+    if (backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
+      expect(mids).toHaveLength(2)
+      expect(mids[0]!.gain.value).toBeGreaterThan(0)
+      expect(mids[0]!.gain.value).toBe(mids[1]!.gain.value)
+    } else expect(mids).toHaveLength(0)
     return demo
   }
   const plain = gain()
-  expect(gain(-27)).toBe(plain)
+  expect(gain(-30)).toBe(plain)
+  expect(gain(-27)).toBeCloseTo(plain * 10 ** (0.9 / 20), 5)
   expect(gain(-16)).toBeGreaterThan(plain)
   expect(gain(-16)).toBeLessThan(1.4 * plain)
   expect(gain(-53)).toBeLessThan(plain)
