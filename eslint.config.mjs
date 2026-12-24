@@ -13,7 +13,7 @@ export default defineConfig(
       '**/.turbo/**',
       '**/coverage/**',
       'local-resources/**',
-      'apps/tablet/**',
+      'apps/mobile/**',
     ],
   },
   {
