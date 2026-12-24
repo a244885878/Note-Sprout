@@ -1,5 +1,6 @@
 import { analysisRate, type Onset } from './pitch'
 import { pulse } from './pulse'
+import { restruck } from './restrike'
 import { estimateTempo } from './tempo'
 
 export type Played = Onset & { velocity: number }
@@ -114,6 +115,37 @@ function tracked(pcm: Float32Array, map: Uint8Array, detected: Float32Array) {
   }
   return { line, rms, typical, flexible, distinct: clear >= sounding * 0.34 && clear * hop > 0.44 }
 }
+
+// 只有起音指向同一键、后续音高也站稳时才检查余音。附近已有更强的
+// 起音就保留原落点，和弦里其他乐器的强拍不能把持续的主奏切开。
+function sameKeyStrike(
+  pcm: Float32Array,
+  map: Uint8Array,
+  detected: Float32Array,
+  t: number,
+  k: number,
+) {
+  const onset = map.length / 2 + t * keys
+  const strength = map[onset + k]!
+  if (strength < 0.46 * 255) return false
+  for (let i = 2; i <= 4; i++) {
+    if (map[onset + i * keys + k]! > strength || map[onset - i * keys + k]! >= strength)
+      return false
+  }
+  const strongest = Math.max(...map.subarray(onset - keys, onset + 2 * keys))
+  if (strength * 1.5 < strongest) return false
+  let note = 0
+  for (let i = t + 1; i <= t + 5; i++) note = Math.max(note, map[i * keys + k]!)
+  if (note < 0.6 * 255) return false
+  const time = t * hop
+  const end = Math.round((time + 0.08) / 0.016)
+  let stable = 0
+  for (let i = Math.round((time + 0.02) / 0.016); i < end; i++) {
+    if (Math.abs(detected[2 * i]! - (k + 21)) < 0.6 && detected[2 * i + 1]! > 0.45) stable++
+  }
+  return stable >= 2 && restruck(pcm, Math.round(time * analysisRate), k + 21)
+}
+
 // 连奏中逐帧认出的同音只需落一次键。再次出现起音峰并伴随
 // 响度或音高概率恢复，才拆成两次。保留真实休止和谱面毫秒精度。
 export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32Array) {
@@ -171,8 +203,17 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
                 after > before + 0.165 ||
                 (attack > 0.55 && loud > quiet * 1.22)) &&
               after > 0.48
-        )
+        ) {
           put(t + 1)
+        } else if (
+          !flexible &&
+          t - first >= 10 &&
+          b - t >= 9 &&
+          sameKeyStrike(pcm, map, detected, t, k)
+        ) {
+          // 已从实际振动确认起点，不再将第二击推迟一帧。
+          put(t)
+        }
       }
       put(b)
     }

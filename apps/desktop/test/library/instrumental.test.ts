@@ -70,6 +70,61 @@ test('持续音不因瞬时八度抖动、弱起音峰而断开，两种模型�
   expect(replay.notes[0]?.end).toBe(replay.notes[1]?.start)
 })
 
+function sustainedKey() {
+  const data = evidence()
+  const { pcm } = data
+  const frame = 86
+  const time = (frame * 256) / 22050
+  const at = Math.round(time * 8000)
+  // 单频分析信号。保持音量连续，后半段反相，模拟余音与第二击相消。
+  const omega = (2 * Math.PI * 440 * 2 ** ((60 - 69) / 12)) / 8000
+  for (let i = 0; i < pcm.length; i++)
+    pcm[i] = (0.1 - 0.04 * (i / pcm.length)) * Math.cos(omega * i)
+  function reversePhase() {
+    for (let i = at; i < pcm.length; i++) pcm[i] = -pcm[i]!
+  }
+  return { ...data, frame, time, reversePhase }
+}
+
+test('同键起音被余音盖住时检查重新起振，渐弱、滑音和其他声部的强拍不能多切一键', () => {
+  const { pcm, detected, map, hit, frame, time, reversePhase } = sustainedKey()
+  hit(frame, 150)
+  const line = () => principal(pcm, map, detected).notes
+  expect(line()).toHaveLength(1)
+  reversePhase()
+  const repeated = line()
+  expect(repeated.map((n) => n.midi)).toEqual([60, 60])
+  expect(repeated[1]?.start).toBeCloseTo(time, 5)
+  expect(repeated[0]?.end).toBe(repeated[1]?.start)
+
+  const other = map.length / 2 + frame * 88 + 7
+  map[other] = 250
+  expect(line()).toHaveLength(1)
+  map[other] = 0
+  const sliding = detected.map((v, i) => (i % 2 ? v : v + 0.25))
+  expect(principal(pcm, map, sliding).notes).toHaveLength(1)
+  detected.fill(0, 2 * 63, 2 * 69)
+  expect(line()).toHaveLength(1)
+})
+
+test('伴奏瞬态过后又回到原相位时保留整条长音', () => {
+  const { pcm, detected, map, hit, frame, time } = sustainedKey()
+  const at = Math.round(time * 8000)
+  hit(frame, 150)
+  for (let i = at; i < at + 96; i++) pcm[i] = -pcm[i]!
+  expect(principal(pcm, map, detected).notes).toHaveLength(1)
+})
+
+test('同键候选旁有强起音时保留强起音的原始时刻', () => {
+  const { pcm, detected, map, hit, frame, reversePhase } = sustainedKey()
+  reversePhase()
+  hit(frame + 3, 220)
+  const expected = principal(pcm, map, detected).notes
+  expect(expected).toHaveLength(2)
+  hit(frame, 150)
+  expect(principal(pcm, map, detected).notes).toEqual(expected)
+})
+
 test('保留真实的休止，只有多音证据时不自动认定为清晰主奏', () => {
   const { pcm, detected, map } = evidence()
   pcm.fill(0, 6400, 9600)
