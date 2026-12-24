@@ -1,3 +1,4 @@
+import { renewedTone, semitoneSteps } from './instrumentLegato'
 import { analysisRate, type Onset } from './pitch'
 import { pulse } from './pulse'
 import { restruck } from './restrike'
@@ -206,6 +207,17 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
         ) {
           put(t + 1)
         } else if (
+          flexible &&
+          t - first >= 14 &&
+          b - t >= 11 &&
+          attack >= 0.65 &&
+          after >= 0.38 &&
+          after - before >= 0.025 &&
+          renewedTone(t, k, hop, read, rms, detected)
+        ) {
+          // 连奏的气口通常略早于模型给出的峰值。
+          put(t - 1)
+        } else if (
           !flexible &&
           t - first >= 10 &&
           b - t >= 9 &&
@@ -219,6 +231,7 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
     }
     a = b
   }
+  const separate = flexible ? semitoneSteps(notes, hop, read, detected) : undefined
   const clean: Played[] = []
   for (const [j, n] of notes.entries()) {
     const last = clean.at(-1),
@@ -242,7 +255,8 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
       duration < 0.164 &&
       after < 0.081 &&
       next.end - next.start > duration * 1.4 &&
-      Math.abs(n.midi - next.midi) === 1
+      Math.abs(n.midi - next.midi) === 1 &&
+      !separate?.(n, next)
     ) {
       next.start = n.start
       continue
@@ -305,24 +319,40 @@ function distantPassages(notes: Played[], position: number[], energy: number[]) 
 // 主奏歇下来的空隙里，低声部有时会短暂成为最响的音。只有前后都能
 // 听见更集中的同一音区，且这一音明显偏弱、偏离声像时，才把它留给伴奏。
 // 用于减去主奏的音符和谱面必须一致，不能先扣掉再从谱上删除。
-export function excludeBackingJumps(notes: Played[], focus: Float32Array, mix: Float32Array) {
+export function excludeBackingJumps(
+  notes: Played[],
+  focus: Float32Array,
+  mix: Float32Array,
+  foreground?: Float32Array,
+) {
   if (focus === mix || notes.length < 5) return notes
   const energy: number[] = []
+  const share: number[] = []
   const concentration = notes.map(({ start, end }) => {
     const stop = Math.min(mix.length, Math.round(Math.min(end, start + 0.2) * analysisRate))
     let center = 0
-    let total = 0
+    let total = 0,
+      lead = 0
     const begin = Math.round(start * analysisRate)
     for (let i = begin; i < stop; i++) {
       center += focus[i]! ** 2
       total += mix[i]! ** 2
+      if (foreground) lead += foreground[i]! ** 2
     }
+    if (foreground) share.push(total > 1e-8 ? lead / total : 0)
     energy.push(center / Math.max(1, stop - begin))
     return total > 1e-8 ? Math.sqrt(center / total) : 1
   })
   const distant = distantPassages(notes, concentration, energy)
+  // 分轨模型可能把吹奏、擦弦分到人声轨。只有大多数主奏都在该轨里，
+  // 才把它的休止作为证据，排除分散在两侧的短促伴奏音。
+  const centered =
+    notes.length >= 24 && share.filter((r) => r >= 0.25).length >= notes.length * 0.65
+  const edge = centered ? median([...concentration]) * 0.8 : 0
   return notes.filter((note, i) => {
     if (distant.has(i)) return false
+    if (centered && share[i]! < 0.03 && concentration[i]! < edge && note.end - note.start <= 0.46)
+      return false
     const strength = concentration[i]!
     // 同一声像内的弱音、完整的低声部乐句和长跳音照常保留。
     if (strength > 0.45 || note.end - note.start > 0.46) return true

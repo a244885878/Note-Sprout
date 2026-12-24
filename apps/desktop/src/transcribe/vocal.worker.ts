@@ -65,7 +65,7 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
     return
   }
   globalThis.postMessage({ progress: 99 })
-  const lead = excludeBackingJumps(notes, focus, pcm)
+  const lead = excludeBackingJumps(notes, focus, pcm, flexible ? voice : undefined)
   const bpm = instrumentalTempo(pcm, rhythm, lead)
   const audio = isolation.subtractLead(wav, bed, lead, flexible, backing.center)
   const sheet = instrumentalScore(data, bpm, lead)

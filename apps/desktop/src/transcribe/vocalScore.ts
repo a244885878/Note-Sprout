@@ -1,7 +1,7 @@
 import { backingLevel, dynamics, shapeGlides } from './dynamics'
 import { settleVowels } from './nuclei'
 import { layeredEntries } from './articulation'
-import { analysisVersion } from './version'
+import { analysisVersion, instrumentalVersion } from './version'
 import { contour } from './contour'
 import { vocalLine } from './vocals'
 import { centerSyllables, repeatedKeys } from './repetition'
@@ -137,6 +137,7 @@ export function instrumentalScore(stems: Stems, bpm: number, notes: Played[]) {
     sections: scoreSections(stems, bpm, notes, patterns, true),
     phrasing,
     instrumental: true as const,
+    instrumentalAnalysis: instrumentalVersion,
   }
 }
 

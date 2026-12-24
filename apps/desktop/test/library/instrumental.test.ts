@@ -8,6 +8,7 @@ import {
   instrumentalTempo,
   excludeBackingJumps,
 } from '../../src/transcribe/principal'
+import { renewedTone, semitoneSteps } from '../../src/transcribe/instrumentLegato'
 import { instrumentalScore } from '../../src/transcribe/vocalScore'
 
 test('器乐主奏两句间的弱低音留给伴奏，保留同声像跳进、真实低声部和独奏', () => {
@@ -68,6 +69,62 @@ test('主奏在长过门休止时，保留远处的多声部伴奏，保护连�
     expect(excludeBackingJumps(polyphonic, focus, soft)).toEqual(polyphonic)
     expect(excludeBackingJumps(polyphonic, focus.fill(0.04), mix)).toEqual(polyphonic)
   }
+})
+
+test('只有前后音高稳定且音量出现明显凹口，才把连奏拆为两次', () => {
+  const strength = new Float32Array(32).fill(1)
+  const pitch = Float32Array.from({ length: 50 }, (_, i) => (i % 2 ? 0.9 : 60))
+  const onset = (t: number) => (t === 14 ? 0.8 : 0)
+  const change = () => renewedTone(14, 39, 256 / 22050, onset, strength, pitch)
+  expect(change()).toBe(false)
+  strength[13] = 0.4
+  expect(change()).toBe(true)
+  pitch.fill(0, 0, 16)
+  expect(change()).toBe(false)
+  for (let i = 0; i < 16; i += 2) {
+    pitch[i] = 60
+    pitch[i + 1] = 0.9
+  }
+  pitch.fill(0, 22)
+  expect(change()).toBe(false)
+})
+
+test('有两个独立起音的常用半音不被当成滑音抹掉', () => {
+  const short = { midi: 60, start: 0.1, end: 0.23 }
+  const next = { midi: 61, start: 0.23, end: 0.61 }
+  const phrase = Array.from({ length: 3 }, (_, i) => ({ midi: 60, start: 1 + i, end: 1.4 + i }))
+  const pitch = Float32Array.from({ length: 90 }, (_, i) => (i % 2 ? 0.95 : 60))
+  function two(level: number) {
+    return semitoneSteps(
+      phrase,
+      256 / 22050,
+      (_, k) => (k === 39 ? 0.85 : level),
+      pitch,
+    )(short, next)
+  }
+  expect(two(0.7)).toBe(true)
+  expect(two(0.1)).toBe(false)
+  expect(semitoneSteps([], 256 / 22050, () => 0.95, pitch)(short, next)).toBe(false)
+  pitch.fill(0)
+  expect(two(0.7)).toBe(false)
+})
+
+test('只有明确的独立前景停奏且声像也偏离时才排除短促串音', () => {
+  const mix = new Float32Array(16 * 8000).fill(0.2)
+  const focus = mix.slice()
+  const front = mix.slice()
+  const notes = Array.from({ length: 32 }, (_, i) => ({
+    start: i / 2,
+    end: i / 2 + 0.3,
+    midi: 60,
+    velocity: 80,
+  }))
+  front.fill(0, 8 * 8000, 8.5 * 8000)
+  expect(excludeBackingJumps(notes, focus, mix, front)).toEqual(notes)
+  focus.fill(0.09, 8 * 8000, 8.5 * 8000)
+  expect(excludeBackingJumps(notes, focus, mix, front)).toEqual(notes.filter((_, i) => i !== 16))
+  expect(excludeBackingJumps(notes, focus, mix, front.fill(0))).toEqual(notes)
+  expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes)
 })
 
 function evidence() {
@@ -206,6 +263,7 @@ test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人�
     author: '本地',
     backing: true,
   })
+  expect(sheet.instrumentalAnalysis).toBe('lead-1')
   expect(song.legacyVoice).toBe(false)
   expect(song.solo.instrumental).toBe(true)
   expect(recommendScore(song.solo).reason).not.toContain('人声')
