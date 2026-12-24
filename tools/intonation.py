@@ -35,6 +35,42 @@ sustained = {'violin', 'cello', 'organ', 'horn', 'trumpet', 'trombone',
              'flute', 'clarinet', 'erhu', 'dizi'}
 
 
+# 音源录音、根音、循环起点（24 kHz 帧号）对应的实测残差补偿，单位为音分。
+# 同一录音移调到各键时，击弦和揉弦落在分析窗里的位置不同。以网页 48 kHz、
+# 力度 80 实际发声的起音、音身和中段误差，按播放速度映回录音时间，联合
+# 拟合整组键的偏差，限制在 ±4.5 音分。更换录音或剪接位置后需重新测量。
+residual_times = [.020, .060, .103, .155, .248, .390, .540, .740, .950]
+residuals = {
+    ('piano', 26, 30656): [-1.3, -1.4, -1.2, -2.7, -3.4, -1.3, -.7, -.3, -.1],
+    ('piano', 38, 30339): [-.1, -.2, -.5, -1.5, -2.7, -2, -1, -.3, -.1],
+    ('organ', 36, 19000): [-4.5, -3.4, 1.9, 3.3, .7, -.8, .3],
+    ('violin', 83, 20857): [2.4, 2.9, 2.4, -.5, -3.8, -4, -2.8, -1.6],
+    ('violin', 89, 16418): [-.5, -.9, -1.5, -2.3, -3.2, -2.7, -1.4],
+    ('cello', 82, 19679): [1.5, 1.7, .9, -1.6, -4.1, -3.9, -2.4],
+    ('cello', 88, 20948): [2.1, 1.6, -1.3, -4.5, -3.9, .9, -.8, -1],
+    ('flute', 61, 15476): [1.2, 3.6, .8, -3, -1.7, -1.7, -.4],
+    ('horn', 39, 15040): [-.8, -.9, -2.4, -3.3, .7, -.5, 0],
+    ('horn', 45, 13563): [-.3, -.4, -.5, -.3, 1.2, 2.1],
+    ('box', 44, 19716): [3.9, -4.1, 1.4, 3.2, 1.2, 1.3, 1.4, .9],
+    ('vibraphone', 57, 7988): [-1.1, 4.1, .2, -.1, .3],
+    ('guzheng', 38, 36751): [-2, -1.2, 1, 2.1, .3, .9, .5, 0, 0],
+}
+
+
+def refine_curve(tone, key, point, curve):
+    offsets = residuals.get((tone, key, point))
+    if not offsets:
+        return curve
+    times, values = np.array(curve).T
+    # 补偿在长按循环前归零。沿用已有的近邻测点，仅为短促的金属音头加密。
+    anchors = residual_times[:len(offsets)] + [times[-1]]
+    spacing = .012 if tone == 'box' else .035
+    extra = [t for t in anchors if np.min(abs(times-t)) > spacing]
+    at = np.sort(np.r_[times, extra])
+    adjusted = np.interp(at, times, values) + np.interp(at, anchors, offsets+[0])
+    return [[round(float(t), 4), round(float(v), 2)] for t, v in zip(at, adjusted)]
+
+
 def tuning_curve(tone, key, hz, x, point, drift, rate):
     end = point/rate
     if tone == 'piano' and key in (50, 54):
@@ -95,4 +131,4 @@ def tuning_curve(tone, key, hz, x, point, drift, rate):
             if abs(estimate-v) < 1.5:
                 continue
         out.append([round(float(t), 4), round(float(v), 2)])
-    return out
+    return refine_curve(tone, key, point, out) if rate == 24000 else out
