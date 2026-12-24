@@ -395,11 +395,14 @@ export function makeScores(
       const interval = Math.abs(next.key.midi - note.key.midi)
       // 连续快速拨弦时只衔接下一次触键，避免三四个邻音叠在一起。
       const rapid = note.seconds + gap <= 0.29 && next.seconds <= 0.29
-      const overlap = rapid
-        ? Math.min(next.seconds * 0.8, interval < 3 ? 0.075 : 0.18)
-        : interval < 3
-          ? 0.12
-          : lift
+      // 换低音时，旧弦与新弦差半音最容易拍频。踏板托到下一次落键，
+      // 让制音器的自然尾声完成衔接，同一根弦再击则立即收起。
+      const overlap =
+        interval < 3
+          ? [0.006, 0.018, 0.045][interval]!
+          : rapid
+            ? Math.min(next.seconds * 0.8, 0.18)
+            : lift
       return Math.min(hold + lift, gap + overlap)
     })
   }

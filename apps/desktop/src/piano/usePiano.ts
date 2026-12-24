@@ -80,6 +80,7 @@ export function usePiano() {
   const releaseKeys = useCallback(() => {
     playing.current.forEach((voice) => voice.release())
     playing.current.clear()
+    synth.current?.releasePedal()
     setKeys([])
   }, [])
 
@@ -172,7 +173,7 @@ export function usePiano() {
             autoDynamics ? target?.expression : undefined,
             speed,
             playingLead,
-            autoDynamics && target?.pedal ? target.pedal / speed : undefined,
+            autoDynamics ? target?.pedal : undefined,
           )
           playing.current.set(source, { midi, release })
         }

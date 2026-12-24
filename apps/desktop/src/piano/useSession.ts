@@ -61,7 +61,12 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
       const expression = score.precise
         ? score.demo?.find((n) => Math.abs(n.start - at) < 1e-6)?.expression
         : undefined
-      return { velocity: target.velocity, expression, pedal: score.pianoPedal?.[target.index] }
+      const lift = score.pianoPedal?.[target.index]
+      return {
+        velocity: target.velocity,
+        expression,
+        pedal: lift ? { seconds: target.seconds, lift } : undefined,
+      }
     },
     [setSession, score, notes, clock, speed],
   )

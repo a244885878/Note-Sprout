@@ -153,19 +153,74 @@ test('弹唱踏板保留高音区轻重，音身补偿与主旋律各自限幅',
   expect(pedalGain(sample, 84, 80)).toBe(loud)
 })
 
-test('弹唱示范和手弹共用踏板触键，松键仅衰减当前键且可截断', () => {
+test.each([0.5, 1, 1.5])('弹唱 %s 倍速下短按和示范在同一刻收起跨小节的踏板', (speed) => {
   const { synth, gains, nodes, context } = instrument('piano')
-  const pedal = 0.3
-  synth.play(84, 0, 1, 45, 0.25, pedal)
-  const lift = synth.playKey(84, 45, undefined, 1, false, pedal)
+  const pedal = { seconds: 0.25, lift: 0.89 }
+  synth.play(84, 0, 3, 45, pedal.seconds / speed, pedal.lift / speed)
+  const lift = synth.playKey(84, 45, undefined, speed, false, pedal)
   expect(gains[2]!.linearRampToValueAtTime.mock.calls[0]).toEqual(
     gains[4]!.linearRampToValueAtTime.mock.calls[0],
   )
-  context.currentTime = 0.25
+  context.currentTime = 0.15 / speed
   lift()
-  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledWith(0, 0.25, expect.closeTo(0.09))
+  expect(gains[4]!.cancelScheduledValues).toHaveBeenCalledWith(context.currentTime)
+  expect(gains[5]!.setTargetAtTime).not.toHaveBeenCalled()
+  const end = (pedal.seconds + pedal.lift) / speed + 0.24
+  for (const node of nodes) expect(node.stop).toHaveBeenLastCalledWith(expect.closeTo(end))
+  for (const envelope of [gains[2]!, gains[4]!])
+    expect(envelope.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(
+      0.00001,
+      expect.closeTo(end),
+    )
+  context.currentTime += 0.1
+  synth.releasePedal()
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledWith(0, context.currentTime, 0.006)
   expect(gains[3]!.setTargetAtTime).not.toHaveBeenCalled()
-  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.79))
+})
+
+test('弹唱误触长音不会自动奏满，按过换踏板位置也不会多拖一拍', () => {
+  const { synth, nodes, context } = instrument('piano')
+  const short = synth.playKey(60, 68, undefined, 1, false, { seconds: 1.4, lift: 0.3 })
+  context.currentTime = 0.1
+  short()
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.1 + 0.22 + 0.3 + 0.24))
+  const long = synth.playKey(64, 68, undefined, 1, false, { seconds: 0.3, lift: 0.3 })
+  context.currentTime = 1.6
+  long()
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.6 + 0.24))
+})
+
+test('弹唱长音按六成时值能托到换气，抢先弹邻音会提早制音', () => {
+  const { synth, nodes, context, gains } = instrument('piano')
+  const pedal = { seconds: 1.1, lift: 0.27 }
+  const lift = synth.playKey(60, 68, undefined, 1, false, pedal)
+  context.currentTime = 0.66
+  lift()
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.1 + 0.27 + 0.24))
+  context.currentTime = 0.8
+  synth.playKey(61, 68, undefined, 1, false, pedal)
+  expect(gains[3]!.setTargetAtTime).toHaveBeenCalledWith(0, expect.closeTo(0.845), 0.022)
+})
+
+test('弹唱松键后同键再击只收自己的弦，切音色收掉其余踏板且不截断手指', () => {
+  const { synth, context, gains } = instrument('piano')
+  const key = (midi: number) =>
+    synth.playKey(midi, 70, undefined, 1, false, { seconds: 0.2, lift: 0.8 })
+  const first = key(60)
+  const other = key(64)
+  key(67)
+  context.currentTime = 0.2
+  first()
+  other()
+  context.currentTime = 0.4
+  synth.playKey(60)
+  expect(gains[3]!.setTargetAtTime).toHaveBeenCalledWith(0, 0.4, 0.004)
+  expect(gains[5]!.setTargetAtTime).not.toHaveBeenCalled()
+  synth.changeTone('guzheng')
+  synth.releasePedal()
+  expect(gains[3]!.setTargetAtTime).toHaveBeenCalledTimes(1)
+  expect(gains[5]!.setTargetAtTime).toHaveBeenCalledExactlyOnceWith(0, 0.4, 0.006)
+  expect(gains[7]!.setTargetAtTime).not.toHaveBeenCalled()
 })
 
 test('只托住衰减过快的钢琴采样，保留自然回落且限制补偿幅度', () => {

@@ -34,9 +34,18 @@ export function createSynth(tone: Tone) {
   const room = phraseRoom(context, master)
   let pianoRoom: AudioNode | undefined
   let leadRoom: AudioNode | undefined
-  const dampers = new Map<number, { until: number; gain: AudioParam }>()
+  const dampers = new Map<number, { until: number; gain: AudioParam; pedal: boolean }>()
   const vocalTracks = new WeakMap<DemoTrack, boolean>()
   const legato = createLegato(context, room)
+
+  function releasePedal() {
+    const now = context.currentTime
+    for (const [midi, voice] of dampers) {
+      if (!voice.pedal) continue
+      if (voice.until > now) voice.gain.setTargetAtTime(0, now, 0.006)
+      dampers.delete(midi)
+    }
+  }
 
   function voice(
     midi: number,
@@ -49,6 +58,7 @@ export function createSynth(tone: Tone) {
       speed?: number
       lead?: boolean
       pedal?: number
+      written?: number
       pianoNote?: {
         seconds: number
         advance: number
@@ -68,7 +78,8 @@ export function createSynth(tone: Tone) {
     const gate = context.createGain()
     // 分轨的力度来自持续声部。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
     const pianoLead = tone === 'piano' && (options.lead || vocalExpression(curve))
-    const withPedal = tone === 'piano' && !pianoLead && !!options.pedal
+    const pedal = tone === 'piano' && !pianoLead ? (options.pedal ?? 0) : 0
+    const withPedal = pedal > 0
     const phrased = pianoLead || withPedal
     // 在连唱的元音中换键宜贴键，收声后重新开口则保留清楚的槌音。
     // 只改变触键和制音，不把歌声每一帧的抖动直接乘到钢琴采样上。
@@ -245,13 +256,21 @@ export function createSynth(tone: Tone) {
       envelope.gain.exponentialRampToValueAtTime(0.00001, tail)
     }
     finishAt(start, held, speed)
-    if (manual && phrased) {
-      // 再击同一琴键时旧弦的余振迅速退去。不能用全局门限截断同时按住的其他键。
-      for (const [key, voice] of dampers) if (voice.until <= start) dampers.delete(key)
-      const previous = dampers.get(midi)
-      if (previous) {
-        previous.gain.setTargetAtTime(0, start, 0.004)
-        dampers.delete(midi)
+    if (manual) {
+      // 只处理已松开的弦。跟练时可能提前换键，邻音及时抬踏板，
+      // 同键再击更要迅速收住旧弦，其他手指仍能按住原音。
+      for (const [key, previous] of dampers) {
+        if (previous.until <= start) dampers.delete(key)
+        else if (key === midi && (phrased || previous.pedal)) {
+          previous.gain.setTargetAtTime(0, start, 0.004)
+          dampers.delete(key)
+        } else if (withPedal && previous.pedal && Math.abs(midi - key) <= 2) {
+          const close = start + 0.045
+          if (previous.until > close + release) {
+            previous.gain.setTargetAtTime(0, close, 0.022)
+            previous.until = close + release
+          }
+        }
       }
     }
     const ending = pianoLead && curve ? pianoEnding(curve) : undefined
@@ -327,11 +346,25 @@ export function createSynth(tone: Tone) {
       const now = context.currentTime
       if (now >= tail) return
       const fade = manual ? Math.max(now, start + Math.max(attack, 0.025)) : now
-      const seconds =
-        manual && !voiced ? release + (withPedal ? Math.min(0.5, options.pedal!) : 0) : 0.045
-      gate.gain.setTargetAtTime(0, fade, seconds / 6)
-      if (manual && phrased) dampers.set(midi, { until: fade + seconds, gain: gate.gain })
-      nodes.forEach((node) => node.stop(now < start ? now : Math.min(tail, fade + seconds)))
+      let until = tail
+      if (manual && withPedal) {
+        // 踏板随谱换，手指可以提前离键。只补一小段短按，避免跳过音符时
+        // 旧弦长响。按过换踏板的位置则立即收弦，沿用示范的自然衰减。
+        const writtenEnd = start + (options.written ?? 0)
+        const grace = Math.max(0.22, Math.min(0.46, (fade - start) * 0.7))
+        const remaining = Math.max(0, pedal + Math.min(grace, writtenEnd - fade))
+        if (fade + remaining < tail - release) {
+          envelope.gain.cancelScheduledValues(fade)
+          finishAt(fade, remaining, speed)
+          until = tail
+        }
+      } else {
+        const seconds = manual && !voiced ? release : 0.045
+        gate.gain.setTargetAtTime(0, fade, seconds / 6)
+        until = Math.min(tail, fade + seconds)
+      }
+      if (manual && phrased) dampers.set(midi, { until, gain: gate.gain, pedal: withPedal })
+      nodes.forEach((node) => node.stop(now < start ? now : until))
     }
     if (pianoNote) {
       // 变速只重排制音时刻，沿用同一采样和原来的自然衰减斜率。
@@ -355,6 +388,7 @@ export function createSynth(tone: Tone) {
   }
   function changeTone(next: Tone) {
     if (next === tone) return
+    releasePedal()
     tone = next
     prune()
     scheduled.forEach((item) => item.replace())
@@ -468,14 +502,15 @@ export function createSynth(tone: Tone) {
     curve?: Expression,
     speed = 1,
     lead = false,
-    pedal?: number,
+    pedal?: { seconds: number; lift: number },
   ) {
     return voice(midi, context.currentTime, 60, velocity, {
       manual: true,
       curve,
       speed,
       lead,
-      pedal,
+      pedal: pedal && pedal.lift / speed,
+      written: pedal && pedal.seconds / speed,
     })
   }
   return {
@@ -483,6 +518,7 @@ export function createSynth(tone: Tone) {
     play,
     playDemo,
     playKey,
+    releasePedal,
     playBand,
     changeTone,
     setRecording,

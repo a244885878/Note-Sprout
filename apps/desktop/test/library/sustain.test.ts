@@ -230,6 +230,8 @@ test('自动前奏的快速相邻键及时抬踏板，不改变谱上的落键',
   expect(vocal.notes.filter((n) => !n.rest).map((n) => n.start)).toEqual([0, 1, 2, 3])
   expect(vocal.pianoPedal![0]).toBeLessThan(vocal.eighth)
   expect(vocal.pianoPedal![1]).toBeLessThan(vocal.pianoPedal![0]!)
+  expect(vocal.pianoPedal![1]).toBeLessThan(0.03)
+  expect(vocal.pianoPedal![1]).toBeLessThan(vocal.pianoPedal![2]!)
 })
 
 test('密集和声中的渐强高音只起一次，短暂变弱不重弹', () => {
