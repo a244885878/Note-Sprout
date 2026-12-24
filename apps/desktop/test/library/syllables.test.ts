@@ -96,6 +96,23 @@ test('低置信度的滑入短音归到元音，清晰的快速跳进仍有独�
   expect(evaluate(notes(), pitch, 0.9)).toEqual(notes())
 })
 
+test('清辅音后的短元音也能独立落键，滑尾和单纯的音量起伏仍连在原键上', () => {
+  const notes = () => [
+    { start: 0, end: 0.24, midi: 57 },
+    { start: 0.24, end: 0.32, midi: 55 },
+    { start: 0.56, end: 0.96, midi: 57 },
+  ]
+  const pitch = new Float32Array(96).fill(57).fill(55, 24, 27).fill(55.5, 27, 29).fill(0, 29, 56)
+  const levels = new Float32Array(96).fill(0.12).fill(0.04, 23, 26).fill(0, 32, 56)
+  expect(evaluate(notes(), pitch, 0.9, levels)).toEqual(notes())
+  expect(evaluate(notes(), pitch, 0.9).map((n) => n.midi)).toEqual([57, 57])
+  const ripple = new Float32Array(96).fill(0.12).fill(0.03, 24, 25)
+  expect(evaluate(notes(), pitch, 0.9, ripple).map((n) => n.midi)).toEqual([57, 57])
+  expect(evaluate(notes(), pitch, 0.4, levels).map((n) => n.midi)).toEqual([57, 57])
+  const tail = levels.slice().fill(0.03, 26, 32)
+  expect(evaluate(notes(), pitch, 0.9, tail).map((n) => n.midi)).toEqual([57, 57])
+})
+
 test('差分人声的高泛音需要模型支持，独立的高音保留', () => {
   const notes = () => [
     { start: 0, end: 0.5, midi: 57 },

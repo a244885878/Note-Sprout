@@ -30,6 +30,17 @@ function fallingTail(prev: Onset, note: Onset, pitch: Float32Array, levels: Floa
   return falling >= 7 && points[0]! - points.at(-1)! >= drop - 0.4
 }
 
+// 快句里清辅音可能只给元音留下八到十帧。前后均有独立的响度峰，
+// 中间至少收弱一半，才把已唱稳的短音保留下来。持续滑尾不会重新起声。
+function shortAttack(levels: Float32Array, start: number, end: number) {
+  if (start < 5) return false
+  const before = Math.max(...levels.subarray(Math.max(0, start - 14), start - 2))
+  // 至少连续两帧收弱，滤掉低音周期造成的单帧凹口。
+  const dip = Math.max(levels[start]!, Math.min(levels[start - 1]!, levels[start + 1]!))
+  const after = Math.max(...levels.subarray(start + 2, end))
+  return after > Math.max(0.02, before * 0.5) && Math.min(before, after) > dip * 2
+}
+
 // 新一句的弱起可能和前一句的混响重叠，导致模型只在换音前看见数帧基音。
 // 只有前声部已经减弱、新声部有独立基音和明显的音量台阶时才向前找起点。
 function pickup(
@@ -181,7 +192,15 @@ export function syllables(
       !outside &&
       ((pulse && Math.abs(pulse(n.start)) < 0.044 && stable >= length * 0.4) ||
         (length >= 8 && supported >= length * 0.63) ||
-        (length >= 9 && !right && supported >= length * 0.5 && stable >= 2))
+        (length >= 9 && !right && supported >= length * 0.5 && stable >= 2) ||
+        (left &&
+          left.midi !== n.midi &&
+          Math.abs(left.midi - n.midi) <= 5 &&
+          length >= 8 &&
+          length <= limit &&
+          supported >= length * 0.5 &&
+          stable >= 2 &&
+          shortAttack(levels, start, end)))
     const passing =
       length <= limit &&
       (left || right) &&

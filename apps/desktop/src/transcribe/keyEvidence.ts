@@ -75,15 +75,21 @@ export function linkedSpan(n: Onset, step: number) {
 }
 
 // 原始起音峰只作候选。略过键首和尾部，不能把同一次起音的余波重算一次。
-export function innerAttacks(map: Uint8Array, n: Onset, margin: number) {
+export function innerAttacks(map: Uint8Array, n: Onset, margin: number, octaves = false) {
+  if (octaves && n.midi < 33) return []
   const offset = map.length / 2
   const a = Math.max(3, frame(n.start + margin))
   const b = Math.min(offset / keys - 3, frame(n.end - margin))
   const peaks: number[] = []
-  const value = (i: number) => map[offset + i * keys + n.midi - 21]!
+  // 上下八度叠唱时，取两者中较弱的起音。两个声部必须同时重新起声。
+  const value = (i: number) => {
+    const index = offset + i * keys + n.midi - 21
+    return octaves ? Math.min(map[index]!, map[index - 12]!) : map[index]!
+  }
+  const threshold = octaves ? 128 : 158
   for (let i = a; i <= b; i++) {
     const peak = value(i)
-    if (peak < 158 || peak < value(i - 1) || peak <= value(i + 1)) continue
+    if (peak < threshold || peak < value(i - 1) || peak <= value(i + 1)) continue
     if (peak - Math.max(value(i - 3), value(i + 3)) < 32) continue
     peaks.push(Math.round((i * 25600) / 22050))
   }

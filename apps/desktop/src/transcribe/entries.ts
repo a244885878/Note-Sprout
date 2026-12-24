@@ -120,6 +120,44 @@ export function alignEntries(
     }
   }
 
+  // 齐唱时另一声部会填平字间的停顿。只复核附近已有同键短音的连唱，
+  // 每次换字都要有两声部的起音峰和实际元音变化。节拍只用于排除
+  // 孤立的回声，按键位置取自录音，不跟着低八度切换音区。
+  function unison(n: Onset, prev?: Onset, next?: Onset) {
+    const key = n.midi
+    const length = n.end - n.start
+    if (key < 33 || step < 0.14 || length < 2.5 * step || length > 5.5 * step) return
+    const near = (span: number) => Math.abs(span - step) < 0.25 * step
+    const before = prev?.midi === key && n.start - prev.end < 0.04 && near(n.start - prev.start)
+    const after = next?.midi === key && next.start - n.end < 0.04 && near(next.end - next.start)
+    if (!before && !after) return
+    const cuts = innerAttacks(map, n, step * 0.7, true)
+    if (cuts.length < 2) return
+    // 两个八度各自还要有实际基频，排除同一人持续发声时的倍频。
+    let high = 0,
+      low = 0
+    for (let i = tick(n.start); i < tick(n.end); i++) {
+      if (confidence(i) < 0.35) continue
+      const delta = raw(i) - key
+      if (Math.abs(delta) < 0.75) high++
+      if (Math.abs(delta + 12) < 0.75) low++
+    }
+    if (Math.min(high, low) < 6) return
+    const parts: Onset[] = []
+    let start = n.start
+    for (const at of cuts) {
+      const time = at / 100
+      if (!near(time - start)) return
+      const lower = keyEvidence(map, key - 12, time - 0.08, time + 0.08)
+      const upper = keyEvidence(map, key, time - 0.08, time + 0.08)
+      if (!lower || !upper || Math.min(lower.mean, upper.mean) < 0.35) return
+      if ((vowelBoundary(pcm, key, at)?.change ?? 0) < 0.22) return
+      parts.push({ ...n, start, end: time })
+      start = time
+    }
+    if (near(n.end - start)) return [...parts, { ...n, start }]
+  }
+
   function pair(n: Onset, next: Onset, after?: Onset) {
     if (!possibleDisplacement(n, next, step)) return
     const first = keyEvidence(map, n.midi, n.start, n.end)
@@ -247,7 +285,11 @@ export function alignEntries(
       const split = linked(n)
       if (split)
         output.push({ ...n, midi: split.first, end: split.time }, { ...n, start: split.time })
-      else output.push({ ...landing(n) })
+      else {
+        const parts = unison(n, notes[i - 1], next)
+        if (parts) output.push(...parts)
+        else output.push({ ...landing(n) })
+      }
     }
   }
   for (let i = 1; i < output.length; i++) resolveLeap(output[i - 1]!, output[i]!, output[i + 1])

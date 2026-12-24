@@ -27,6 +27,43 @@ const boundary = () => smooth
 
 afterEach(() => vi.restoreAllMocks())
 
+test('齐唱中的两次独立换字保留在原键，孤立峰、倍频和渐强不重击', () => {
+  const edge = vi.spyOn(vowel, 'vowelBoundary').mockImplementation((_pcm, _key, at) => ({
+    at,
+    change: 0.34,
+  }))
+  const line = [note(60, 0.15, 0.4), note(60, 0.4, 1.15)]
+  const resolve = (lower = true, both = true, peaks = [0.65, 0.9]) => {
+    const { map, mark } = observations()
+    for (const key of [60, 48]) {
+      mark(key, 0.2, 1.3, 155)
+      if (key === 48 && !lower) continue
+      for (const at of peaks) mark(key, at, at + 0.02, 155, 148)
+    }
+    return alignEntries(
+      line.map((n) => ({ ...n })),
+      0.25,
+      map,
+      (i) => (both && i >= 70 && i < 88 ? 48 : 60),
+      stable,
+      new Float32Array(150).fill(60),
+      new Float32Array(12000),
+      stable,
+    )
+  }
+  const result = resolve()
+  expect(result.map((n) => n.midi)).toEqual([60, 60, 60, 60])
+  expect(result.map((n) => n.start)).toEqual([0.15, 0.4, 0.65, 0.91])
+  expect(result.at(-1)!.end).toBe(1.15)
+  expect(result.slice(0, -1).map((n) => n.end)).toEqual(result.slice(1).map((n) => n.start))
+  expect(resolve(false)).toEqual(line)
+  expect(resolve(true, false)).toEqual(line)
+  expect(resolve(true, true, [0.65])).toEqual(line)
+  expect(resolve(true, true, [0.58, 0.91])).toEqual(line)
+  edge.mockReturnValue({ at: 65, change: 0.03 })
+  expect(resolve()).toEqual(line)
+})
+
 test('渐弱的滑尾需要两个模型都确认落点，不能被末尾无声帧和单帧响峰拉走', () => {
   const { map, mark } = observations()
   mark(62, 0.2, 0.4, 58)
