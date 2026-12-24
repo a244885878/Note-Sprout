@@ -6,20 +6,59 @@ const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
 const harmonics = (f: number, count: number) =>
   Array.from({ length: count }, (_, k) => 2 * Math.cos((2 * Math.PI * (k + 1) * f) / 8000))
 
-function normalized(pcm: Float32Array, i: number, factors: number[]) {
+function powerAt(pcm: Float32Array, i: number, factor: number) {
   const start = i * 80 - 120
-  const values = factors.map((factor) => {
-    let a = 0,
-      b = 0
-    for (let j = 0; j < window.length; j++) {
-      const next = pcm[start + j]! * window[j]! + factor * a - b
-      b = a
-      a = next
-    }
-    return Math.max(0, a * a + b * b - factor * a * b) ** 0.325
-  })
+  let a = 0,
+    b = 0
+  for (let j = 0; j < window.length; j++) {
+    const next = pcm[start + j]! * window[j]! + factor * a - b
+    b = a
+    a = next
+  }
+  return Math.max(0, a * a + b * b - factor * a * b)
+}
+
+function normalized(pcm: Float32Array, i: number, factors: number[]) {
+  const values = factors.map((factor) => powerAt(pcm, i, factor) ** 0.325)
   const norm = Math.max(1e-8, Math.hypot(...values))
   return values.map((v) => v / norm)
+}
+
+// 8 kHz 人声每 250 Hz 合并四个频点，保留字头打开时的宽频变化。
+// 连唱时即使基频没断、总音量相近，也能比较相邻元音的起声位置。
+const frequencies = Float64Array.from(
+  { length: 64 },
+  (_, i) => 2 * Math.cos((Math.PI * (i + 0.5)) / 64),
+)
+function bandsAt(pcm: Float32Array, tick: number) {
+  const bands = new Float64Array(16)
+  for (let i = 0; i < frequencies.length; i++)
+    bands[i >> 2]! += Math.sqrt(powerAt(pcm, tick, frequencies[i]!))
+  return bands.map((value) => value ** 0.65)
+}
+
+// 用相隔 20 ms 两帧的频带增量，取中点作为起声时间。原位置附近
+// 已有相当的起声时不动，越靠近下一个字，对峰值的要求越高。
+export function openingDelay(pcm: Float32Array, tick: number) {
+  if (tick < 7 || (tick + 12) * 80 > pcm.length) return
+  const before = [bandsAt(pcm, tick - 5), bandsAt(pcm, tick - 4)]
+  let early = 0,
+    peak = 0,
+    delay = 0
+  for (let i = -4; i <= 9; i++) {
+    const next = bandsAt(pcm, tick + i + 1)
+    const previous = before[i & 1]!
+    before[i & 1] = next
+    let flux = 0
+    for (let j = 0; j < next.length; j++) flux += Math.max(0, next[j]! - previous[j]!)
+    const strength = flux * (1 - 0.045 * Math.max(0, i - 4))
+    if (i < 3) early = Math.max(early, strength)
+    else if (strength > peak) {
+      peak = strength
+      delay = i
+    }
+  }
+  if (peak > 1.35 * early) return delay
 }
 
 // 滑音时谐波的位置也在移动。按每帧实际基频比较相同的泛音，

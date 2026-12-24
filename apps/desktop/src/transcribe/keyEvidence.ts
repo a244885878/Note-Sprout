@@ -6,6 +6,24 @@ const frame = (t: number) => Math.round((t * 22050) / 256)
 const keys = 88
 export type Span = [number, number]
 
+// 只取同一琴键附近最强的一次起音，保留前面 70 ms 参与比较。
+// 返回值与人声包络使用同样的 10 ms 单位。
+export function lateAttack(map: Uint8Array, note: Onset) {
+  const origin = frame(note.start)
+  const offset = map.length / 2
+  if (note.midi < 21 || note.midi > 108 || origin < 6 || origin + 14 >= offset / keys) return
+  let peak = 0,
+    delay = 0
+  for (let i = -6; i <= 14; i++) {
+    const strength = map[offset + (origin + i) * keys + note.midi - 21]!
+    if (strength > peak) {
+      peak = strength
+      delay = i
+    }
+  }
+  if (peak >= 0.52 * 255 && delay >= 3 && delay <= 11) return (delay * 25600) / 22050
+}
+
 export function possibleCrossing(prev: Onset, n: Onset, next: Onset, step: number) {
   return (
     prev.midi === next.midi &&

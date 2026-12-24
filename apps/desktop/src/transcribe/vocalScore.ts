@@ -6,12 +6,19 @@ import { analysisVersion, instrumentalVersion } from './version'
 import { contour } from './contour'
 import { vocalLine } from './vocals'
 import { centerSyllables, repeatedKeys } from './repetition'
-import { alignAttacks, alignVowelOnsets, clearEchoes, settleRhythm, restorePhrases } from './rhythm'
+import {
+  alignAttacks,
+  alignLinkedOnsets,
+  alignVowelOnsets,
+  clearEchoes,
+  settleRhythm,
+  restorePhrases,
+} from './rhythm'
 import { syllables } from './syllables'
 import { sustain } from './sustain'
 import type { Played } from './principal'
 import type { Phrasing } from '../library/phrasing'
-import { analysisRate } from './pitch'
+import { analysisRate, type Onset } from './pitch'
 import { instrumentalBars, introLine, preludeBars } from './intro'
 import { followPicking, phraseEndings, pickingPattern } from './picking'
 import { pulse } from './pulse'
@@ -69,12 +76,15 @@ function render(
     ? settleVowels(line, bpm, voice, levels, pitch, detected, voiceModel)
     : line
   if (detected) alignVowelOnsets(settled, levels, pitch, detected)
-  const notes = settled.map((note) => {
+  function loudness(note: Onset) {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)
     let energy = 0
     for (let k = start; k < end; k++) energy += voice[k]! ** 2
-    const rms = Math.sqrt(energy / (end - start))
+    return Math.sqrt(energy / (end - start))
+  }
+  const notes = settled.map((note) => {
+    const rms = loudness(note)
     expression.push(contour(note, pitch, levels, rms, voice))
     const velocity = Math.min(112, Math.round(19 + 167 * Math.sqrt(rms)))
     return { ...note, velocity }
@@ -82,6 +92,15 @@ function render(
   if (detected) {
     dynamics(notes, bpm, offset, strong, levels)
     shapeGlides(notes, expression, bpm, { voice, levels, detected })
+    // 乐句轻重和滑音由原唱决定。校正落键后仅重采样受影响的表情曲线，
+    // 不让几十毫秒的变化触发重新分句或丢失连奏的余音补偿。
+    if (voiceModel) {
+      alignLinkedOnsets(notes, voiceModel, voice, detected, levels)
+      notes.forEach((n, i) => {
+        if (n.start !== settled[i]!.start || n.end !== settled[i]!.end)
+          Object.assign(expression[i]!, contour(n, pitch, levels, loudness(n), voice))
+      })
+    }
   }
   if (!notes.length) throw new Error('没有找到清晰的人声，请选择独奏模式或更换文件。')
   // 谱面保持八分音符精度，示范另存原唱的毫秒时间，含切分、弱起及跨小节长音。

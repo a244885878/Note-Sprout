@@ -1,8 +1,51 @@
 import { peak } from './unison'
 import type { Onset } from './pitch'
+import { lateAttack } from './keyEvidence'
+import { openingDelay } from './vowel'
 
 const tick = (seconds: number) => Math.round(seconds * 100)
 const modelIndex = (i: number) => 2 * Math.round((10 * i + 5) / 16)
+
+// 辅音已经开始滑向下一键时，敲下钢琴可能抢在元音前面。仅当该键
+// 的起音峰和分轨中的实际开口都靠后时微调。给琴槌的起音留出提前量，
+// 保留至少 100 ms 的原音，换气、短音和跳进沿用原来的时间。
+export function alignLinkedOnsets(
+  notes: Onset[],
+  map: Uint8Array,
+  pcm: Float32Array,
+  detected: Float32Array,
+  levels: Float32Array,
+) {
+  for (let i = 1; i < notes.length; i++) {
+    const note = notes[i]!,
+      prior = notes[i - 1]!
+    const start = tick(note.start)
+    const gap = start - tick(prior.end)
+    const step = Math.abs(note.midi - prior.midi)
+    if (gap < 0 || gap > 6 || step > 4 || tick(note.end) - start < 13) continue
+    const attack = lateAttack(map, note)
+    if (!attack) continue
+    const level = Math.max(...levels.subarray(start, start + 11))
+    if (level < 0.015) continue
+    const cue = openingDelay(pcm, start)
+    if (!cue || Math.abs(cue - attack) > 4.8) continue
+    const move = Math.min(3, Math.round(0.65 * (cue - 1)))
+    // 新音已经清晰发声时不能截掉字头。同键连唱时前一字也有相同基频。
+    let sounding = false
+    for (let t = start; step && t < start + move; t++) {
+      const index = modelIndex(t)
+      if (
+        detected[index + 1]! > 0.55 &&
+        Math.abs(detected[index]! - note.midi) < 0.58 &&
+        levels[t]! > level * 0.5
+      )
+        sounding = true
+    }
+    if (sounding) continue
+    note.start = (start + move) / 100
+    if (!gap) prior.end = note.start
+  }
+}
 
 function smoothed(levels: Float32Array, j: number) {
   return ((levels[j - 1] ?? 0) + 2 * (levels[j] ?? 0) + (levels[j + 1] ?? 0)) / 4

@@ -1,7 +1,72 @@
 import { expect, test } from 'vitest'
 import { syllables } from '../../src/transcribe/syllables'
-import { clearEchoes } from '../../src/transcribe/rhythm'
+import { alignLinkedOnsets, clearEchoes } from '../../src/transcribe/rhythm'
 import type { Onset } from '../../src/transcribe/pitch'
+
+function linked() {
+  const notes = [
+    { start: 0, end: 0.4, midi: 57 },
+    { start: 0.4, end: 0.7, midi: 59 },
+  ]
+  const pcm = new Float32Array(8000)
+  // 在交接点之后 60 ms 放置一段宽频脉冲。两模型分别给出起声和基频。
+  for (let i = 3680; i < 4070; i += 17) pcm[i] = 0.8
+  const levels = new Float32Array(100).fill(0.12)
+  const detected = Float32Array.from({ length: 126 }, (_, i) => (i % 2 ? 0.9 : 57))
+  const map = new Uint8Array(88 * 2 * 88)
+  const index = map.length / 2 + 88 * Math.round((0.4 * 22050) / 256) + 59 - 21
+  map[index + 5 * 88] = 195
+  const align = () => alignLinkedOnsets(notes, map, pcm, detected, levels)
+  return { notes, levels, detected, pcm, map, index, align }
+}
+
+test('起音峰和实际开口都靠后时连着移动交接点，保留原键和收尾', () => {
+  const { notes, align } = linked()
+  align()
+  expect(notes).toEqual([
+    { start: 0, end: 0.43, midi: 57 },
+    { start: 0.43, end: 0.7, midi: 59 },
+  ])
+  const repeated = linked()
+  repeated.notes[0]!.midi = 59
+  repeated.notes[0]!.end = 0.38
+  repeated.detected.fill(0)
+  repeated.align()
+  expect(repeated.notes.map((n) => [n.start, n.end])).toEqual([
+    [0, 0.38],
+    [0.43, 0.7],
+  ])
+})
+
+test('缺少原声或起音证据、已唱稳、短音、换气和跳进均保留原时刻', () => {
+  const cases: ((input: ReturnType<typeof linked>) => void)[] = [
+    ({ pcm }) => pcm.fill(0),
+    ({ map }) => map.fill(0),
+    ({ map, index }) => {
+      map[index] = 250
+    },
+    ({ levels }) => levels.fill(0.001),
+    ({ detected }) => {
+      detected[50] = 59
+    },
+    ({ notes }) => {
+      notes[1]!.end = 0.52
+    },
+    ({ notes }) => {
+      notes[0]!.end = 0.32
+    },
+    ({ notes }) => {
+      notes[0]!.midi = 47
+    },
+  ]
+  for (const change of cases) {
+    const input = linked()
+    change(input)
+    const before = input.notes.map((n) => ({ ...n }))
+    input.align()
+    expect(input.notes).toEqual(before)
+  }
+})
 
 function evaluate(
   notes: Onset[],
