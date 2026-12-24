@@ -122,14 +122,18 @@ export function reviewVoice(
     for (let i = at; i < Math.min(at + 24, tick(next.end)); i++) {
       if (q(i) > 0.55 && Math.abs(pitch(i) - next.midi) < 0.49) held++
     }
-    if (held < 12 || edge(at, next.midi).dip < 0.62) return false
+    // 落点更长且其持续音证据远强于字头时，允许滑入途中音色略有变化。
+    // 两个音都有清楚的音身时沿用更严格的换字检查。
+    const pickup =
+      landing.mean > initial.mean * 1.8 && next.end - next.start > 2 * (n.end - n.start)
+    if (held < 12 || edge(at, next.midi).dip < (pickup ? 0.6 : 0.62)) return false
     let moving = 0
     for (let j = at - 4; j <= at + 4; j++) {
       const delta = pitch(j) - pitch(j - 1)
       if (q(j) < 0.6 || delta > 0.86 || delta < -0.28) return false
       if (delta > 0.14) moving++
     }
-    return moving >= 3 && glideColor(pcm, at, pitch) < 0.3
+    return moving >= 3 && glideColor(pcm, at, pitch) < (pickup ? 0.35 : 0.3)
   }
 
   // 收声时音高会向下漂，基频跟踪器又把最后一口气拉回原键。

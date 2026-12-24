@@ -6,6 +6,7 @@ import { compileScore, type ScoreData } from '../src/library/score'
 import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
+import { phraseRoom } from '../src/piano/room'
 
 function param() {
   return {
@@ -19,6 +20,42 @@ function param() {
 }
 
 const connect = <T>(node: T) => node
+
+test('钢琴主奏只保留高通后的短反射，声卡切换不改变中音区的强弱', () => {
+  function response(sampleRate: number) {
+    const channels: Float32Array[] = []
+    const context = {
+      sampleRate,
+      createGain: () => ({ connect }),
+      createConvolver: () => ({ connect }),
+      createBuffer: (_count: number, length: number) => ({
+        getChannelData: (channel: number) => (channels[channel] = new Float32Array(length)),
+      }),
+    }
+    phraseRoom(context as unknown as AudioContext, {} as AudioNode, 'lead')
+    return channels
+      .map((data) => {
+        expect(data.slice(0, Math.floor(sampleRate * 0.015)).every((v) => v === 0)).toBe(true)
+        expect(Math.abs(data.reduce((sum, v) => sum + v, 0))).toBeLessThan(0.001)
+        return [165, 233, 262, 330, 440, 880].map((hz) => {
+          let real = 0,
+            imag = 0
+          for (let i = 0; i < data.length; i++) {
+            const phase = (2 * Math.PI * hz * i) / sampleRate
+            real += data[i]! * Math.cos(phase)
+            imag += data[i]! * Math.sin(phase)
+          }
+          return Math.hypot(real, imag)
+        })
+      })
+      .flat()
+  }
+  const reference = response(48000)
+  expect(reference).toHaveLength(12)
+  expect(Math.max(...reference)).toBeGreaterThan(0.05)
+  response(44100).forEach((v, i) => expect(Math.abs(v - reference[i]!)).toBeLessThan(0.001))
+})
+
 const oscillator = () => ({
   frequency: param(),
   detune: param(),

@@ -13,6 +13,11 @@ export function phraseRoom(
   const length = mode === 'key' ? 0.16 : 0.84
   const decay = lead ? 6 : mode === 'pedal' ? 8 : 38
   const wet = lead ? 0.19 : mode === 'pedal' ? 0.16 : 0.115
+  // 钢琴主奏的反射固定在同一时间轴。不同声卡上，同一个音不会恰好
+  // 遇到另一组反射峰谷。只有反射用这个网格，琴声本身保持原采样率。
+  const rate = lead ? 16000 : context.sampleRate
+  const frames = Math.ceil(rate * length)
+  const alpha = 1 - Math.exp((-2 * Math.PI * 660) / rate)
   const response = context.createBuffer(
     2,
     Math.ceil(context.sampleRate * length),
@@ -22,19 +27,31 @@ export function phraseRoom(
   for (let channel = 0; channel < 2; channel++) {
     const samples = response.getChannelData(channel)
     let power = 0,
-      noise = 0
-    const start = Math.round(context.sampleRate * (0.016 + 0.006 * channel))
-    for (let i = start; i < samples.length; i++) {
+      noise = 0,
+      low = 0
+    const start = Math.round(rate * (0.016 + 0.006 * channel))
+    for (let i = start; i < frames; i++) {
       seed = (Math.imul(1664525, seed) + 1013904223) | 0
-      const t = (i - start) / context.sampleRate
+      const t = (i - start) / rate
       const sample = seed / 2147483648
       noise = lead ? 0.32 * noise + 0.68 * sample : 0.72 * noise + 0.28 * sample
-      const x = noise * Math.exp(-decay * t) * (lead ? Math.min(1, t / 0.015) : 1)
-      samples[i] = x
+      const x = noise * Math.exp(-decay * t) * (lead ? Math.min(1, t / 0.047) : 1)
       power += x * x
+      if (!lead) {
+        samples[i] = x
+        continue
+      }
+      // 一阶高通只削弱低频反射，按到达时间分摊到相邻采样点。
+      low += alpha * (x - low)
+      const value = (x - low) / (1 - 0.5 * alpha)
+      const position = (i * context.sampleRate) / rate
+      const index = Math.floor(position)
+      const fraction = position - index
+      samples[index] = samples[index]! + value * (1 - fraction)
+      if (index + 1 < samples.length) samples[index + 1] = samples[index + 1]! + value * fraction
     }
     const mix = wet / Math.sqrt(power)
-    for (let i = start; i < samples.length; i++) samples[i] = samples[i]! * mix
+    for (let i = lead ? 0 : start; i < samples.length; i++) samples[i] = samples[i]! * mix
   }
   const room = context.createConvolver()
   room.normalize = false

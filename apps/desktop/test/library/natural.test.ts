@@ -5,13 +5,43 @@ import { sustain } from '../../src/transcribe/sustain'
 import { syllables } from '../../src/transcribe/syllables'
 import { leadGain } from '../../src/piano/instrument'
 import { alignAttacks } from '../../src/transcribe/rhythm'
-import { backingLevel, dynamics } from '../../src/transcribe/dynamics'
+import { backingLevel, dynamics, shapeGlides } from '../../src/transcribe/dynamics'
 import { settleVowels } from '../../src/transcribe/nuclei'
 import type { Onset } from '../../src/transcribe/pitch'
 import { upperLine } from '../../src/transcribe/upperLine'
 import { followPicking } from '../../src/transcribe/picking'
 
 afterEach(() => vi.restoreAllMocks())
+
+test('一口气滑进长音时轻带短音，分开唱、重新发力或转向时保持原力度', () => {
+  const slide = (direction: number, gap = 0, level = 1, jump = false, step = 0.01) => {
+    const notes = [
+      { start: 0.1, end: 0.25, midi: 60, velocity: 76 },
+      { start: 0.25 + gap, end: 0.68, midi: 60 + direction * 2, velocity: 77 },
+    ]
+    const curves = [
+      [0, 15, 36, 55, 77],
+      [-78, -52, -31, -12, 0],
+    ].map((points) => ({
+      step,
+      levels: [1, 1, level, 1, 1],
+      cents: points.map((v) => (jump ? 0 : direction * v)),
+    }))
+    shapeGlides(notes, curves, 120)
+    return notes
+  }
+  for (const direction of [-1, 1]) {
+    expect(slide(direction)).toEqual([
+      { start: 0.1, end: 0.25, midi: 60, velocity: 68 },
+      { start: 0.25, end: 0.68, midi: 60 + direction * 2, velocity: 77 },
+    ])
+    expect(slide(direction, 0.06)[0]!.velocity).toBe(76)
+    expect(slide(direction, 0, 0.44)[0]!.velocity).toBe(76)
+    expect(slide(direction, 0, 1, true)[0]!.velocity).toBe(76)
+    expect(slide(direction, 0, 1, false, 0.04)[0]!.velocity).toBe(76)
+  }
+  expect(slide(0)[0]!.velocity).toBe(76)
+})
 
 test('旧曲恢复时混合伴奏只算一次，估算音量不修改采样或跟着一个鼓点跳动', () => {
   const buffer = new Float32Array(32000)

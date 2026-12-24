@@ -70,7 +70,11 @@ export function alignEntries(
       if (!left || !right || Math.min(left.mean, right.mean) < 0.51) continue
       const edge = vowelBoundary(pcm, key, at)
       if (!edge || edge.change < 0.28 || glideColor(pcm, at, raw) < 0.25) continue
-      return Math.round((edge.at + at) / 2) / 100
+      // 模型的起音峰和换字位置可能错开。折中后的落键处也要听得到
+      // 元音变化，避免在同一长音里因短时泛音波动再敲一次。
+      const split = Math.round((edge.at + at) / 2)
+      if (split !== at && (vowelBoundary(pcm, key, split)?.change ?? 0) < 0.28) continue
+      return split / 100
     }
   }
 

@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
+import * as vowel from '../../src/transcribe/vowel'
 import { innerAttacks, keyEvidence, verificationRanges } from '../../src/transcribe/keyEvidence'
 import { alignEntries } from '../../src/transcribe/entries'
 import { reviewVoice } from '../../src/transcribe/reviewVoice'
@@ -23,6 +24,53 @@ function observations() {
 const smooth = { dip: 0.88, change: 0.21, ratio: 1, conf: 0.97 }
 const stable = () => 1
 const boundary = () => smooth
+
+afterEach(() => vi.restoreAllMocks())
+
+test('同音的新起音和换字错开时，还要核对最终落键位置的元音变化', () => {
+  const { map, mark } = observations()
+  const n = note(60, 0.2, 0.68)
+  mark(60, 0.2, 0.68, 183, 220)
+  mark(60, 0.44, 0.67, 196, 205)
+  const change = vi.spyOn(vowel, 'vowelBoundary').mockImplementation((_, _key, t) => ({
+    at: 46,
+    change: t === 44 ? 0.39 : 0.2,
+  }))
+  vi.spyOn(vowel, 'glideColor').mockReturnValue(0.42)
+  const split = () =>
+    alignEntries(
+      [n],
+      0.25,
+      map,
+      () => 60,
+      stable,
+      new Float32Array(110),
+      new Float32Array(8000),
+      stable,
+    )
+  expect(split()).toEqual([n])
+  change.mockReturnValue({ at: 46, change: 0.38 })
+  expect(split()).toEqual([note(60, 0.2, 0.45), note(60, 0.45, 0.68)])
+})
+
+test('弱字头连续滑向长音时容许轻微音色变化，换气和独立短音都保留', () => {
+  const { map, mark } = observations()
+  mark(58, 0.3, 0.45, 75, 90)
+  mark(60, 0.45, 0.9, 198, 200)
+  vi.spyOn(vowel, 'glideColor').mockReturnValue(0.33)
+  const pitch = (i: number) => (i < 35 ? 57 : i <= 40 ? 58 : Math.min(60, 58 + 0.25 * (i - 40)))
+  const glide = (dip: number, contour = pitch) =>
+    reviewVoice(map, contour, stable, stable, () => ({ ...smooth, dip }), 0.25).glide(
+      note(58, 0.3, 0.45),
+      note(60, 0.45, 0.9),
+      new Float32Array(0),
+    )
+  expect(glide(0.61)).toBe(true)
+  expect(glide(0.59)).toBe(false)
+  expect(glide(0.7, (i) => (i < 40 ? 58 : pitch(i)))).toBe(false)
+  mark(58, 0.3, 0.45, 143)
+  expect(glide(0.7)).toBe(false)
+})
 
 test('用持续主音接住同时开口的短和声，独立再起和隔开的两个音不合并', () => {
   const { map, mark } = observations()

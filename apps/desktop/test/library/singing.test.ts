@@ -50,20 +50,13 @@ test('低音 D1 和分解和弦的休止随谱保存，手写谱继续保留原�
     buildSong({ format: 'JSON', title: '低音练习', author: '测试', sheet, backing: true })
   expect(restored(data).legacyVoice).toBe(true)
   expect(restored({ ...data, title: '手动校正' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, vocalAnalysis: 'swift-1' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-2' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-3' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-4' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-5' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-6' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-7' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-8' }).legacyVoice).toBe(true)
-  expect(restored({ ...data, vocalAnalysis: 'swift-9' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, title: '手动校正', vocalAnalysis: 'swift-8' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, title: '手动校正', vocalAnalysis: 'swift-7' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, title: '手动校正', vocalAnalysis: 'swift-6' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, title: '手动校正', vocalAnalysis: 'swift-5' }).legacyVoice).toBe(false)
-  expect(restored({ ...data, title: '手动校正', vocalAnalysis: 'swift-4' }).legacyVoice).toBe(false)
+
+  for (let revision = 1; revision < 10; revision++) {
+    const vocalAnalysis = `swift-${revision}`
+    expect(restored({ ...data, vocalAnalysis }).legacyVoice).toBe(true)
+    expect(restored({ ...data, title: '手动校正', vocalAnalysis }).legacyVoice).toBe(false)
+  }
+  expect(restored({ ...data, vocalAnalysis: 'swift-10' }).legacyVoice).toBe(false)
   const song = arrange({ ...data, title: '低音练习', author: '测试' })
   expect(song.harmony[0]!.chords).toEqual(['D', 'D'])
   expect(song.vocal.notes[0]!.key.midi % 12).toBe(2)

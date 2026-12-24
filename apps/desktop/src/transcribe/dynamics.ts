@@ -1,3 +1,4 @@
+import type { Expression } from '../library/expression'
 import { analysisRate, type Onset } from './pitch'
 
 // 只测伴奏里和琴声重叠的频段，不改伴奏波形。两级高通降低底鼓和低音的
@@ -203,6 +204,48 @@ function softenReplies(
     const scale = Math.max(0.71, 1 - (difference - 3) * 0.065)
     for (let j = first; j < i; j++)
       notes[j]!.velocity = Math.max(32, Math.round(notes[j]!.velocity * scale))
+  }
+}
+
+// 两个音都唱稳的滑音保留两次落键。沿原始 10 ms 曲线检查交接前后各
+// 50 ms，音高连续滑向长音时才轻带前一键。换气、回转或跳进不减力。
+export function shapeGlides(
+  notes: (Onset & { velocity: number })[],
+  expression: Expression[],
+  bpm: number,
+) {
+  for (let i = 0; i + 1 < notes.length; i++) {
+    const note = notes[i]!,
+      next = notes[i + 1]!
+    const length = note.end - note.start
+    const span = (next.midi - note.midi) * 100
+    if (
+      !span ||
+      Math.abs(span) > 200 ||
+      next.start - note.end > 0.02 ||
+      length > Math.min(0.22, 30 / bpm) ||
+      next.end - next.start < Math.max(0.2, 1.4 * length)
+    )
+      continue
+    const left = expression[i]!,
+      right = expression[i + 1]!
+    if (
+      left.step !== 0.01 ||
+      right.step !== 0.01 ||
+      left.cents.length < 5 ||
+      right.cents.length < 5
+    )
+      continue
+    const bridge = Math.min(...left.levels.slice(-4), ...right.levels.slice(0, 4))
+    if (bridge < 0.62) continue
+    const arc = [...left.cents.slice(-5), ...right.cents.slice(0, 5).map((v) => v + span)]
+    if (Math.abs(arc[0]!) > 45 || Math.abs(arc.at(-1)! - span) > 45) continue
+    const steps = arc.slice(1).map((value, j) => (value - arc[j]!) / span)
+    if (steps.some((d) => d < -0.05 || d > 0.42) || steps.filter((d) => d > 0.04).length < 5)
+      continue
+    const weight = Math.min(1, (bridge - 0.62) / 0.3)
+    const reduction = Math.min(8, Math.max(0, note.velocity - Math.max(50, next.velocity * 0.81)))
+    note.velocity -= Math.round(weight * reduction)
   }
 }
 

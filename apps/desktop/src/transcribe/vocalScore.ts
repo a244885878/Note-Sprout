@@ -1,4 +1,4 @@
-import { backingLevel, dynamics } from './dynamics'
+import { backingLevel, dynamics, shapeGlides } from './dynamics'
 import { settleVowels } from './nuclei'
 import { layeredEntries } from './articulation'
 import { analysisVersion } from './version'
@@ -77,7 +77,10 @@ function render(
     const velocity = Math.min(112, Math.round(19 + 167 * Math.sqrt(rms)))
     return { ...note, velocity }
   })
-  if (detected) dynamics(notes, bpm, offset, strong, levels)
+  if (detected) {
+    dynamics(notes, bpm, offset, strong, levels)
+    shapeGlides(notes, expression, bpm)
+  }
   if (!notes.length) throw new Error('没有找到清晰的人声，请选择独奏模式或更换文件。')
   // 谱面保持八分音符精度，示范另存原唱的毫秒时间，含切分、弱起及跨小节长音。
   const phrasing: Phrasing = notes.map((n) => [
