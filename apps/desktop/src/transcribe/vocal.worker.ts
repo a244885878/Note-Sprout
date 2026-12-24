@@ -8,7 +8,7 @@ import { analysisVersion } from './version'
 
 type Input = Stems & {
   detector: string
-  backing?: { bed: Int16Array; wav: ArrayBuffer; auto: boolean }
+  backing?: { bed: Int16Array; center?: Int16Array; wav: ArrayBuffer; auto: boolean }
 }
 
 type Detector = {
@@ -29,6 +29,7 @@ type Isolation = {
     stereo: Int16Array,
     notes: Played[],
     flexible: boolean,
+    center?: Int16Array,
   ) => ArrayBuffer
 }
 
@@ -36,7 +37,7 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
   const { bed, wav, auto } = backing
   const { voice, harmony, rhythm, bass } = data
   const pcm = harmony.map((sample, index) => sample + voice[index]!)
-  const path = new URL('instrumental.mjs?v=1', source).href
+  const path = new URL('instrumental.mjs?v=2', source).href
   const detector: Detector = await import(/* @vite-ignore */ source)
   const isolation: Isolation = await import(/* @vite-ignore */ path)
   const focus = isolation.focus(pcm, bed)
@@ -58,7 +59,7 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
   }
   globalThis.postMessage({ progress: 99 })
   const bpm = instrumentalTempo(pcm, rhythm, notes)
-  const audio = isolation.subtractLead(wav, bed, notes, flexible)
+  const audio = isolation.subtractLead(wav, bed, notes, flexible, backing.center)
   const sheet = instrumentalScore(data, bpm, notes)
   globalThis.postMessage({ sheet, wav: audio }, { transfer: [audio] })
 }

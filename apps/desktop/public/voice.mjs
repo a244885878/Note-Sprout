@@ -3,7 +3,7 @@ import * as ort from './engine/ort.wasm.min.mjs'
 import { DemucsProcessor } from './engine/processor.js'
 import { fft, getHannWindow } from './engine/fft.js'
 import { loadModel, loadRuntime } from './model.mjs'
-import { detectSinging } from './pitch/singing.mjs'
+import { detectSinging, loadClassifier } from './pitch/singing.mjs?v=2'
 
 const post = (progress) => globalThis.postMessage({ progress })
 const rate = 44100
@@ -75,11 +75,26 @@ function melodicBed(stems, length) {
   }
   return bed
 }
+
+// 弓弦与吹管有时已被分到单独的前景声部。只在它有可用信号时保留
+// 中置信号，供主奏确认后逐窗选用，空白分轨不另占整曲缓冲。
+function isolatedCenter(track, voice, length) {
+  if (!voice.some((v) => Math.abs(v) > 0.01)) return
+  const center = new Int16Array(Math.floor(length / 2))
+  for (let i = 0; i < center.length; i++) {
+    const j = 2 * i
+    const v = (track.left[j] + track.left[j + 1] + track.right[j] + track.right[j + 1]) / 4
+    center[i] = Math.round(32767 * Math.max(-1, Math.min(1, v)))
+  }
+  return center
+}
+
 globalThis.onmessage = async ({ data: { left, right, mode = 'song' } }) => {
   try {
     ort.env.wasm.numThreads = 1
     ort.env.wasm.wasmPaths = new URL('./engine/', import.meta.url).href
     const [model, runtime] = await Promise.all([loadModel(post), loadRuntime()])
+    const classifier = mode === 'auto' ? loadClassifier() : undefined
     ort.env.wasm.wasmBinary = runtime
     const engine = new DemucsProcessor({
       ort,
@@ -98,16 +113,18 @@ globalThis.onmessage = async ({ data: { left, right, mode = 'song' } }) => {
     const tracks = { voice, rhythm, bass, harmony }
     const instrumental =
       mode === 'instrumental' ||
-      (mode === 'auto' && !(await detectSinging(tracks, ort, fft, getHannWindow)))
+      (mode === 'auto' && !(await detectSinging(tracks, ort, fft, getHannWindow, classifier)))
     const wav = backing(left, right, instrumental ? null : stems.vocals)
     const bed = instrumental ? melodicBed(stems, left.length) : undefined
-    globalThis.postMessage({ ...tracks, wav, bed }, [
+    const center = instrumental ? isolatedCenter(stems.vocals, voice, left.length) : undefined
+    globalThis.postMessage({ ...tracks, wav, bed, center }, [
       voice.buffer,
       rhythm.buffer,
       bass.buffer,
       harmony.buffer,
       wav,
       ...(bed ? [bed.buffer] : []),
+      ...(center ? [center.buffer] : []),
     ])
   } catch {
     globalThis.postMessage({ error: true })

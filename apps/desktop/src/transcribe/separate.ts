@@ -45,7 +45,7 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
     ? '../voice.mjs'
     : './voice.mjs'
   const url = new URL(path, location.href)
-  url.searchParams.set('v', '2')
+  url.searchParams.set('v', '3')
   return new Promise<Score | Melody>((resolve, reject) => {
     let worker = new Worker(url, { type: 'module' })
     let timer: number
@@ -72,7 +72,13 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
     worker.onmessage = ({
       data,
     }: MessageEvent<
-      Stems & { progress?: number; wav: ArrayBuffer; bed?: Int16Array; error?: boolean }
+      Stems & {
+        progress?: number
+        wav: ArrayBuffer
+        bed?: Int16Array
+        center?: Int16Array
+        error?: boolean
+      }
     >) => {
       if (data.error) return fail()
       if (data.progress !== undefined) {
@@ -81,8 +87,8 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
         return
       }
       worker.terminate()
-      const { voice, bass, harmony, rhythm, wav, bed } = data
-      const backing = bed ? { bed, wav, auto: options.mode === 'auto' } : undefined
+      const { voice, bass, harmony, rhythm, wav, bed, center } = data
+      const backing = bed ? { bed, center, wav, auto: options.mode === 'auto' } : undefined
       options.progress(97)
       try {
         worker = new VocalWorker()
@@ -114,6 +120,7 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
           harmony.buffer,
           rhythm.buffer,
           ...(bed ? [bed.buffer, wav] : []),
+          ...(center ? [center.buffer] : []),
         ])
       } catch {
         fail()

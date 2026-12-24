@@ -120,16 +120,27 @@ export function features(voice, windows, fft, getHannWindow) {
   return block
 }
 
-export async function detectSinging(stems, ort, fft, getHannWindow) {
+// 模型仅供自动模式使用。趁分离声部时并行下载，取消分析会随 Worker 一起停止。
+// 只预取权重，等分轨模型释放内存后再实例化分类器。
+export async function loadClassifier() {
+  try {
+    const url = new URL('yamnet-v1-int8.onnx', import.meta.url)
+    const response = await fetch(url, { cache: 'force-cache', signal: AbortSignal.timeout(120000) })
+    if (response.ok) return await response.arrayBuffer()
+  } catch {
+    // 缺少可选分类器时仍可依据分轨特征判断。
+  }
+}
+
+export async function detectSinging(stems, ort, fft, getHannWindow, weights) {
   const windows = vocalWindows(stems)
   if (!windows.length) return false
   const attacks = consonants(stems.voice, windows)
   let session
   try {
-    const url = new URL('yamnet-v1-int8.onnx', import.meta.url)
-    const response = await fetch(url, { cache: 'force-cache', signal: AbortSignal.timeout(12000) })
-    if (!response.ok) return hasSinging(windows, undefined, attacks)
-    session = await ort.InferenceSession.create(await response.arrayBuffer(), {
+    const bytes = await (weights ?? loadClassifier())
+    if (!bytes) return hasSinging(windows, undefined, attacks)
+    session = await ort.InferenceSession.create(bytes, {
       executionProviders: ['wasm'],
     })
     const labels = new Float32Array(11 * windows.length)
