@@ -211,7 +211,7 @@ export function createSynth(tone: Tone) {
       const liftTime = repeat
         ? Math.min(repeatLift, remaining * 0.2)
         : leap
-          ? Math.min(0.021 - 0.007 * link, remaining * 0.18)
+          ? Math.min((0.021 - 0.007 * link) * pianoNote.leapLift, remaining * 0.18)
           : Math.min(0.014 - 0.01 * link, remaining * 0.18)
       const damp =
         pianoNote && pianoNote.gap < 0.32
@@ -228,19 +228,24 @@ export function createSynth(tone: Tone) {
         // 收掉上一根弦，级进快收，协和音可以托住下一键的起音。
         const breath = Math.max(0, Math.min(1, (pianoNote.gap - 0.18) / 0.15))
         const shared = Math.min(1, Math.min(ring, pianoNote.overlap / rate) / 0.19) ** 2
+        // 连唱大跳的抬指比断开时晚，制音也要更快。否则新旧两弦
+        // 在换键后一同发声，会短暂听成低一个八度的音。
+        const legatoLeap = leap && vocal ? 1 - pianoNote.leapLift : 0
         const body = leap
-          ? 0.105
+          ? 0.105 - 0.055 * legatoLeap
           : repeat
             ? vocal
               ? 0.21 - 0.11 * connected
               : 0.21 + 0.025 * link
             : 0.2 + 0.05 * link + 0.42 * breath + 0.24 * shared
+        const fall = leap
+          ? 0.042 - 0.009 * legatoLeap
+          : repeat
+            ? 0.045 - 0.032 * connected
+            : 0.052 + shared * 0.061
+        envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall)
         envelope.gain.exponentialRampToValueAtTime(
-          level * body,
-          damp + (leap ? 0.042 : repeat ? 0.045 - 0.032 * connected : 0.052 + shared * 0.061),
-        )
-        envelope.gain.exponentialRampToValueAtTime(
-          level * (leap ? 0.036 : 0.085 - 0.065 * connected),
+          level * (leap ? 0.036 - 0.023 * legatoLeap : 0.085 - 0.065 * connected),
           end + 0.11 + breath * 0.14,
         )
       }

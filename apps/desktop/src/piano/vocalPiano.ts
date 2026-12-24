@@ -37,27 +37,42 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
   const silence = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
   // 器乐没有清辅音。只衔接数帧内的换指，明确的短休止及时收弦。
   const gap = instrumental && silence >= 0.055 ? Infinity : silence
-  // 句内保持琴弦共鸣。同键不重复叠加全音量的尾音，级进只短接，
-  // 协和音程可以多留半拍，遇到下一次换键或换气提前收尾。
+  // 句内保持琴弦共鸣。三度下行接到轻音时，旧弦过响会盖过新音的
+  // 基频。人声旋律按两键的力度差收短余响，器乐保留原来的踏板。
   const interval = next ? Math.abs(next.midi - note.midi) : 0
+  const sung = !instrumental && note.expression?.brightness && next?.expression?.brightness
+  const third = sung
+    ? Math.max(0.052, 0.09 - 0.003 * Math.max(0, note.velocity - next.velocity - 10))
+    : 0.21
   // 四五度两根弦同时全响会听成更低的虚拟基音。单声部跳进
   // 在换指前先放掉旧弦的主音，只让短余响衔接，保留真实起拍。
   const leap = interval >= 5
-  const resonance = leap ? 0.046 : interval >= 3 ? 0.21 : interval === 2 ? 0.078 : 0.035
+  const resonance = leap ? 0.046 : interval >= 3 ? third : interval === 2 ? 0.078 : 0.035
   const overlap = !next || next.midi === note.midi ? 0 : Math.min(next.seconds * 0.76, resonance)
   // 同键、大跳和级进都跟着原唱收放。有连续的声音才贴键换指，
   // 换气和清辅音处提前收弦。音量包络比单看音程更能区分两种奏法。
   const repeat = next?.midi === note.midi
-  const link =
+  let link =
     note.expression && next?.expression && gap < 0.05
       ? pianoLink(note.expression, next.expression, repeat)
       : 0
+  // 只在两侧仍有原人声曲线时使用实测收声。人工改写音符或
+  // 留出休止后，不把旧的换气方式套在新旋律上。
+  const dip =
+    sung && gap < 0.025 && note.seconds >= 0.12 && next.seconds >= 0.11
+      ? note.expression?.pianoDipDb
+      : undefined
+  if (repeat && dip !== undefined) link = Math.max(link, Math.min(0.94, (4.6 - dip) * 0.32))
+
+  // 大跳仍快速制音以免两弦相撞。原唱没有停顿时，只推迟抬指，
+  // 不把余音延伸到下一颗音里。衰减满 2.5 dB 就保留原有的提前量。
+  const leapLift = leap && dip !== undefined ? Math.min(1, Math.max(0, (dip - 0.5) / 2)) : 1
 
   const support =
     !instrumental && gap <= 0.025 && interval > 0 && interval <= 4 && note.seconds >= 0.26
       ? next?.expression?.pianoJoinDb
       : undefined
-  return { seconds: note.seconds, gap, overlap, leap, repeat, link, support }
+  return { seconds: note.seconds, gap, overlap, leap, repeat, link, support, dip, leapLift }
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
@@ -120,6 +135,24 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。
 export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
+  const ending = naturalEnding(curve, join)
+  if (
+    join?.dip === undefined ||
+    join.leap ||
+    join.support ||
+    (ending && ending.end < join.seconds - 0.04)
+  )
+    return ending
+  // 同键再击比换键多一次抬指。扣掉已有的衰减，在下一击前的
+  // 45 ms 内收弦，保留连滑、自然长换气和下一字的起音。
+  const gain = ending?.gain ?? 1
+  const baseline = (join.repeat ? 3.5 : 1.7) + Math.max(0, 1 - gain) * 6
+  const drop = Math.min(join.repeat ? 4.2 : 4.6, (join.repeat ? 0.76 : 0.8) * (join.dip - baseline))
+  if (drop < 0.1) return ending
+  return { from: join.seconds - 0.055, end: join.seconds - 0.01, gain: gain * 10 ** (-drop / 20) }
+}
+
+function naturalEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
   const { levels, step } = curve
   const size = Math.round(0.075 / step)
   const end = levels.length * step

@@ -559,10 +559,102 @@ test('长音滑到邻键的支撑随速度变化，暂停续播不叠加新音�
   expect(nodes).toHaveLength(1)
 })
 
+test('人声同键连唱时轻抬指，真实停顿才额外收弦，变速续播仍在原字尾完成', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44) }
+  const held = { ...curve, levels: curve.levels.slice().fill(0.1, 17) }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 72],
+      [200, 400, 60, 72],
+    ],
+    [{ ...curve, pianoDipDb: 18 }, curve],
+  )
+  const left = track[0]!,
+    right = track[1]!
+  const link = (pianoDipDb?: number) =>
+    pianoJoin({ ...left, expression: { ...held, pianoDipDb } }, right).link
+  expect(link(0)).toBeCloseTo(0.94)
+  expect(link(12)).toBe(link())
+  expect(link()).toBeLessThan(0.3)
+  const join = pianoJoin(left, right)
+  const gain = 10 ** (-4.2 / 20)
+  expect(pianoEnding(curve, join)?.gain).toBeCloseTo(gain)
+  expect(pianoEnding(curve, pianoJoin(left, right, true))).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(left, { ...right, start: 0.24 }))).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(left, { ...right, expression: undefined }))).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin({ ...left, seconds: 0.095 }, right))).toBeUndefined()
+  const { synth, gains, nodes } = instrument('piano')
+  const release = synth.playDemo(track, 0, 1, 0, 0.5)
+  const damper = gains[4]!
+  expect(damper.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(gain, expect.closeTo(1.38))
+  release.retime!(1.32, 0.16, 1)
+  expect(damper.setValueAtTime.mock.lastCall![0]).toBeCloseTo(gain ** (1 / 3))
+  expect(damper.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(gain, expect.closeTo(1.35))
+  expect(nodes).toHaveLength(1)
+})
+
+test('级进只在收声处放轻，大跳只推迟抬指，旧谱与器乐保持原有时值', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44) }
+  function join(midi: number, pianoDipDb?: number, instrumental = false) {
+    const note = {
+      midi: 60,
+      velocity: 70,
+      start: 0,
+      seconds: 0.2,
+      expression: { ...curve, pianoDipDb },
+    }
+    return pianoJoin(note, { ...note, midi, start: 0.2, expression: curve }, instrumental)
+  }
+  expect(pianoEnding(curve, join(62, 0))).toBeUndefined()
+  expect(pianoEnding(curve, join(62, 11))?.gain).toBeCloseTo(10 ** (-4.6 / 20))
+  expect(pianoEnding(curve, join(67, 11))).toBeUndefined()
+  expect(join(67, 0).leapLift).toBe(0)
+  expect(join(67, 1.5).leapLift).toBeCloseTo(0.5)
+  expect(join(67, 2.5).leapLift).toBe(1)
+  expect(join(67).leapLift).toBe(1)
+  expect(join(67, 0, true).leapLift).toBe(1)
+  expect(join(67, 0).overlap).toBe(join(67).overlap)
+})
+
+test('三度换到弱音时缩短重叠，连续大跳在下一键起音后迅速收住原弦', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(52), pianoDipDb: 0 }
+  const left = { start: 0, seconds: 0.2, velocity: 80, midi: 64, expression: curve }
+  const right = { ...left, start: 0.2, seconds: 0.4, midi: 61 }
+  expect(pianoJoin(left, right).overlap).toBeCloseTo(0.09)
+  expect(pianoJoin(left, { ...right, velocity: 42 }).overlap).toBeCloseTo(0.052)
+  expect(pianoJoin(left, right, true).overlap).toBeCloseTo(0.21)
+  expect(pianoJoin(left, { ...right, expression: undefined }).overlap).toBeCloseTo(0.21)
+
+  const track = demoTrack(
+    [
+      [0, 200, 64, 80],
+      [200, 600, 57, 64],
+    ],
+    [
+      curve,
+      {
+        ...curve,
+        brightness: Array<number>(40).fill(52),
+        cents: Array<number>(40).fill(0),
+        levels: Array<number>(40).fill(1),
+      },
+    ],
+  )
+  const { synth, gains } = instrument('piano')
+  synth.playDemo(track, 0, 1)
+  const ramps = gains[2]!.exponentialRampToValueAtTime.mock.calls
+  expect(ramps.at(-3)![1]).toBeCloseTo(1.233, 5)
+  expect(ramps.at(-2)![0] / ramps.at(-3)![0]).toBeCloseTo(0.013 / 0.05)
+})
+
 test('读取转谱文件时限制钢琴衔接增益，忽略异常数值并保留人声曲线', () => {
   const sample = { ...pianoCurve, brightness: Array<number>(20).fill(44), backingDb: -20 }
   expect(readExpression({ ...sample, pianoJoinDb: 3.2 }, 200)?.pianoJoinDb).toBe(3.2)
   expect(readExpression({ ...sample, pianoAccentDb: -1.8 }, 200)?.pianoAccentDb).toBe(-1.8)
+  for (const pianoDipDb of [0, 8.2, 30])
+    expect(readExpression({ ...sample, pianoDipDb }, 200)?.pianoDipDb).toBe(pianoDipDb)
+  for (const pianoDipDb of [Infinity, NaN, 31, -1, '2', null])
+    expect(readExpression({ ...sample, pianoDipDb }, 200)).toEqual(sample)
   for (const pianoAccentDb of [Infinity, NaN, 1.9, -2, '1.5', null]) {
     expect(readExpression({ ...sample, pianoAccentDb }, 200)).toEqual(sample)
   }

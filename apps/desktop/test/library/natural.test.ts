@@ -15,6 +15,35 @@ import { followPicking } from '../../src/transcribe/picking'
 
 afterEach(() => vi.restoreAllMocks())
 
+test('连唱交界只测原声的短暂衰减，跳过弱串音、休止和短音', () => {
+  const read = (gain: number, midi = 60, start = 0.2, seconds = 0.2, level = 0.2) => {
+    const notes = [
+      { midi: 60, start: 0, end: 0.2, velocity: 71 },
+      { midi, start, end: start + seconds, velocity: 69 },
+    ]
+    const voice = new Float32Array(4000)
+    for (let i = 0; i < voice.length; i += 8)
+      voice[i] = level * (Math.abs(i - 1600) <= 160 ? gain : 1)
+    const curves: Expression[] = notes.map(() => ({
+      step: 0.01,
+      levels: [1],
+      cents: [0],
+      brightness: [45],
+    }))
+    pianoAccents(notes, curves, voice)
+    expect(curves[1]!.pianoDipDb).toBeUndefined()
+    return curves[0]!.pianoDipDb
+  }
+  expect(read(1)).toBe(0)
+  expect(read(0.5)).toBeCloseTo(6, 1)
+  expect(read(0)).toBe(30)
+  expect(read(0, 61)).toBe(30)
+  expect(read(0.5, 67)).toBeCloseTo(6, 1)
+  expect(read(0, 60, 0.23)).toBeUndefined()
+  expect(read(0, 60, 0.2, 0.1)).toBeUndefined()
+  expect(read(0, 60, 0.2, 0.2, 0.001)).toBeUndefined()
+})
+
 test('钢琴重音按相邻字头微调，连续同音不硬加重拍，换气后独立处理', () => {
   const run = (levels: number[], delay = 0, velocity = 70) => {
     const notes = levels.map((_, i) => {

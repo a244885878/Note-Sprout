@@ -26,6 +26,44 @@ function vocalAttack(voice: Float32Array, note: Onset) {
   return 10 * Math.log10(Math.max(1e-10, energy / Math.max(1, end - from)))
 }
 
+// 音符的力度曲线按各自的元音归一化过，无法直接比较交界处的响度。
+// 只对紧挨着的两键，回到原人声查看两侧元音之间是否真的收声。
+function vocalDip(voice: Float32Array, note: Onset, next?: Onset) {
+  if (!next) return
+  const gap = Math.round(1000 * (next.start - note.end))
+  if (
+    gap < 0 ||
+    gap > 20 ||
+    Math.round(1000 * (note.end - note.start)) < 120 ||
+    Math.round(1000 * (next.end - next.start)) < 110
+  )
+    return
+
+  // 交界前后各 110 ms，每 5 ms 取一次高通后的平均功率。
+  const step = Math.round(analysisRate * 0.005)
+  const power = new Float64Array(44)
+  let index = Math.round(next.start * analysisRate) - 22 * step
+  if (index < 0 || index + power.length * step > voice.length) return
+  let low = voice[index - 1] ?? 0
+  for (let j = 0; j < power.length; j++) {
+    let sum = 0
+    for (let i = 0; i < step; i++) {
+      const sample = voice[index++]!
+      low += 0.1 * (sample - low)
+      sum += (sample - low) ** 2
+    }
+    power[j] = sum / step
+  }
+  const mean = (start: number, length: number) =>
+    power.subarray(start, start + length).reduce((sum, x) => sum + x, 0) / length
+  // 与较轻一侧的元音比较，避免把重音切到弱音误判为停顿。
+  const flank = Math.min(mean(2, 13), mean(29, 13))
+  if (flank < 0.00015) return
+  let trough = Infinity
+  for (let j = 15; j <= 22; j++) trough = Math.min(trough, mean(j, 5))
+  return clamp(Math.round(100 * Math.log10(flank / Math.max(trough, 1e-9))) / 10, 0, 30)
+}
+
 // 根据播放端的力度曲线估计琴声的相对变化。槌头和音身补偿只作用于
 // 窗口的一部分，不能把这两项当作贯穿整颗音的增益再次扣除。
 function pianoAttack(velocity: number, curve: Expression) {
@@ -50,6 +88,8 @@ export function pianoAccents(notes: Played[], curves: Expression[], voice: Float
     played: pianoAttack(n.velocity, curves[i]!),
   }))
   notes.forEach((note, i) => {
+    const dip = vocalDip(voice, note, notes[i + 1])
+    if (dip !== undefined) curves[i]!.pianoDipDb = dip
     let sum = 0,
       total = 1
     const current = local[i]!
