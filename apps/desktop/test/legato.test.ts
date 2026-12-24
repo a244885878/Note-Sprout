@@ -7,6 +7,7 @@ import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 import { phraseRoom } from '../src/piano/room'
+import { pianoEnding, vocalTouch } from '../src/piano/vocalPiano'
 
 function param() {
   return {
@@ -72,6 +73,7 @@ function instrument(tone: Tone) {
   const nodes: ReturnType<typeof oscillator>[] = []
   const gains: ReturnType<typeof param>[] = []
   const rates: ReturnType<typeof param>[] = []
+  const limiter = { connect, curve: new Float32Array() }
   const context = {
     createBufferSource: () => {
       const node = oscillator()
@@ -84,7 +86,7 @@ function instrument(tone: Tone) {
     sampleRate: 44100,
     destination: {},
     createBiquadFilter: () => ({ frequency: param(), Q: param(), connect }),
-    createWaveShaper: () => ({ connect }),
+    createWaveShaper: () => limiter,
     createDynamicsCompressor: () => ({
       connect,
       threshold: param(),
@@ -111,7 +113,7 @@ function instrument(tone: Tone) {
   })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  return { nodes, gains, context, rates, synth: createSynth(tone) }
+  return { nodes, gains, context, rates, limiter, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -350,6 +352,47 @@ const pianoCurve = {
 
 const hammerAhead = 0.013
 
+test('按有效元音决定明暗，忽略微弱辅音和后半段的噪声，密集伴奏里保留清晰度', () => {
+  const dark = { ...pianoCurve, brightness: Array<number>(20).fill(20), backingDb: -32 }
+  const open = { ...dark, brightness: Array<number>(20).fill(65) }
+  const consonant = {
+    ...dark,
+    levels: [0.08, ...dark.levels.slice(1)],
+    brightness: [100, ...dark.brightness.slice(1, 14), ...Array<number>(6).fill(100)],
+  }
+  const quiet = vocalTouch(dark, 74, 1, 0)!
+  const bright = vocalTouch(open, 74, 1, 0)!
+  expect(bright.cutoff).toBeGreaterThan(quiet.cutoff)
+  expect(bright.gainDb).toBe(quiet.gainDb)
+  expect(vocalTouch(consonant, 74, 1, 0)!.cutoff).toBeCloseTo(quiet.cutoff, -1)
+  expect(vocalTouch({ ...dark, backingDb: -22 }, 74, 1, 0)!.cutoff).toBeGreaterThan(quiet.cutoff)
+  expect(vocalTouch(pianoCurve, 74, 1, 0)).toBeUndefined()
+})
+
+test('长气口回看最后的元音，按原速时间收弦，跳到气口中途不会重新放大', () => {
+  const curve = {
+    step: 0.01,
+    cents: Array<number>(60).fill(0),
+    levels: Array<number>(60).fill(1).fill(0.12, 22),
+  }
+  const shape = pianoEnding(curve)!
+  expect(shape.from).toBeGreaterThan(0.15)
+  expect(shape.from).toBeLessThan(0.22)
+  expect(shape.end).toBeLessThan(0.5)
+  expect(shape.gain).toBeGreaterThan(0.4)
+  expect(shape.gain).toBeLessThan(0.6)
+  const { synth, gains, nodes } = instrument('piano')
+  const track = demoTrack([[0, 600, 60, 72]], [curve])
+  const release = synth.playDemo(track, 0, 1, 0.5)
+  expect(gains[4]!.setValueAtTime).toHaveBeenLastCalledWith(shape.gain, 1)
+  release.retime!(1.04, 0.54, 0.75)
+  expect(gains[4]!.setValueAtTime).toHaveBeenLastCalledWith(shape.gain, 1.04)
+  expect(gains[4]!.exponentialRampToValueAtTime).not.toHaveBeenCalled()
+  expect(nodes).toHaveLength(1)
+  const renewed = { ...curve, levels: curve.levels.slice().fill(1, 42) }
+  expect(pianoEnding(renewed)).toBeUndefined()
+})
+
 test('器乐分轨的主奏与跟弹共用钢琴余量，短停顿不按歌声的辅音填满', () => {
   const { synth, nodes, gains } = instrument('piano')
   const score: ScoreData = compileScore(
@@ -465,6 +508,24 @@ test('分轨合奏只在高音量下为叠加留余量，默认音量、弹唱�
   expect(performanceVolume(100, true)).toBeLessThan(73)
 })
 
+test('分轨播放限制琴声的瞬态峰值，反复切换回独奏时恢复原曲线', () => {
+  const { synth, limiter } = instrument('piano')
+  const free = limiter.curve
+  expect(free.at(-1)).toBeGreaterThan(0.9)
+  synth.setRecording(true)
+  const safe = limiter.curve
+  const mid = (safe.length - 1) / 2
+  expect(safe[mid]).toBe(0)
+  expect(safe.every((sample, i) => !i || sample >= safe[i - 1]!)).toBe(true)
+  expect(safe.every((sample, i) => sample === -safe[2 * mid - i]!)).toBe(true)
+  expect(safe[mid + 512]).toBeCloseTo(safe[mid + 256]! * 2, 5)
+  expect(safe.at(-1)! + (performanceVolume(100, true) / 100) * 1.05).toBeLessThan(1)
+  synth.setRecording(true)
+  expect(limiter.curve).toBe(safe)
+  synth.setRecording(false)
+  expect(limiter.curve).toBe(free)
+})
+
 test('转谱工具降采样后播放与跟弹仍使用同一套钢琴延音、力度与峰值余量', () => {
   const { synth, gains, nodes } = instrument('piano')
   const compressed = {
@@ -485,10 +546,10 @@ test('转谱工具降采样后播放与跟弹仍使用同一套钢琴延音、�
   expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
     expect.closeTo(1.2 - hammerAhead + 0.078 + 0.38, 5),
   )
-  for (const i of [2, 4])
-    expect(gains[i]!.linearRampToValueAtTime.mock.calls[0]![0]).toBeCloseTo(
-      timbres.piano.gain * 0.66,
-    )
+  const gain = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+  expect(gain).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
+  expect(gain).toBeCloseTo(timbres.piano.gain * 0.66 * 10 ** (1.2 / 20))
+  expect(gain).toBeLessThan(timbres.piano.gain * 0.8)
 })
 
 test.each([
@@ -575,6 +636,44 @@ test.each([
     5,
   )
 })
+
+test.each([
+  [1, 1, 200, 0, 0.013],
+  [1, 0.1, 200, 0.022, 0.045],
+  [0.1, 1, 200, 0.022, 0.045],
+  [1, 1, 270, 0.022, 0.045],
+])(
+  '钢琴同键按两侧元音决定何时收弦，前音 %s、后音 %s，下一键 %i ms',
+  (end, entry, next, lift, fade) => {
+    const { synth, gains, nodes } = instrument('piano')
+    const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44) }
+    const track = demoTrack(
+      [
+        [0, 200, 60, 80],
+        [next, next + 200, 60, 80],
+      ],
+      [
+        { ...curve, levels: curve.levels.slice().fill(end, 19) },
+        { ...curve, levels: curve.levels.slice().fill(entry, 0, 1) },
+      ],
+    )
+    const voice = synth.playDemo(track, 0, 1)
+    const envelope = gains[2]!
+    const damp = 1 - hammerAhead + next / 1000 - lift
+    expect(envelope.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(damp, 5)
+    const ramps = envelope.exponentialRampToValueAtTime.mock.calls
+    expect(ramps[0]![1]).toBeCloseTo(damp + fade, 5)
+    expect(
+      ramps.every(([gain, time], i) => !i || (time > ramps[i - 1]![1] && gain < ramps[i - 1]![0])),
+    ).toBe(true)
+    voice.retime!(1.1, 0.1, 0.5)
+    expect(nodes).toHaveLength(1)
+    expect(envelope.exponentialRampToValueAtTime.mock.calls.at(-3)![1]).toBeCloseTo(
+      1.1 + (next / 1000 - 0.1) / 0.5 - hammerAhead - lift + fade,
+      5,
+    )
+  },
+)
 
 test('同键再击、级进和协和换指的旧弦依次放长，遇到长休止只留下渐弱的余音', () => {
   function fade(midi: number, at: number) {

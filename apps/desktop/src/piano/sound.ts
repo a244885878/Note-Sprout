@@ -1,5 +1,7 @@
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
+import { pianoEnding, vocalTouch } from './vocalPiano'
+import { connectOutput } from './volume'
 import {
   hammerEnd,
   hammerGain,
@@ -21,42 +23,10 @@ export { toneLabels, type Tone } from './timbres'
 // 不改变谱面时间、手弹响应、歌词和伴奏时钟。
 const hammerAhead = 0.013
 
-// 只看元音末尾是否确实收声。用两个短窗比较，不随颤音逐帧改钢琴音量。
-// 持续按键的松手仍由演奏者控制，短音和一直唱满的连音不提前衰减。
-function pianoEnding(curve: Expression) {
-  const { levels, step } = curve
-  const size = Math.round(0.075 / step)
-  if (size < 2 || levels.length * step < 0.18) return
-  const energy = (end: number) => {
-    let total = 0
-    for (let i = end - size; i < end; i++) total += levels[i]! ** 2
-    return total
-  }
-  const prior = energy(levels.length - size)
-  const ratio = Math.sqrt(energy(levels.length) / Math.max(0.01, prior))
-  if (ratio >= 0.72) return
-  const end = levels.length * step
-  return { from: Math.max(0.095, end - 0.135), end, gain: 1 - (0.72 - ratio) * 0.8 }
-}
-
 export function createSynth(tone: Tone) {
   const context = new AudioContext({ latencyHint: 'interactive' })
   const output = context.createGain()
-  const compressor = context.createDynamicsCompressor()
-  compressor.threshold.value = -12
-  compressor.knee.value = 10
-  compressor.ratio.value = 8
-  compressor.attack.value = 0.003
-  compressor.release.value = 0.18
-  // 压缩器的预读不能拦住所有多指齐奏瞬态，最后一级只软化逼近满幅的波峰。
-  const limiter = context.createWaveShaper()
-  limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => {
-    const x = (i - 2048) / 2048
-    return Math.abs(x) <= 0.75
-      ? x
-      : Math.sign(x) * (0.75 + 0.2 * Math.tanh((Math.abs(x) - 0.75) / 0.2))
-  })
-  output.connect(compressor).connect(limiter).connect(context.destination)
+  const setRecording = connectOutput(context, output)
   const playBand = createRhythmSection(context, output)
   const master = context.createGain()
   master.gain.value = 0.6
@@ -118,8 +88,10 @@ export function createSynth(tone: Tone) {
           Math.max(0, Math.min(1, (76 - velocity) / 24)) *
           Math.max(0, Math.min(1, (backingDb + 31) / 5))
         : 0
+    const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
     const trim = pianoLead
-      ? (0.66 * balance * 10 ** ((presence + bodyLift) / 20)) / Math.max(1, (velocity / 84) ** 0.85)
+      ? (0.66 * balance * 10 ** ((presence + bodyLift + (vocal?.gainDb ?? 0)) / 20)) /
+        Math.max(1, (velocity / 84) ** 0.85)
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1
@@ -128,7 +100,8 @@ export function createSynth(tone: Tone) {
       if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
       else pianoRoom ??= phraseRoom(context, master, 'pedal')
       const cutoff = pianoLead
-        ? 1150 + 6000 * (velocity / 110) ** 2.05 * (1 - 0.34 * touch) + 90 * presence
+        ? (vocal?.cutoff ??
+          1150 + 6000 * (velocity / 110) ** 2.05 * (1 - 0.34 * touch) + 90 * presence)
         : 520 + 3300 * (velocity / 110) ** 2
       const floor = pianoLead ? unit * 3 : frequency(midi) * 1.25
       if (pianoLead) body.Q.value = -5.5
@@ -158,7 +131,11 @@ export function createSynth(tone: Tone) {
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const onset = pianoLead ? 0.002 + 0.004 * touch : withPedal ? 0.004 + 0.005 * soft : attack
+    const onset = pianoLead
+      ? 0.002 + 0.004 * touch + (vocal?.rise ?? 0)
+      : withPedal
+        ? 0.004 + 0.005 * soft
+        : attack
     const rise = Math.min(elapsed ? 0.01 : onset, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
@@ -205,8 +182,12 @@ export function createSynth(tone: Tone) {
       const leap = pianoNote?.leap && pianoNote.gap < 0.18
       const link = pianoNote?.link ?? 0
       const repeat = pianoNote?.repeat && pianoNote.gap < 0.18
+      // 连唱同一音时让旧弦托到下一次触键，再在新槌音内迅速收掉。
+      // 两端的元音都清晰时才贴键，保留换气、辅音和旧谱原有的抬指。
+      const connected = repeat && vocal ? link ** 2 : 0
+      const repeatLift = vocal ? 0.022 * (1 - connected) : 0.022 - 0.01 * link
       const liftTime = repeat
-        ? Math.min(0.022 - 0.01 * link, remaining * 0.2)
+        ? Math.min(repeatLift, remaining * 0.2)
         : leap
           ? Math.min(0.021 - 0.007 * link, remaining * 0.18)
           : Math.min(0.014 - 0.01 * link, remaining * 0.18)
@@ -228,14 +209,16 @@ export function createSynth(tone: Tone) {
         const body = leap
           ? 0.105
           : repeat
-            ? 0.21 + 0.025 * link
+            ? vocal
+              ? 0.21 - 0.11 * connected
+              : 0.21 + 0.025 * link
             : 0.2 + 0.05 * link + 0.42 * breath + 0.24 * shared
         envelope.gain.exponentialRampToValueAtTime(
           level * body,
-          damp + (leap ? 0.042 : repeat ? 0.045 : 0.052 + shared * 0.061),
+          damp + (leap ? 0.042 : repeat ? 0.045 - 0.032 * connected : 0.052 + shared * 0.061),
         )
         envelope.gain.exponentialRampToValueAtTime(
-          level * (leap ? 0.036 : 0.085),
+          level * (leap ? 0.036 : 0.085 - 0.065 * connected),
           end + 0.11 + breath * 0.14,
         )
       }
@@ -472,5 +455,14 @@ export function createSynth(tone: Tone) {
       pedal,
     })
   }
-  return { context, play, playDemo, playKey, playBand, changeTone, volume: output.gain }
+  return {
+    context,
+    play,
+    playDemo,
+    playKey,
+    playBand,
+    changeTone,
+    setRecording,
+    volume: output.gain,
+  }
 }

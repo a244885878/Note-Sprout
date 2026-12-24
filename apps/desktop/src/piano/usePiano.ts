@@ -56,6 +56,10 @@ export function usePiano() {
   const [autoDynamics, setAutoDynamics] = useState(true)
   // 曲谱使用预排的动态指法，退出后恢复自由弹奏的设置。
   const locked = session.mode !== 'idle' && session.mode !== 'complete'
+  const withRecording = locked && bandEnabled && !!backing.audio
+  useLayoutEffect(() => {
+    synth.current?.setRecording(withRecording)
+  }, [withRecording])
   const preview = session.mode === 'idle' ? session.index : undefined
   const selected = locked ? session.index : preview
   const guide =
