@@ -221,8 +221,12 @@ export function syllables(
       const bias = Math.log(
         (1 + weightByClass[(n.midi + 1) % 12]!) / (1 + weightByClass[(n.midi - 1) % 12]!),
       )
-      const direction = Math.sign(sum / weight + 0.1 * Math.tanh(bias))
-      if (tonal(n.midi + direction)) n.midi += direction
+      // 调内偏好只能辅助判断半音边界。旧逻辑只看正负号，偏离几个音分
+      // 也会整键移调，把贴着目标音的倚音扩大为一次全音跳进。
+      const drift = sum / weight + 0.1 * Math.tanh(bias)
+      const direction = Math.sign(drift)
+      const clear = supported >= Math.max(7, length * 0.51)
+      if ((!clear || Math.abs(drift) >= 0.34) && tonal(n.midi + direction)) n.midi += direction
     }
     if (left && fallingTail(left, n, pitch, levels)) left.end = n.end
     else result.push(n)

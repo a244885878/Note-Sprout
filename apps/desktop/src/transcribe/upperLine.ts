@@ -43,6 +43,7 @@ function sustainedLine(
   start: number,
   end: number,
   reference: number,
+  hits: ReturnType<typeof attack>[],
 ) {
   let paths: Path[] = []
   for (let slot = start; slot < end; slot++) {
@@ -96,7 +97,29 @@ function sustainedLine(
       sounding = midi
     }
   }
-  return keys
+  // 持续弦乐盖住换气间的钢琴时，旋律路径会连续几拍停在同一键。
+  // 只接入原分轨里有独立起音、下一格仍在响的琴键。前后各留一格，
+  // 不把一个和弦的几个泛音拆成跑动，也不跨过安静的休止。
+  const result: Key[] = []
+  for (const [i, note] of keys.entries()) {
+    result.push(note)
+    const until = keys[i + 1]?.slot ?? end
+    for (let slot = note.slot + 2; slot <= until - 2; slot++) {
+      const hit = hits[slot]
+      if (!hit || hit.midi < 60 || hit.midi === result.at(-1)!.midi) continue
+      const held = frames[slot]![note.midi]! / reference
+      if (
+        hit.level < 0.5 ||
+        hit.rise < Math.max(0.3, held * 1.3) ||
+        hit.rise < hit.level * 0.5 ||
+        frames[slot + 1]![hit.midi]! < reference * 0.18
+      )
+        continue
+      result.push({ slot, midi: hit.midi, velocity: Math.round(34 + 11 * Math.min(1, hit.rise)) })
+      slot++
+    }
+  }
+  return result
 }
 
 export function upperLine(slots: number, spectrum: (slot: number, detune: number) => Float64Array) {
@@ -133,7 +156,7 @@ export function upperLine(slots: number, spectrum: (slot: number, detune: number
     if (dense(i)) {
       const start = i
       while (i + 1 < frames.length && dense(i + 1)) i++
-      keys.push(...sustainedLine(frames, crowded, start, i + 1, reference))
+      keys.push(...sustainedLine(frames, crowded, start, i + 1, reference, hits))
       continue
     }
     const hit = hits[i]

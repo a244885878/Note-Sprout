@@ -148,7 +148,68 @@ export function pickingPattern(
       offset >= 2 && chorus && Math.max(lift(low), lift(high)) > barPeak * 0.16
         ? Math.round(43 + 10 * Math.min(1, strength[at] ?? 0))
         : 0
-    return { strum, chorus, fourth, fade: early > 0.18 && late < early * 0.28 }
+    // 低音与上声部里若已有明显的反拍，记录相对第二拍更清楚的拨弦。
+    const attack = (j: number) => {
+      const slot = barStart + j
+      return Math.max(0, high[slot]! - high[slot - 1]!, 0.64 * (low[slot]! - low[slot - 1]!))
+    }
+    const slot = attack(1) > attack(3) ? 1 : 3
+    const liftAt = attack(slot)
+    const syncopation =
+      present &&
+      liftAt > Math.max(barPeak * 0.14, attack(2) * 1.6) &&
+      strength[barStart + slot]! > barPeak * 0.35
+        ? { slot, weight: (liftAt - attack(2)) / barPeak }
+        : undefined
+    return { strum, chorus, fourth, syncopation, fade: early > 0.18 && late < early * 0.28 }
   })
   return lines.some((line) => line.strum.some((v) => v > 0)) ? { offset, lines } : undefined
+}
+
+// 每四小节只取一个最清楚的反拍。移动已有的轻拍，不增加落键数。
+// 保留进唱、换段、换气和第三拍的和弦落点，跳过前奏、间奏和停奏。
+export function followPicking(
+  bars: { pattern?: 'loop' | number[]; strum?: number[]; chorus: boolean }[],
+  patterns: NonNullable<ReturnType<typeof pickingPattern>>,
+) {
+  const { offset, lines } = patterns
+  let start = 0
+  while (start < bars.length) {
+    const first = bars[start]!
+    if (first.pattern !== 'loop' || !first.strum?.[offset]) {
+      start++
+      continue
+    }
+    let end = start + 1
+    while (
+      end < bars.length &&
+      bars[end]!.pattern === 'loop' &&
+      bars[end]!.chorus === first.chorus &&
+      bars[end]!.strum![offset]! > 0
+    )
+      end++
+    for (let from = start; from < end; from += 4) {
+      let best = 0,
+        chosen = -1
+      for (let i = from + 1; i < Math.min(from + 4, end - 1); i++) {
+        const candidate = lines[i]!.syncopation
+        const strum = bars[i]!.strum!
+        if (
+          !candidate ||
+          candidate.weight <= best ||
+          strum[offset + 2]! <= 0 ||
+          strum[offset + 4]! <= 0 ||
+          strum[offset + candidate.slot] !== -1
+        )
+          continue
+        best = candidate.weight
+        chosen = i
+      }
+      if (chosen < 0) continue
+      const strum = bars[chosen]!.strum!
+      strum[offset + lines[chosen]!.syncopation!.slot] = strum[offset + 2]!
+      strum[offset + 2] = -1
+    }
+    start = end
+  }
 }

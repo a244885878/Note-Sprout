@@ -9,13 +9,16 @@ const start = bank.indexOf(',') + 1
 const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
 const zones = JSON.parse(atob(bank.slice(start + 8, data))) as Record<Tone, Zone[]>
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
-const attackPeaks = new WeakMap<AudioBuffer, number>()
 type PianoSample = Pick<AudioBuffer, 'getChannelData'>
+const attackPeaks = new WeakMap<PianoSample, number>()
+const leadLevels = new WeakMap<PianoSample, number>()
 const sustainLevels = new WeakMap<PianoSample, number>()
+export const hammerHold = 0.058
+export const hammerEnd = 0.135
 
 // 不同音区的钢琴录音已按平均响度归一，但锤击相对音身的峰值仍可相差一倍。
 // 仅测量采样开头，每个分区只读一次，不能直接裁剪波形。
-export function hammerGain(buffer: AudioBuffer) {
+export function hammerGain(buffer: PianoSample) {
   const saved = attackPeaks.get(buffer)
   if (saved !== undefined) return saved
   const samples = buffer.getChannelData(0).subarray(0, rate * 0.1)
@@ -23,6 +26,27 @@ export function hammerGain(buffer: AudioBuffer) {
   for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
   const gain = Math.min(1, 0.4 / Math.max(0.001, peak))
   attackPeaks.set(buffer, gain)
+  return gain
+}
+
+// 不同分区的琴槌峰值相近时，听到的音身仍有轻重差别。按实际琴槌包络
+// 计算前 120 ms 的有效值，整段采样只用一个增益，保留键内的自然衰减。
+export function leadGain(buffer: PianoSample) {
+  const saved = leadLevels.get(buffer)
+  if (saved !== undefined) return saved
+  const samples = buffer.getChannelData(0)
+  const from = 0.02 * rate,
+    to = 0.14 * rate
+  if (samples.length < to) return 1
+  const hammer = hammerGain(buffer)
+  let energy = 0
+  for (let i = from; i < to; i++) {
+    const fade = Math.max(0, Math.min(1, (i / rate - hammerHold) / (hammerEnd - hammerHold)))
+    energy += (samples[i]! * (hammer + (1 - hammer) * fade)) ** 2
+  }
+  const rms = Math.sqrt(energy / (to - from))
+  const gain = rms > 0.01 ? Math.max(0.86, Math.min(1.12, 0.136 / rms)) : 1
+  leadLevels.set(buffer, gain)
   return gain
 }
 

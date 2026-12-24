@@ -1,6 +1,14 @@
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { hammerGain, instrument, sustainGain, toneCutoff } from './instrument'
+import {
+  hammerEnd,
+  hammerGain,
+  hammerHold,
+  instrument,
+  leadGain,
+  sustainGain,
+  toneCutoff,
+} from './instrument'
 import { frequency } from '@notesprout/music-theory'
 import { createRhythmSection } from '../band/voices'
 import { createLegato, type DemoTrack, type Release } from './legato'
@@ -32,6 +40,7 @@ export function createSynth(tone: Tone) {
   master.connect(output)
   const room = phraseRoom(context, master)
   let pianoRoom: AudioNode | undefined
+  let leadRoom: AudioNode | undefined
   const dampers = new Map<number, { until: number; gain: AudioParam }>()
   const vocalTracks = new WeakMap<DemoTrack, boolean>()
   const legato = createLegato(context, room)
@@ -59,14 +68,21 @@ export function createSynth(tone: Tone) {
     const pianoLead = tone === 'piano' && (options.vocal || vocalExpression(curve))
     const withPedal = tone === 'piano' && !!options.pedal
     const phrased = pianoLead || withPedal
-    const trim = pianoLead ? 0.66 / Math.max(1, (velocity / 84) ** 0.85) : 1
+    // 在连唱的元音中换键宜贴键，收声后重新开口则保留清楚的槌音。
+    // 只改变触键和制音，不把歌声每一帧的抖动直接乘到钢琴采样上。
+    const entry = pianoLead && curve ? Math.min(1, curve.levels[0] ?? 0) : 0
+    const soft = Math.min(1, Math.max(0, (86 - velocity) / 42))
+    const touch = 0.55 * soft + 0.45 * entry
+    const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
+    const trim = pianoLead ? (0.66 * balance) / Math.max(1, (velocity / 84) ** 0.85) : 1
     // 人声主旋律的钢琴轻触时收暗琴槌声。其他声部仍走原来的短反射。
     if (phrased) {
-      pianoRoom ??= phraseRoom(context, master, true)
-      body.frequency.value = Math.min(
-        body.frequency.value,
-        Math.max(unit * 3, 850 + 4800 * (velocity / 110) ** 2),
-      )
+      if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
+      else pianoRoom ??= phraseRoom(context, master, 'pedal')
+      const cutoff = pianoLead
+        ? 650 + 4000 * (velocity / 110) ** 2.3 * (1 - 0.42 * touch)
+        : 850 + 4800 * (velocity / 110) ** 2
+      body.frequency.value = Math.min(body.frequency.value, Math.max(unit * 3, cutoff))
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
     const peak = gain * trim * (velocity / 80) ** 1.25
@@ -81,7 +97,8 @@ export function createSynth(tone: Tone) {
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const rise = Math.min(elapsed ? 0.01 : phrased ? 0.009 : attack, held * 0.3)
+    const onset = pianoLead ? 0.006 + 0.01 * touch : withPedal ? 0.009 : attack
+    const rise = Math.min(elapsed ? 0.01 : onset, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
     if (follow) {
@@ -156,7 +173,7 @@ export function createSynth(tone: Tone) {
         dampers.delete(midi)
       }
     }
-    envelope.connect(gate).connect(phrased ? pianoRoom! : room)
+    envelope.connect(gate).connect(pianoLead ? leadRoom! : withPedal ? pianoRoom! : room)
     const nodes: AudioScheduledSourceNode[] = [source]
     const hammerLevel = phrased && !elapsed && source.buffer ? hammerGain(source.buffer) : 1
     const support =
@@ -182,8 +199,8 @@ export function createSynth(tone: Tone) {
       const portion = Math.max(0, Math.min(1, (elapsed - lift) / (supportAt - lift)))
       hammer.gain.value = elapsed ? support ** portion : hammerLevel
       if (!elapsed) {
-        hammer.gain.setValueAtTime(hammerLevel, start + 0.058 / base)
-        hammer.gain.linearRampToValueAtTime(1, start + 0.135 / base)
+        hammer.gain.setValueAtTime(hammerLevel, start + hammerHold / base)
+        hammer.gain.linearRampToValueAtTime(1, start + hammerEnd / base)
       }
       if (support > 1 && elapsed < supportAt) {
         hammer.gain.setValueAtTime(support ** portion, start + Math.max(0, lift - elapsed))

@@ -161,6 +161,7 @@ export function sustain(
   }
 
   const notes: Onset[] = []
+  let rearticulated: Onset | undefined
   for (let i = 0; i < input.length; i++) {
     const n = input[i]!
     const prev = notes.at(-1)
@@ -366,7 +367,12 @@ export function sustain(
         if (prev && left === right && connected(n, prev)) {
           prev.end = next.end
           i++
-        } else next.start = n.start
+        } else {
+          // 滑入前已确认换字。移走经过音后，即使前后落在同一琴键，
+          // 也不能再按新键的谐波比例复判一次，把两个字吞成一个长音。
+          if (prev && left === right) rearticulated = next
+          next.start = n.start
+        }
         continue
       }
       // 同一个元音中短暂偏离后立刻返回。若中间的音确实唱稳，
@@ -414,7 +420,11 @@ export function sustain(
         pitch[at - 7]! > n.midi - 2 &&
         Math.abs(pitch[at]! - n.midi) < 0.36 &&
         evidence(prev).stable < 4
-      if (joined && connected(n, prev, rising ? 0.4 : sustained ? 0.34 : 0.14)) {
+      if (
+        joined &&
+        n !== rearticulated &&
+        connected(n, prev, rising ? 0.4 : sustained ? 0.34 : 0.14)
+      ) {
         prev.end = n.end
         continue
       }

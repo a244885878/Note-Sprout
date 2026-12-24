@@ -1,6 +1,62 @@
 import { peak } from './unison'
 import type { Onset } from './pitch'
 
+// 辅音和元音之间可能相隔几十毫秒。分音结束后，找出确有收声、再起音的
+// 字头。琴槌在元音开始前约 10 ms 落下，连续滑音不吸附到节拍或波峰。
+export function alignAttacks(
+  notes: Onset[],
+  levels: Float32Array,
+  pitch: Float32Array,
+  detected: Float32Array,
+) {
+  const tick = (seconds: number) => Math.round(seconds * 100)
+  const level = (j: number) => ((levels[j - 1] ?? 0) + 2 * levels[j]! + (levels[j + 1] ?? 0)) / 4
+  for (const [i, n] of notes.entries()) {
+    const prev = notes[i - 1]
+    const at = tick(n.start),
+      end = tick(n.end)
+    const first = Math.max(0, at - 8, prev ? tick(prev.start) + 9 : 0)
+    const gap = prev ? at - tick(prev.end) : Infinity
+    const last = Math.min(at + (gap >= 18 ? 15 : 11), end - 10)
+    let peak = 0
+    for (let j = at; j < Math.min(end, at + 18); j++) peak = Math.max(peak, level(j))
+    if (peak < 0.018) continue
+    let dip = -1
+    for (let j = first; j <= last; j++) {
+      if (level(j) < 0.32 * peak) dip = j
+      if (dip < 0 || level(j) < 0.46 * peak) continue
+      const target = Math.max(first, j - (j > at + 3 ? 2 : 1))
+      if (Math.abs(target - at) < 2 || target - dip > 4) break
+      // 排除吸气、鼓点串音与弱起后才出现的第二个字。只在新的元音
+      // 连续发声、原来的边界没有另一个稳定音高时挪动按键。
+      let voiced = 0,
+        open = 0
+      for (let k = j; k < Math.min(j + 8, end); k++) {
+        if (level(k) > 0.65 * peak) open++
+        const q = detected[2 * Math.round((10 * k + 5) / 16) + 1] ?? 0
+        if (q > 0.4 && Math.abs(pitch[k]! - n.midi) < 1.6) voiced++
+      }
+      if (voiced < 4 || open < 3) break
+      const displaced = target > at ? n : prev
+      let stable = 0
+      if (displaced) {
+        for (let k = Math.min(at, target); k < Math.max(at, target); k++) {
+          if (
+            k < tick(displaced.end) &&
+            level(k) > peak * 0.4 &&
+            Math.abs(pitch[k]! - displaced.midi) < 0.64
+          )
+            stable++
+        }
+      }
+      if (stable > 1) break
+      n.start = target / 100
+      if (prev && (prev.end > n.start || (gap <= 2 && target - at <= 6))) prev.end = n.start
+      break
+    }
+  }
+}
+
 // 分轨里常留下上一字的混响。重复按键需要新的发声，不能让衰减的尾音
 // 触发一次琴槌，也不能让它把下一字提前到气口里。
 export function clearEchoes(notes: Onset[], levels: Float32Array, detected: Float32Array) {

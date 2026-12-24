@@ -254,6 +254,26 @@ function answeringBars(harmony: Harmony[]) {
     })
     if (same) for (let j = i - 3; j <= i; j++) turns.add(j)
   }
+  // 同一和弦连弹两个完整小节时，第二遍也能沿用回句的和弦转位。
+  // 只交换原有的三音、五音，留白、跨小节的低音和手写音型照旧。
+  for (const [i, bar] of harmony.entries()) {
+    const prev = harmony[i - 1]
+    if (
+      !prev ||
+      turns.has(i - 1) ||
+      bar.section !== prev.section ||
+      bar.chorus !== prev.chorus ||
+      bar.beatOffset !== prev.beatOffset ||
+      bar.pattern !== 'loop' ||
+      prev.pattern !== 'loop'
+    )
+      continue
+    const [a, b] = bar.chords
+    if (a !== b || prev.chords.some((chord) => chord !== a)) continue
+    const offset = bar.beatOffset ?? 0
+    if ([bar, prev].every((row) => row.strum![offset]! > 0 && row.strum![offset + 4]! > 0))
+      turns.add(i)
+  }
   return turns
 }
 
@@ -299,7 +319,12 @@ export function makeScores(
       if (beat === 4 && chords[0] !== chords[1]) picked = 0
       if (v === -1) return null
       const answer = answers.has(index) && chords[0] === chords[1]
-      const soften = answer && (beat === 2 || beat === 6) ? 4 : 0
+      const second =
+        beat === 2 ||
+        ((beat === 1 || beat === 3) &&
+          strum[(beatOffset ?? 0) + 2] === -1 &&
+          strum[beatOffset ?? 0]! > 0)
+      const soften = answer && (second || beat === 6) ? 4 : 0
       strengths.push(Math.max(1, v - soften))
       if (!v) return 0
       if (Array.isArray(pattern)) return pattern[slot]!
@@ -320,11 +345,11 @@ export function makeScores(
         const descend = !chorus && third - nextRoot > 7
         if (answer && beat > 0) {
           const last = !strum.slice(slot + 1).some((strength) => strength > 0)
-          if (beat === 2) return last && third - nextRoot > 7 ? root - 5 : third
+          if (second) return last && third - nextRoot > 7 ? root - 5 : third
           if (beat === 4) return last && nextRoot < root ? root : root + 7
           if (beat === 6) return third - nextRoot > 7 ? root : third
         }
-        if (beat === 2) {
+        if (second) {
           const held = !strum.slice(slot + 1).some((strength) => strength > 0)
           if (held && next && third - (voicings[next][0] + 12) > 7) return root - 5
           return descend || (held && next && root > voicings[next][0] + 12) ? third : root + 7

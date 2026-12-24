@@ -12,7 +12,25 @@ export function dynamics(
   const beat = 60 / bpm
   const sorted = notes.map((n) => n.velocity).sort((a, b) => a - b)
   const centerLevel = sorted[Math.floor(sorted.length * 0.65)] ?? 80
+  // 同样响的字头，拖得长、尾巴带气时整音平均值会低得多。取前半拍的
+  // 有效值来控制触键，分别比较全曲和局部强弱，不把每一拍都弹成重音。
+  const attacks =
+    levels &&
+    notes.map((n) => {
+      const from = Math.round(n.start * 100)
+      const to = Math.min(
+        Math.round(n.end * 100),
+        from + Math.min(18, Math.round(beat * 50)),
+        levels.length,
+      )
+      let energy = 0
+      for (let j = from; j < to; j++) energy += levels[j]! ** 2
+      return 10 * Math.log10(Math.max(1e-8, energy / Math.max(1, to - from)))
+    })
+  const reference = attacks?.slice().sort((a, b) => a - b)[Math.floor(notes.length * 0.6)] ?? 0
   const strengths = notes.map((note, i) => {
+    const attack = attacks?.[i] ?? 0
+    let emphasis = 0
     let count = 1,
       center = note.midi,
       volume = note.velocity
@@ -28,6 +46,7 @@ export function dynamics(
         const weight = 1 / (1 + distance)
         center += other.midi * weight
         volume += other.velocity * weight
+        if (attacks) emphasis += weight * Math.max(-5, Math.min(5, attack - attacks[j]!))
         count += weight
         if (direction < 0) before++
         else after++
@@ -49,7 +68,11 @@ export function dynamics(
     // 分轨输入的绝对电平随母带而变。相对整曲和附近一拍定力度，防止
     // 较小的字头和释放前的短音被多次扣减后淹没在乐队中。
     const level = note.velocity * 0.58 + (volume / count) * 0.42
-    return Math.max(42, Math.min(87, Math.round(69 + (level - centerLevel) * 0.72 + accent)))
+    const strength = (level - centerLevel) * 0.72 + accent
+    const played = attacks
+      ? 3 + strength * 0.61 + 2 * Math.max(-7, Math.min(6, attack - reference)) + emphasis / count
+      : strength
+    return Math.max(42, Math.min(87, Math.round(69 + played)))
   })
   phraseShape(notes, strengths, beat, offset)
   notes.forEach((n, i) => {

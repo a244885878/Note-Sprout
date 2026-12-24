@@ -4,13 +4,13 @@ import { analysisVersion } from './version'
 import { contour } from './contour'
 import { vocalLine } from './vocals'
 import { centerSyllables, repeatedKeys } from './repetition'
-import { clearEchoes, settleRhythm, restorePhrases } from './rhythm'
+import { alignAttacks, clearEchoes, settleRhythm, restorePhrases } from './rhythm'
 import { syllables } from './syllables'
 import { sustain } from './sustain'
 import type { Phrasing } from '../library/phrasing'
 import { analysisRate } from './pitch'
 import { instrumentalBars, introLine, preludeBars } from './intro'
-import { phraseEndings, pickingPattern } from './picking'
+import { followPicking, phraseEndings, pickingPattern } from './picking'
 import { pulse } from './pulse'
 import { harmonyAt, tonalPrior } from './harmony'
 import { voicings, type Chord } from '../library/arrangement'
@@ -48,6 +48,7 @@ export function sing(
   if (detected) layeredEntries(keys, pitch, levels, detected, voice, bpm)
   const expression: ReturnType<typeof contour>[] = []
   const line = detected ? sustain(keys, bpm, voice, levels, pitch, detected) : keys
+  if (detected) alignAttacks(line, levels, pitch, detected)
   const notes = line.map((note) => {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)
@@ -190,6 +191,7 @@ export function vocalScore({
       offset,
       patterns.lines.map((line) => line.fourth),
     )
+    followPicking(bars, patterns)
     // 起拍偏移量不改变每个和弦占用的拍数。末音经过小节线后让它自然延续。
     if (offset) for (const bar of bars) if (bar.pattern === 'loop') bar.carry = offset
     // 尾部空白保留原来的时长。结束在最后一个有伴奏的小节，不在静音中再添音。
