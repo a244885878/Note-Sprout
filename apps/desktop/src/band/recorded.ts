@@ -10,8 +10,10 @@ function pauseAfterSeek(this: HTMLAudioElement) {
 export function recordedBand(player: HTMLAudioElement, eighth: number) {
   let first = 0,
     waiting = false,
-    failed = false
+    failed = false,
+    driftSince: number | undefined
   function cancel() {
+    driftSince = undefined
     // WebKit 在定位时同步 pause 可能卡住整个页面。播放中重新校准
     // 时间轴也会触发定位，不能只保护首次播放和跟练中的短音。
     if (player.seeking && !player.paused) {
@@ -26,20 +28,32 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
     first = start
     cancel()
   }
-  function schedule(_now: number, slot: number, seconds: number, until?: number) {
+  function setSpeed(rate: number) {
+    if (Math.abs(player.playbackRate - rate) < 1e-6) return
+    driftSince = undefined
+    player.playbackRate = rate
+  }
+  function schedule(now: number, slot: number, seconds: number, until?: number) {
     const at = slot * eighth
     if (slot < first || failed || at >= player.duration) return
     const resumed = pendingPause.delete(player)
     const rate = eighth / seconds
-    if (player.playbackRate !== rate) player.playbackRate = rate
+    setSpeed(rate)
     // 逐音跟练的短音快结束时，再次跳转可能还未完成就要停声。
-    // 首次落键总要定位。示范与正式演奏没有 until，仍按原时间轴校准。
+    // 首次落键对准起点，已停在原位时无需再触发 seek。
     const ending = until !== undefined && (until - slot) * seconds <= 0.1
-    if (
-      resumed ||
-      (!player.seeking && (player.paused || (!ending && Math.abs(player.currentTime - at) > 0.08)))
-    )
+    // 快放时，同样的设备延迟对应更长的原曲时间。忽略个别帧的抖动，
+    // 避免反复清空保调缓冲。大幅错位仍在这一帧纠正。
+    const gap = Math.abs(player.currentTime - at)
+    const drift = gap / Math.max(1, rate)
+    if (player.paused || player.seeking || ending || drift <= 0.08) driftSince = undefined
+    else driftSince ??= now
+    const slipped = driftSince !== undefined && (drift >= 0.16 || now - driftSince >= 0.06)
+    const starting = player.paused && gap > 0.0001
+    if (resumed || (!player.seeking && (starting || slipped))) {
       player.currentTime = at
+      driftSince = undefined
+    }
     if (player.paused && !waiting) {
       waiting = true
       void player
@@ -59,6 +73,9 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
     schedule,
     cancel,
     reset,
+    setSpeed,
+    // 录音启播要填充媒体管线。变速保调还需等待处理和读入一小段原速采样。
+    startDelay: (rate: number) => (rate === 1 ? 0.03 : 0.05 + 0.01 / rate),
     switchBand(enabled: boolean) {
       if (!enabled) reset()
     },

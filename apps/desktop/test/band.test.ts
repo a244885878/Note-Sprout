@@ -129,19 +129,7 @@ test('示范刚开始就停止，播放已就绪但定位未完成时只在定�
 })
 
 test('跟练接指不断开录音，短音将结束时不追赶刚完成的定位，抬手和跨句仍暂停', async () => {
-  const audio = {
-    paused: true,
-    currentTime: 0,
-    duration: 10,
-    playbackRate: 1,
-    pause: vi.fn(() => {
-      audio.paused = true
-    }),
-    play: vi.fn(async () => {
-      audio.paused = false
-    }),
-  }
-  const band = recordedBand(audio as unknown as HTMLAudioElement, 0.25)
+  const { audio, band } = recording(0.25)
   let draw = () => {}
   vi.stubGlobal('requestAnimationFrame', (next: () => void) => {
     draw = next
@@ -192,6 +180,114 @@ function setup() {
   }
   return { play, band, clock, tick }
 }
+
+function recording(eighth = song.solo.eighth) {
+  const audio = {
+    paused: true,
+    seeking: false,
+    currentTime: 0,
+    duration: 10,
+    playbackRate: 1,
+    pause: vi.fn(() => {
+      audio.paused = true
+    }),
+    play: vi.fn(async () => {
+      audio.paused = false
+    }),
+  }
+  return { audio, band: recordedBand(audio as unknown as HTMLAudioElement, eighth) }
+}
+
+test('录音示范连续变速保持同一次播放，主动暂停才重新定位，续播不跳过当前音', async () => {
+  const { clock, tick } = setup()
+  const { audio, band } = recording()
+  const play = vi.fn<(key: number, at: number) => () => void>(() => vi.fn())
+  const run = createPlayback('demo', 0, 1.25, { context: clock, play }, vi.fn(), song.solo, band)
+  expect(audio.play).toHaveBeenCalledOnce()
+  expect(audio.currentTime).toBe(0)
+  expect(audio.playbackRate).toBe(1.25)
+  await new Promise<void>((resolve) => queueMicrotask(resolve))
+  audio.pause.mockClear()
+  const onset = play.mock.calls[0]![1]
+  expect(onset).toBeGreaterThan(0.03)
+  audio.currentTime = 0.24
+  tick(onset + 0.2)
+  run.setSpeed(0.5)
+  expect(audio.playbackRate).toBe(0.5)
+  audio.currentTime = 0.29
+  tick(onset + 0.3)
+  run.setSpeed(0.75)
+  expect(audio.playbackRate).toBe(0.75)
+  expect(audio.currentTime).toBe(0.29)
+  expect(audio.pause).not.toHaveBeenCalled()
+  expect(audio.play).toHaveBeenCalledOnce()
+  run.pause()
+  run.setSpeed(1)
+  tick(4)
+  expect(audio.paused).toBe(true)
+  run.resume()
+  expect(audio.play).toHaveBeenCalledTimes(2)
+  expect(audio.currentTime).toBeCloseTo(0.3)
+  expect(audio.playbackRate).toBe(1)
+  run.stop()
+  expect(audio.paused).toBe(true)
+})
+
+test('跟练变速保持当前录音直到音尾，正式演奏变速仍等待预备拍', async () => {
+  const { clock, tick } = setup()
+  const { audio, band } = recording()
+  const practice = createPracticeBand(band, clock, 0.3, 1)
+  practice.follow(2, 2)
+  await new Promise<void>((resolve) => queueMicrotask(resolve))
+  audio.pause.mockClear()
+  audio.currentTime = 0.8
+  tick(0.2)
+  practice.setSpeed(0.5)
+  expect(audio.playbackRate).toBe(0.5)
+  expect(audio.pause).not.toHaveBeenCalled()
+  audio.currentTime = 1.19
+  tick(0.99)
+  expect(audio.play).toHaveBeenCalledOnce()
+  expect(audio.paused).toBe(false)
+  tick(1.01)
+  expect(audio.paused).toBe(true)
+  practice.stop()
+  const run = createPlayback(
+    'perform',
+    0,
+    1,
+    { context: clock, play: vi.fn() },
+    vi.fn(),
+    song.solo,
+    band,
+  )
+  tick(1.44)
+  run.setSpeed(1.25)
+  tick(3.03)
+  expect(audio.paused).toBe(true)
+  tick(3.05)
+  expect(audio.paused).toBe(false)
+  expect(audio.playbackRate).toBe(1.25)
+  expect(audio.currentTime).toBeCloseTo(0.0125)
+  run.stop()
+})
+
+test('快放按实际时差校准，单帧抖动不跳转，持续偏移和大幅跑拍仍能对齐', () => {
+  const { audio, band } = recording()
+  const frame = (now: number, delay: number) => {
+    audio.currentTime = (now - delay) * 1.25
+    band.schedule(now, (now * 1.25) / 0.3, 0.3 / 1.25)
+    return now - audio.currentTime / 1.25
+  }
+  audio.paused = false
+  for (let i = 0; i < 30; i++) expect(frame(1 + i / 60, 0.073)).toBeCloseTo(0.073, 4)
+  expect(frame(1.6, 0.09)).toBeCloseTo(0.09)
+  expect(frame(1.62, 0.04)).toBeCloseTo(0.04)
+  expect(frame(1.8, 0.09)).toBeCloseTo(0.09)
+  expect(frame(1.87, 0.09)).toBeCloseTo(0)
+  expect(frame(2, -0.2)).toBeCloseTo(0)
+})
+
 test('鼓、贝斯、和声同拍进入，副歌有加花，弹唱保留节奏组并给分解和弦留空间', () => {
   const vocal = arrangeBand(song.harmony, 'vocal')
   expect(track).toHaveLength(song.solo.totalSlots)

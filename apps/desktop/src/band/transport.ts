@@ -45,7 +45,13 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
     enabled = value
     if (!enabled) reset()
   }
-  return { schedule, cancel, reset, switchBand }
+  return {
+    schedule,
+    cancel,
+    reset,
+    switchBand,
+    setSpeed: (_rate: number, now: number) => cancel(now),
+  }
 }
 
 export function createPracticeBand(
@@ -86,10 +92,11 @@ export function createPracticeBand(
     update()
   }
   function setSpeed(next: number) {
+    if (next === speed) return
     if (until) {
       from = position()
       anchor = clock.currentTime
-      band?.cancel(anchor)
+      band?.setSpeed(next, anchor)
     }
     speed = next
   }

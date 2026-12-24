@@ -28,7 +28,7 @@ export function createPlayback(
   audio: Audio,
   notify: (state: Snapshot) => void,
   score: ScoreData = original,
-  band?: ReturnType<typeof createBand>,
+  band?: ReturnType<typeof createBand> & { startDelay?: (rate: number) => number },
   publishTime?: (seconds: number) => void,
   initiallyPaused = false,
 ) {
@@ -43,7 +43,10 @@ export function createPlayback(
   const initial = demo ? 0 : from
   let pending = initial
   let event = 0
-  let anchor = audio.context.currentTime + 0.03
+  // 示范开始或续播时，录音先从当前落点启动，给保调留出准备时间。
+  // 合成伴奏按绝对时间预排，正式演奏保留完整预备拍。
+  const startDelay = () => (mode === 'demo' ? (band?.startDelay?.(speed) ?? 0) : 0)
+  let anchor = audio.context.currentTime + Math.max(0.03, startDelay())
   let elapsed = 0
   let paused = initiallyPaused
   let stopped = false
@@ -137,10 +140,8 @@ export function createPlayback(
     if (paused) return
     if (mode === 'demo') schedule(now, state.index)
     if (band) {
-      const slot =
-        firstSlot +
-        (elapsed + (now - anchor) * speed) / eighth -
-        (mode === 'perform' ? slotsPerBar : 0)
+      const bandTime = band.startDelay ? played : elapsed + (now - anchor) * speed
+      const slot = firstSlot + bandTime / eighth - (mode === 'perform' ? slotsPerBar : 0)
       band.schedule(now, slot, eighth / speed)
     }
     frame = requestAnimationFrame(update)
@@ -157,7 +158,7 @@ export function createPlayback(
 
   function resume() {
     if (!paused || stopped) return
-    anchor = audio.context.currentTime
+    anchor = audio.context.currentTime + startDelay()
     paused = false
     update()
   }
@@ -169,7 +170,7 @@ export function createPlayback(
     speed = next
     if (paused) return
     anchor = Math.max(anchor, now)
-    band?.cancel(now)
+    band?.setSpeed(next, now)
     // 保留已经发声的音，只撤销旧速度下预排、还未响起的音。
     voices.forEach((voice, index) => {
       if (voice.start > now) {
