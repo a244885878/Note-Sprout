@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { introLine, instrumentalBars, preludeBars } from '../../src/transcribe/intro'
+import { introReplies } from '../../src/transcribe/introReply'
 import { restorePhrases, settleRhythm } from '../../src/transcribe/rhythm'
 import { phraseEndings } from '../../src/transcribe/picking'
 import { vocalScore } from '../../src/transcribe/vocalScore'
@@ -119,6 +120,36 @@ test('分轨低音先进入时强拍保留根音，上方拨弦不抢拍，空�
   expect(pattern().slice(0, 3)).toEqual([0, 57, 64])
   bass.fill(0)
   expect(pattern().slice(0, 3)).toEqual([0, 0, 64])
+})
+
+test('间奏里的高声部必须反复成句，强基音、孤立泛音和低电平串音不抬八度', () => {
+  const step = 0.2
+  const length = 24 * 1600
+  const harmony = Float32Array.from({ length }, (_, i) => tone(55, i))
+  const notes = [8, 16].flatMap((slot) =>
+    contour.map((midi, j) => ({
+      midi: midi - 5,
+      start: (slot + 5 + j) * step,
+      end: (slot + 6 + j) * step,
+    })),
+  )
+  const signal = (base: number, high: number) =>
+    Float32Array.from(harmony, (_, i) => {
+      const note = notes.find((n) => n.start <= i / 8000 && n.end > i / 8000)
+      return note ? base * tone(note.midi, i) + high * tone(note.midi + 12, i) : 0
+    })
+  const voice = signal(0.07, 0.85)
+  const picks = (samples: Float32Array, length = 16) =>
+    introReplies(samples, harmony, notes, step, 8, length)
+  expect(picks(voice, 8).size).toBe(0)
+  expect(picks(signal(1, 0.8)).size).toBe(0)
+  expect(picks(signal(0, 0.15)).size).toBe(0)
+  expect([...picks(voice).keys()]).toEqual([5, 6, 7, 8, 13, 14, 15])
+  const bars = introLine(harmony, notes, step, 2, () => 0, 1, undefined, undefined, voice)
+  for (const bar of bars)
+    expect(bar.pattern.slice(5)).toEqual(contour.slice(0, 3).map((k) => k + 7))
+  expect(bars[1]!.pattern[0]).toBe(contour[3]! + 7)
+  expect(bars[0]!.pattern[0]).toBe(55)
 })
 
 test('换气时少弹最后一下，保留换和弦、弱起和已有器乐旋律', () => {

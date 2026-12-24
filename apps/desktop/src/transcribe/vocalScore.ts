@@ -252,6 +252,7 @@ function scoreSections(
             roots: roots.slice(start, end),
           },
           stems.harmonyModel,
+          voice,
         )
         const hasMelody = phrase.some((line) => line.strum.some((v) => v > 0))
         for (const [i, line] of phrase.entries()) {

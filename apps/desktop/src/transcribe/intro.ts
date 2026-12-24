@@ -2,6 +2,7 @@ import { analysisRate, type Onset } from './pitch'
 import { peak } from './unison'
 import { upperLine } from './upperLine'
 import { keyEvidence } from './keyEvidence'
+import { introReplies, partial } from './introReply'
 
 // 用连续几拍里的元音强度寻找第一句。前面若已有成句的轻唱，不能仅因副歌更响就推迟进唱。
 export function preludeBars(voice: Float32Array, notes: Onset[], step: number) {
@@ -44,17 +45,8 @@ function partials(signal: Float32Array, start: number, end: number, wide = false
   const levels = new Float64Array(wide ? 107 : 96)
   if (n < 320) return levels
   for (let i = 0; i < n; i++) samples[i]! *= 1 - Math.cos((2 * Math.PI * i) / n)
-  for (let midi = detune ? 60 : wide ? 36 : 48; midi < levels.length; midi++) {
-    const w = 2 * Math.cos((2 * Math.PI * 440 * 2 ** ((midi - 69 + detune) / 12)) / analysisRate)
-    let a = 0,
-      b = 0
-    for (const sample of samples) {
-      const next = sample + w * a - b
-      b = a
-      a = next
-    }
-    levels[midi] = Math.sqrt(Math.max(0, a * a + b * b - w * a * b)) / n
-  }
+  for (let midi = detune ? 60 : wide ? 36 : 48; midi < levels.length; midi++)
+    levels[midi] = partial(samples, midi + detune)
   return levels
 }
 
@@ -67,6 +59,7 @@ export function introLine(
   fromBar = 0,
   downbeat?: { bass: Float32Array; offset: number; roots: number[] },
   harmonyModel?: Uint8Array,
+  voice?: Float32Array,
 ) {
   const width = analysisRate * step
   // 用较短且靠近拍头的窗捕捉右手高音。只拿候选音做比较，不移动拍子，
@@ -86,6 +79,7 @@ export function introLine(
     })
   const upper = upperLine(bars * 8, spectrum, fromBar > 0 ? spectrum(-1, 0) : undefined, evidence)
   if (upper) return upper
+  const answers = voice && introReplies(voice, harmony, notes, step, fromBar * 8, bars * 8)
   const frames = Array.from({ length: bars * 8 }, (_, i) =>
     partials(
       harmony,
@@ -110,6 +104,7 @@ export function introLine(
     const strum: number[] = []
     const pattern: number[] = []
     const replies = new Set<number>()
+    const melody = new Set<number>()
     const root = downbeat?.roots[bar]
     // 低音先响、上方的拨弦后进时，不能把第二个音提前到强拍。
     // 和弦只给出候选，贝斯轨中必须有独立的根音起奏。
@@ -188,17 +183,62 @@ export function introLine(
       if (key) hand = key
       last = key
     }
-    // 通常保留强拍和段末落音。若拨弦后有两个分轨里独立唱出的应答音，
-    // 允许保留第六个落键，避免删掉应答的前音后把尾音误并回拨弦。
+    // 拨弦和采样分开选音，避免上方旋律改变下一句的手位或把强拍变成延音。
+    if (answers?.size) {
+      for (let j = 0; j < 8; j++) {
+        const index = bar * 8 + j
+        const answer = answers.get(index)
+        if (!answer) continue
+        const { key, velocity } = answer
+        if (answers.get(index - 1)?.key === key) {
+          // 跨小节的应答仍在响。若下一格才是强拍，别把同音的残响低八度再弹一次。
+          if (!j && downbeat?.offset && pattern[0] === key - 12 && strum[1] !== -1) {
+            pattern[0] = 0
+            strum[0] = 0
+          }
+          if (!j || !melody.has(j - 1)) continue
+          pattern[j] = 0
+          strum[j] = -1
+          melody.add(j)
+          continue
+        }
+        const before = frames[index - 1]
+        const prior = pattern[j - 1]
+        if (
+          before &&
+          prior &&
+          key - prior > 12 &&
+          !melody.has(j - 1) &&
+          before[prior + 12]! > Math.max(reference * 0.18, before[prior]! * 0.8)
+        )
+          pattern[j - 1] = prior + 12
+        pattern[j] = key
+        strum[j] = velocity
+        melody.add(j)
+        replies.add(j)
+      }
+    }
+    if (melody.size) {
+      // 下方的拨弦给应答留一点空间。
+      for (let j = 0; j < 8; j++)
+        if (strum[j]! > 0 && !melody.has(j)) strum[j] = Math.round(52 + (strum[j]! - 50) * 0.56)
+    }
+    // 保留强拍和段末落音。上声部确有独立回应且换指时间够时允许再留一格。
     if (step < 0.26) {
       const attacks = pattern.flatMap((m, j) => (m ? [j] : []))
-      const limit = attacks.filter((j) => replies.has(j)).length >= 2 ? 6 : 5
+      const multiple = attacks.filter((j) => replies.has(j)).length >= 2
+      const limit = !multiple ? 5 : melody.size && step >= 0.19 ? 7 : 6
       const score = (j: number) => {
         const k = attacks.indexOf(j)
         const repeated = pattern[attacks[k - 1]!] === pattern[attacks[k + 1]!]
         // 优先保留强拍后有独立拨弦的第二个音，次要的同音应答可以让位。
         const second = bassEntry && j === downbeat!.offset + 1
-        return strum[j]! + (second ? 10 : 0) + (repeated ? 8 : 0) + (replies.has(j) ? 12 : 0)
+        return (
+          strum[j]! +
+          (second ? 10 : 0) +
+          (repeated ? 8 : 0) +
+          (melody.has(j) ? 24 : replies.has(j) ? 12 : 0)
+        )
       }
       const inner = attacks.slice(1, -1).sort((a, b) => score(a) - score(b))
       const first = attacks[0]
