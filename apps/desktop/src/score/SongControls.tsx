@@ -6,14 +6,16 @@ import {
   CustomerServiceOutlined,
   DownOutlined,
   PauseOutlined,
+  ShrinkOutlined,
 } from '@ant-design/icons'
-import { Button, Dropdown, Flex, Space, Segmented, Tooltip } from 'antd'
+import { Button, Dropdown, Flex, Space, Segmented, Switch, Tooltip } from 'antd'
 import type { usePiano } from '@/piano/usePiano'
 import type { View } from '../collection/LibraryDialog'
 import SongPicker from '../library/SongPicker'
 import type { Arrangement } from '../library/arrangement'
 import { speeds, type Speed } from '@/piano/playback'
 import type { Mode, Session } from '@/piano/session'
+import type { useImmersion } from './useImmersion'
 
 export type Selection = ReturnType<typeof usePiano>['selection']
 
@@ -25,6 +27,7 @@ const actions = [
 const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' }
 
 export interface Controls {
+  immersion?: ReturnType<typeof useImmersion>
   unavailable?: boolean
   oldScore?: boolean
   preparing?: boolean
@@ -36,6 +39,49 @@ export interface Controls {
   changeSpeed: (rate: Speed) => void
   toggle: (mode: Mode) => void
   togglePause: () => void
+}
+
+export function ImmersiveActions({ session, controls }: { session: Session; controls: Controls }) {
+  if (session.mode === 'idle' || session.mode === 'complete') return null
+  const { mode } = session
+  const stop = actions.find((action) => action.mode === mode)!.stop
+  const pause =
+    mode === 'practice'
+      ? ''
+      : (session.paused ? '继续' : '暂停') + (mode === 'demo' ? '示范' : '演奏')
+  return (
+    <div role="group" aria-label="演奏控制" tabIndex={-1} className="immersive-actions">
+      {mode !== 'practice' && (
+        <Tooltip title={pause}>
+          <Button
+            type="text"
+            aria-label={pause}
+            icon={session.paused ? <CaretRightFilled /> : <PauseOutlined />}
+            onClick={controls.togglePause}
+          />
+        </Tooltip>
+      )}
+      <Tooltip title={stop}>
+        <Button
+          type="text"
+          aria-label={stop}
+          icon={<span className="stop" aria-hidden="true" />}
+          onClick={() => controls.toggle(mode)}
+        />
+      </Tooltip>
+      <Tooltip title="退出沉浸模式（Esc），演奏继续">
+        <Button
+          type="text"
+          aria-label="退出沉浸模式"
+          aria-keyshortcuts="Escape"
+          icon={<ShrinkOutlined />}
+          onClick={controls.immersion?.exit}
+        >
+          退出沉浸
+        </Button>
+      </Tooltip>
+    </div>
+  )
 }
 
 export default function SongControls({
@@ -54,7 +100,7 @@ export default function SongControls({
     score: { bpm },
   } = selection
   const tempoTrigger = useRef<ComponentRef<typeof Button>>(null)
-  const { speed, changeSpeed, toggle, togglePause } = controls
+  const { speed, changeSpeed, toggle, togglePause, immersion } = controls
   const playing = session.mode !== 'idle' && session.mode !== 'complete'
   const stopIcon = <span className="stop" aria-hidden="true" />
   return (
@@ -137,7 +183,11 @@ export default function SongControls({
                       type="primary"
                       icon={icon}
                       aria-label="跟谱练习，从头练习"
-                      onClick={() => controls.restart(mode)}
+                      data-mode={mode}
+                      onClick={() => {
+                        immersion?.enter(mode)
+                        controls.restart(mode)
+                      }}
                     >
                       {name}
                     </Button>
@@ -159,6 +209,7 @@ export default function SongControls({
                   <Button
                     type="primary"
                     icon={session.paused ? <CaretRightFilled /> : <PauseOutlined />}
+                    data-mode={mode}
                     aria-label={label + (mode === 'demo' ? '示范' : '演奏')}
                     onClick={togglePause}
                   >
@@ -181,12 +232,24 @@ export default function SongControls({
                 disabled={controls.backingError}
                 icon={selected ? stopIcon : icon}
                 aria-label={selected ? stop : name}
-                onClick={() => toggle(mode)}
+                data-mode={mode}
+                onClick={() => {
+                  if (!controls.unavailable && !selected) immersion?.enter(mode)
+                  toggle(mode)
+                }}
               >
                 {selected ? stop : name}
               </Button>
             )
           })}
+          {immersion && (
+            <Tooltip title="开始示范、练习或演奏时只显示谱面和琴键，按 Esc 可退出">
+              <div className="immersion-switch">
+                <label htmlFor="immersive">沉浸模式</label>
+                <Switch id="immersive" checked={immersion.enabled} onChange={immersion.change} />
+              </div>
+            </Tooltip>
+          )}
         </Flex>
       </div>
     </>

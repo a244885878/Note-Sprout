@@ -9,6 +9,7 @@ import { BandHelp, DynamicsTip } from './help/PlayingTips'
 import Keyboard from '@/piano/Keyboard'
 import { usePiano } from '@/piano/usePiano'
 import MusicStand from '@/score/MusicStand'
+import { useImmersion } from '@/score/useImmersion'
 import { PreviewSettings } from './collection/context'
 
 const compactScreen = window.matchMedia('(max-width: 1100px)')
@@ -27,6 +28,7 @@ export default function App() {
   const [preference, setPreference] = useState<boolean>()
   const split = preference ?? compact
   const piano = usePiano()
+  const immersion = useImmersion(piano.session.mode)
   const [view, setView] = useState<View>()
   const [wide, setWide] = useState(false)
   const [help, setHelp] = useState(false)
@@ -41,6 +43,7 @@ export default function App() {
   return (
     <>
       <Header
+        hiddenForPlaying={immersion.active}
         pressedKeys={
           piano.session.mode === 'demo'
             ? []
@@ -52,12 +55,12 @@ export default function App() {
         updateVolume={piano.updateVolume}
         openLibrary={() => openLibrary('list')}
       />
-      <main className="workspace">
+      <main className="workspace" data-immersive={immersion.active}>
         <PreviewSettings.Provider value={{ volume: piano.volume / 100, tone: piano.tone }}>
           <MusicStand
             selection={piano.selection}
             session={piano.session}
-            controls={{ ...piano.controls, openLibrary }}
+            controls={{ ...piano.controls, openLibrary, immersion }}
             hints={hints}
             browse={piano.browse}
             compact={shortPage}
@@ -131,54 +134,56 @@ export default function App() {
                 </div>
               )}
             </div>
-            <Octaves
-              mapping={piano.mapping}
-              shift={piano.shift}
-              melody={automaticRange ? recommendation?.melody : undefined}
-              octave={piano.octave}
-              locked={piano.locked}
-            />
-            <div className="hints">
-              {!split && (piano.locked || piano.target) && (
-                <Tooltip title={sizeLabel}>
-                  <Button
-                    aria-label={sizeLabel}
-                    type="text"
-                    icon={wide ? <CompressOutlined /> : <ExpandOutlined />}
-                    onClick={() => setWide(!wide)}
-                  />
-                </Tooltip>
-              )}
-              <Button
-                type="text"
-                className="split"
-                aria-label={split ? '切换单排' : '切换双排'}
-                onClick={() => setPreference(!split)}
-                icon={
-                  <svg
-                    viewBox="0 0 20 16"
-                    width="18"
-                    height="16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    aria-hidden="true"
-                  >
-                    {split ? (
-                      <rect x="1" y="2" width="18" height="12" rx="1" />
-                    ) : (
-                      <>
-                        <rect x="1" y="1" width="18" height="5" rx="1" />
-                        <rect x="1" y="10" width="18" height="5" rx="1" />
-                      </>
-                    )}
-                  </svg>
-                }
-              >
-                {split ? '单排' : '双排'}
-              </Button>
-              <label htmlFor="hint-toggle">键位提示</label>
-              <Switch id="hint-toggle" checked={hints} onChange={setHints} />
+            <div className="keyboard-options">
+              <Octaves
+                mapping={piano.mapping}
+                shift={piano.shift}
+                melody={automaticRange ? recommendation?.melody : undefined}
+                octave={piano.octave}
+                locked={piano.locked}
+              />
+              <div className="hints">
+                {!split && (piano.locked || piano.target) && (
+                  <Tooltip title={sizeLabel}>
+                    <Button
+                      aria-label={sizeLabel}
+                      type="text"
+                      icon={wide ? <CompressOutlined /> : <ExpandOutlined />}
+                      onClick={() => setWide(!wide)}
+                    />
+                  </Tooltip>
+                )}
+                <Button
+                  type="text"
+                  className="split"
+                  aria-label={split ? '切换单排' : '切换双排'}
+                  onClick={() => setPreference(!split)}
+                  icon={
+                    <svg
+                      viewBox="0 0 20 16"
+                      width="18"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      aria-hidden="true"
+                    >
+                      {split ? (
+                        <rect x="1" y="2" width="18" height="12" rx="1" />
+                      ) : (
+                        <>
+                          <rect x="1" y="1" width="18" height="5" rx="1" />
+                          <rect x="1" y="10" width="18" height="5" rx="1" />
+                        </>
+                      )}
+                    </svg>
+                  }
+                >
+                  {split ? '单排' : '双排'}
+                </Button>
+                <label htmlFor="hint-toggle">键位提示</label>
+                <Switch id="hint-toggle" checked={hints} onChange={setHints} />
+              </div>
             </div>
           </Flex>
           <div className="case">

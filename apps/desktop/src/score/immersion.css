@@ -1,0 +1,379 @@
+.song .actions {
+  position: relative;
+  align-items: center;
+}
+.immersion-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.68rem;
+  white-space: nowrap;
+  flex: none;
+  font-size: 0.96rem;
+  font-weight: 550;
+  color: var(--ink);
+}
+.immersion-switch label {
+  cursor: pointer;
+  padding-block: 0.6rem;
+}
+.immersion-switch::before,
+.immersive-actions .ant-btn:last-child::before {
+  content: '';
+  width: 1px;
+  background: #455d4a40;
+  height: 1.35rem;
+}
+.immersion-switch .ant-switch:not(.ant-switch-checked) {
+  background: #879188;
+}
+.immersion-switch .ant-switch.ant-switch-checked {
+  background: #577c53;
+}
+@media (max-width: 740px) {
+  .immersion-switch {
+    position: absolute;
+    bottom: calc(100% + 0.55rem);
+    right: 0;
+    gap: 0.45rem;
+    padding: 0 0.46rem;
+    border-radius: 0.6rem;
+    background: #fffdf4cc;
+  }
+  .song:has(.count-in) .immersion-switch,
+  .immersion-switch::before {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .immersion-switch {
+    font-size: 0.88rem;
+    gap: 0.3rem;
+  }
+  .immersion-switch .ant-switch {
+    min-width: 36px;
+  }
+}
+
+/* 只收起曲目信息。保留同一个谱面、歌词时钟、键盘及其指针捕获。 */
+.workspace .sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: max(var(--minimum-banner, 0px), var(--banner)) auto;
+}
+@media (max-width: 740px) {
+  .workspace .sheet {
+    --minimum-banner: calc(var(--head) + 12.35rem);
+  }
+}
+.workspace[data-immersive='true'] .sheet {
+  grid-template-rows: 0px auto;
+}
+header[inert],
+.sheet .piece[inert] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.sheet .piece[inert] * {
+  animation-play-state: paused;
+}
+.workspace[data-immersive='true'] .paper {
+  --staff: 39dvh;
+}
+.workspace[data-immersive='true']:has(.keyboard[data-split='true']) .paper {
+  --staff: 33dvh;
+}
+/* 曲名和进度共享左侧宽度，中央的按键目标不随曲名长度移动。 */
+.workspace[data-immersive='true'] .tracker {
+  width: min(27rem, 50% - 13rem);
+}
+.workspace[data-immersive='true'] .tracker .measure-info {
+  display: block;
+  width: min(100%, 18rem);
+  min-width: 0;
+}
+.playing-title {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font: 650 1.08rem/1.35 var(--font-content);
+  color: var(--ink);
+}
+.playing-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.playing-title + .measure-position {
+  font-size: 0.84rem;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.playing-title + .measure-position b {
+  font-size: inherit;
+  font-weight: 550;
+}
+.playing-title ~ .measure-line {
+  margin-top: 0.22rem;
+  height: 0.25rem;
+}
+.tracker .rewind {
+  flex: none;
+}
+@media (min-width: 1151px) {
+  .workspace[data-immersive='true'] .tracker {
+    width: min(27rem, 50% - 14.5rem);
+  }
+}
+@media (max-width: 1050px) {
+  .workspace[data-immersive='true'] .rewind {
+    width: 40px;
+    height: 40px;
+  }
+  .workspace[data-immersive='true'] .rewind > span:last-child {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .workspace[data-immersive='true'] .tracker {
+    width: min(25rem, 100% - 13.6rem);
+  }
+  .workspace[data-immersive='true'] .measure-info b {
+    display: none;
+  }
+  .playing-title {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 366px) {
+  .workspace[data-immersive='true'] .tracker {
+    width: calc(100% - 9.5rem);
+  }
+}
+.immersive-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+.immersive-actions .ant-btn {
+  min-width: max(40px, 2.5rem);
+  height: max(40px, 2.5rem);
+  font-size: 1rem;
+  color: var(--accent);
+  font-weight: 550;
+}
+.immersive-actions .ant-btn:last-child {
+  padding-inline: 0.65rem;
+  margin-inline-start: 0.4rem;
+}
+.immersive-actions .ant-btn:last-child::before {
+  position: absolute;
+  left: -0.34rem;
+}
+.immersive-actions .ant-btn .anticon {
+  font-size: 1.1rem;
+}
+.immersive-actions .ant-btn:hover {
+  color: var(--ink);
+  background: var(--soft);
+}
+.immersive-actions .ant-btn:active {
+  transform: scale(0.97);
+}
+.paper .cue .ready-beat {
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+}
+.cue .ready-beat strong {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #ae4e2b;
+  color: #fffdf6;
+  width: 2.9rem;
+  height: 2.9rem;
+  font-size: 1.85rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace .sheet,
+  .workspace .notation,
+  .workspace .score {
+    transition-duration: 270ms;
+    transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .workspace .sheet {
+    transition-property: grid-template-rows;
+  }
+  .workspace .notation {
+    transition-property: min-height;
+  }
+  .workspace .score {
+    transition-property: width;
+  }
+  header {
+    transition:
+      opacity 170ms 70ms ease,
+      visibility 0s;
+  }
+  .workspace .piece {
+    transition:
+      height 270ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 170ms 70ms ease,
+      visibility 0s;
+  }
+  header[inert],
+  .workspace .piece[inert] {
+    transition:
+      opacity 125ms ease,
+      visibility 0s 125ms;
+  }
+}
+@media (max-width: 950px) {
+  .immersive-actions {
+    gap: 0;
+  }
+  .immersive-actions .ant-btn:last-child {
+    padding-inline: 0.32rem;
+  }
+}
+@media (min-width: 751px) and (max-width: 1050px), (max-width: 366px) {
+  .immersive-actions .ant-btn:last-child > span:last-child {
+    display: none;
+  }
+}
+@media (min-width: 741px) {
+  .song .actions > * {
+    flex-shrink: 0;
+  }
+  .immersion-switch {
+    background: linear-gradient(90deg, transparent, #fffaf0d9 20%, #fffaf0ab);
+    padding-right: 0.5rem;
+    border-radius: 0.6rem;
+  }
+}
+/* 横握手机时，把停用的换区箭头让给琴键。保留两排、歌词和演奏控制。 */
+@media (min-width: 540px) and (max-height: 545px) {
+  .workspace[data-immersive='true'] .paper {
+    --lyric-row: 2.15rem;
+    --score-height: clamp(72px, 23dvh, 116px);
+    padding: 0 1rem;
+  }
+  .workspace[data-immersive='true'] .reading {
+    min-height: 3.6rem;
+    padding: 0;
+  }
+  .workspace[data-immersive='true'] .cue {
+    inset: 0;
+  }
+  .workspace[data-immersive='true'] .score {
+    width: min(100%, calc(var(--score-height) * 3.68));
+  }
+  .workspace[data-immersive='true'] .lyrics {
+    min-height: var(--lyric-row);
+    padding-bottom: 0;
+  }
+  .workspace[data-immersive='true'] .rail {
+    padding: 0.1rem 0.6rem 0.3rem;
+    min-height: 3rem;
+    gap: 0.3rem;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .natural {
+    --keycap-position: 1.34rem;
+    --keycap-size: 0.85rem;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .note-name {
+    bottom: 0.47rem;
+    font-size: 0.67rem;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .accidental {
+    height: 54%;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .key-row {
+    min-height: 4.1rem;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='false'] .key-row {
+    min-height: clamp(5.8rem, 27dvh, 9rem);
+  }
+}
+@media (min-width: 960px) and (max-height: 545px) {
+  .workspace[data-immersive='true'] .score {
+    width: min(100%, calc(var(--score-height) * 6.78));
+  }
+}
+@media (min-width: 540px) and (max-width: 750px) and (max-height: 545px) {
+  .workspace[data-immersive='true'] .tracker {
+    width: calc(50% - 9.25rem);
+  }
+  .workspace[data-immersive='true'] .tracker:has(.rewind) {
+    width: calc(50% - 8rem);
+  }
+  /* 横屏练习多一个重来按钮，力度和时长共用一列，给三位数小节留出位置。 */
+  .workspace[data-immersive='true'] .reading:has(.rewind) .instruction:not(:has(strong)) > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .workspace[data-immersive='true'] .touch-level {
+    margin-right: 0;
+  }
+  .workspace[data-immersive='true'] .measure-info b,
+  .workspace[data-immersive='true'] .immersive-actions .ant-btn:last-child > span:last-child,
+  .workspace[data-immersive='true'] .octaves .ant-btn-icon-only,
+  .workspace[data-immersive='true'] .hints .split svg,
+  .workspace[data-immersive='true'] .hints label::before {
+    display: none;
+  }
+  .workspace[data-immersive='true'] .hints label {
+    padding-left: 0;
+  }
+  .workspace[data-immersive='true'] .cue {
+    font-size: 0.9rem;
+  }
+  .workspace[data-immersive='true'] .rail .tone .ant-btn {
+    width: auto;
+  }
+}
+
+@media (min-width: 540px) and (max-height: 365px) {
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .note-name {
+    display: none;
+  }
+  .workspace[data-immersive='true'] .keyboard[data-split='true'] .natural {
+    --keycap-position: 0.66rem;
+  }
+  .workspace[data-immersive='true'] .paper {
+    --score-height: 20dvh;
+  }
+}
+
+@media (min-width: 540px) and (max-width: 625px) and (max-height: 545px) {
+  .workspace[data-immersive='true'] .rail {
+    padding-inline: 0.3rem;
+    font-size: 0.86rem;
+  }
+  .workspace[data-immersive='true'] .rail .instruments,
+  .workspace[data-immersive='true'] .rail .keyboard-options,
+  .workspace[data-immersive='true'] .rail .hints {
+    column-gap: 0.4rem;
+  }
+  .workspace[data-immersive='true'] .rail .instruments,
+  .workspace[data-immersive='true'] .rail .keyboard-options {
+    justify-content: center;
+  }
+  .workspace[data-immersive='true'] .rail .tone .ant-btn {
+    grid-template-columns: 1fr auto;
+    padding-inline: 0;
+  }
+  .workspace[data-immersive='true'] .tone .ant-btn > svg {
+    display: none;
+  }
+  .workspace[data-immersive='true'] .rail :is(.dynamics, .band-switch) {
+    padding-left: 0.22rem;
+  }
+  .workspace[data-immersive='true'] .rail .octaves .range {
+    width: 6.1rem;
+  }
+}

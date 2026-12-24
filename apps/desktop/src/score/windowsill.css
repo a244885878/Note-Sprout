@@ -136,7 +136,8 @@ main:has(.keyboard[data-split='true']) .sheet {
     animation: none;
   }
 }
-.actions .stop {
+.actions .stop,
+.immersive-actions .stop {
   display: block;
   width: 0.65rem;
   height: 0.65rem;

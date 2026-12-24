@@ -42,6 +42,40 @@ function sheet(
   )
 }
 
+test('沉浸偏好不隐藏选曲区，三种演奏开始后均可单独退出', () => {
+  const immersion = {
+    stand: { current: null },
+    enabled: true,
+    active: false,
+    enter: () => {},
+    change: () => {},
+    exit: () => {},
+  }
+  const normal = sheet(idle, false, { immersion })
+  expect(normal).toContain('id="immersive"')
+  expect(normal).toContain('aria-label="谱面翻页"')
+  expect(normal).not.toContain('class="piece" inert')
+  expect(normal).not.toContain('退出沉浸模式')
+  expect(normal).not.toContain('class="playing-title"')
+  const playing = { immersion: { ...immersion, active: true } }
+  const demo = sheet({ mode: 'demo', index: 1, countIn: 0, paused: true }, false, playing)
+  const practice = sheet({ mode: 'practice', index: 0 }, true, playing)
+  const perform = sheet({ mode: 'perform', index: 0, countIn: 4 }, true, playing)
+  for (const page of [demo, practice, perform]) {
+    expect(page).toContain('class="piece" inert')
+    expect(page).toMatch(/class="playing-title"[^>]*>窗台上的芽<\/span>/)
+    expect(page).toContain('class="measure-position"')
+    expect(page).not.toContain('aria-label="谱面翻页"')
+    expect(page).toContain('aria-label="退出沉浸模式"')
+    expect(page).toContain('aria-keyshortcuts="Escape"')
+  }
+  expect(demo).toContain('aria-label="继续示范"')
+  expect(practice).toContain('aria-label="结束练习"')
+  expect(practice).not.toContain('aria-label="暂停演奏"')
+  expect(perform).toContain('class="ready-beat"')
+  expect(perform).toContain('aria-label="暂停演奏"')
+})
+
 test.each([false, true])('示范播完后返回首页，不残留末音和起点，紧凑布局 %s', (compact) => {
   const total = compact ? 4 : 2
   const last = notes.at(-1)!

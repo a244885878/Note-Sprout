@@ -51,6 +51,39 @@ export default function Keyboard({
   const keyboard = useRef<HTMLDivElement>(null)
   const start = mapping[0]!.midi
   const end = mapping.at(-1)!.midi
+  const layout = split ? 'double' : full ? 'full' : 'focus'
+  const previous = useRef(layout)
+  useLayoutEffect(() => {
+    const before = previous.current
+    previous.current = layout
+    const keys = keyboard.current
+    if (!keys || layout === before || !keys.animate) return
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (motion.matches) return
+    // 只在布局变化时展开琴面。保持指针捕获和唯一的一套琴键，换区、亮键不触发动效。
+    const animations = [...keys.children].map((row, index) => {
+      const transform =
+        layout === 'double'
+          ? `translateY(${index ? 7 : -7}px) scaleY(.94)`
+          : before === 'double'
+            ? 'scaleY(.91)'
+            : `scaleX(${layout === 'full' ? 1.04 : 0.96})`
+      return row.animate(
+        [
+          { opacity: 0.32, transform },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: 250, easing: 'cubic-bezier(0.22, 0.7, 0.18, 1)' },
+      )
+    })
+    const cancel = () => animations.forEach((animation) => animation.cancel())
+    motion.addEventListener('change', cancel)
+    return () => {
+      motion.removeEventListener('change', cancel)
+      cancel()
+    }
+  }, [layout])
+
   useLayoutEffect(() => {
     const keys = keyboard.current
     if (!keys || split || !full) return

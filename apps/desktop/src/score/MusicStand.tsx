@@ -1,12 +1,13 @@
 import { LeftOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Button, Flex, Tooltip } from 'antd'
 import type { Session } from '@/piano/session'
-import SongControls, { type Controls, type Selection } from './SongControls'
+import SongControls, { ImmersiveActions, type Controls, type Selection } from './SongControls'
 import Guide from './Guide'
 import Lyrics from '../lyrics/Lyrics'
 import Score from './Score'
 import WindowScene from './window/WindowScene'
 import './windowsill.css'
+import './immersion.css'
 
 interface Props {
   session: Session
@@ -26,6 +27,7 @@ export default function MusicStand({
   selection,
 }: Props) {
   const { score, song, arrangement } = selection
+  const immersive = controls.immersion?.active
   const { notes, pageFor, measures } = score
   const complete = session.mode === 'complete'
   const current = complete ? undefined : session.index
@@ -57,8 +59,13 @@ export default function MusicStand({
   }
 
   return (
-    <section className="sheet" aria-labelledby="piece-name">
-      <div className="piece">
+    <section
+      ref={controls.immersion?.stand}
+      className="sheet"
+      aria-labelledby={immersive ? undefined : 'piece-name'}
+      aria-label={immersive ? song.title : undefined}
+    >
+      <div className="piece" inert={immersive} aria-hidden={immersive || undefined}>
         <WindowScene />
         <SongControls selection={selection} session={session} controls={controls} />
       </div>
@@ -66,7 +73,14 @@ export default function MusicStand({
         <Flex className="reading" justify="flex-end" align="center">
           <div className="tracker">
             <div className="measure-info">
-              <div>
+              {immersive && (
+                <Tooltip title={song.title} placement="bottomLeft">
+                  <span className="playing-title" tabIndex={0}>
+                    {song.title}
+                  </span>
+                </Tooltip>
+              )}
+              <div className="measure-position">
                 <b>
                   <span className="beats" aria-hidden="true">
                     <i />
@@ -107,41 +121,51 @@ export default function MusicStand({
             )}
           </div>
           <div role="status" className="cue">
-            <Guide
-              suggestion={controls.suggestion}
-              oldScore={controls.oldScore}
-              preparing={controls.preparing}
-              backingError={controls.backingError}
-              score={score}
-              arrangement={arrangement}
-              speed={controls.speed}
-              session={session}
-              hints={hints}
-            />
+            {immersive && session.mode === 'perform' && session.countIn > 0 && !paused ? (
+              <b className="ready-beat">
+                预备 <strong>{session.countIn}</strong>
+              </b>
+            ) : (
+              <Guide
+                suggestion={controls.suggestion}
+                oldScore={controls.oldScore}
+                preparing={controls.preparing}
+                backingError={controls.backingError}
+                score={score}
+                arrangement={arrangement}
+                speed={controls.speed}
+                session={session}
+                hints={hints}
+              />
+            )}
           </div>
-          <nav aria-label="谱面翻页">
-            <Tooltip title="上一页">
-              <Button
-                type="text"
-                aria-label="上一页"
-                icon={<LeftOutlined />}
-                disabled={!canBrowse || page === 0}
-                onClick={() => turn(-1)}
-              />
-            </Tooltip>
-            <span className="page-number">
-              {page + 1} / {total} 页
-            </span>
-            <Tooltip title="下一页">
-              <Button
-                type="text"
-                aria-label="下一页"
-                icon={<RightOutlined />}
-                disabled={!canBrowse || page + 1 === total}
-                onClick={() => turn(1)}
-              />
-            </Tooltip>
-          </nav>
+          {immersive ? (
+            <ImmersiveActions session={session} controls={controls} />
+          ) : (
+            <nav aria-label="谱面翻页">
+              <Tooltip title="上一页">
+                <Button
+                  type="text"
+                  aria-label="上一页"
+                  icon={<LeftOutlined />}
+                  disabled={!canBrowse || page === 0}
+                  onClick={() => turn(-1)}
+                />
+              </Tooltip>
+              <span className="page-number">
+                {page + 1} / {total} 页
+              </span>
+              <Tooltip title="下一页">
+                <Button
+                  type="text"
+                  aria-label="下一页"
+                  icon={<RightOutlined />}
+                  disabled={!canBrowse || page + 1 === total}
+                  onClick={() => turn(1)}
+                />
+              </Tooltip>
+            </nav>
+          )}
         </Flex>
         <div className="notation">
           <Score

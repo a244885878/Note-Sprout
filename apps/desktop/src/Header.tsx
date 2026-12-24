@@ -13,13 +13,20 @@ import { PlayingTip } from './help/PlayingTips'
 import logo from '@/assets/sprout.svg'
 
 interface Props {
+  hiddenForPlaying: boolean
   pressedKeys: string[]
   openLibrary: () => void
   volume: number
   updateVolume: (volume: number) => void
 }
 
-export default function Header({ pressedKeys, volume, updateVolume, openLibrary }: Props) {
+export default function Header({
+  pressedKeys,
+  volume,
+  updateVolume,
+  openLibrary,
+  hiddenForPlaying,
+}: Props) {
   const lastVolume = useRef(65)
   const [help, setHelp] = useState(false)
   const [full, setFull] = useState(false)
@@ -36,7 +43,7 @@ export default function Header({ pressedKeys, volume, updateVolume, openLibrary 
   const mute = volume ? '静音' : '恢复音量'
 
   return (
-    <header>
+    <header inert={hiddenForPlaying}>
       <div className="workspace masthead">
         <h1>
           <img width="32" height="34" src={logo} alt="" />
