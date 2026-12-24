@@ -2,4 +2,4 @@
 export const analysisVersion = 'swift-18'
 
 // 器乐分轨的主奏和伴奏须配套更新，独立记录版本。
-export const instrumentalVersion = 'lead-2'
+export const instrumentalVersion = 'lead-3'

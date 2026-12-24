@@ -1,11 +1,5 @@
 import { draft, vocalScore, instrumentalScore, type Stems } from './vocalScore'
-import {
-  principal,
-  isolatedInstrument,
-  instrumentalTempo,
-  excludeBackingJumps,
-  type Played,
-} from './principal'
+import { principal, isolatedInstrument, instrumentalTempo, type Played } from './principal'
 import { analysisRate } from './pitch'
 import { estimateTempo } from './tempo'
 import { preludeBars } from './intro'
@@ -55,20 +49,21 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
   const seconds = pcm.length / analysisRate
   const { harmonyModel } = await detector.verifyKeys(voice, pcm, [], [[0, seconds]], Infinity)
   if (!harmonyModel) throw new Error('主奏识别资源不可用')
-  const { notes, distinct, flexible } = principal(focus, harmonyModel, detected)
+  const solo = isolatedInstrument(pcm, rhythm, bass, harmonyModel)
+  const ensemble = solo ? undefined : { mix: pcm, foreground: voice }
+  const { notes, distinct, flexible } = principal(focus, harmonyModel, detected, ensemble)
   if (notes.length < 2 || (auto && !distinct)) {
     globalThis.postMessage({ error: 'uncertain' })
     return
   }
-  if (isolatedInstrument(pcm, rhythm, bass, harmonyModel)) {
+  if (solo) {
     globalThis.postMessage({ melody: { notes, duration: seconds, bpm: estimateTempo(notes) } })
     return
   }
   globalThis.postMessage({ progress: 99 })
-  const lead = excludeBackingJumps(notes, focus, pcm, flexible ? voice : undefined)
-  const bpm = instrumentalTempo(pcm, rhythm, lead)
-  const audio = isolation.subtractLead(wav, bed, lead, flexible, backing.center)
-  const sheet = instrumentalScore(data, bpm, lead)
+  const bpm = instrumentalTempo(pcm, rhythm, notes)
+  const audio = isolation.subtractLead(wav, bed, notes, flexible, backing.center)
+  const sheet = instrumentalScore(data, bpm, notes)
   globalThis.postMessage({ sheet, wav: audio }, { transfer: [audio] })
 }
 

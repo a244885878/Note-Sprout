@@ -8,7 +8,13 @@ import {
   instrumentalTempo,
   excludeBackingJumps,
 } from '../../src/transcribe/principal'
-import { bowChange, renewedTone, semitoneSteps } from '../../src/transcribe/instrumentLegato'
+import {
+  bowChange,
+  renewedTone,
+  repeatedBows,
+  semitoneSteps,
+  shortTurn,
+} from '../../src/transcribe/instrumentLegato'
 import { instrumentalScore } from '../../src/transcribe/vocalScore'
 
 test('器乐主奏两句间的弱低音留给伴奏，保留同声像跳进、真实低声部和独奏', () => {
@@ -89,6 +95,51 @@ test('只有前后音高稳定且音量出现明显凹口，才把连奏拆为�
   expect(change()).toBe(false)
 })
 
+test('长音复核保留有收声和重新起振的同键，不追随揉弦、宽峰和换键前的尾音', () => {
+  const hop = 256 / 22050
+  const note = { start: 0, end: 72 * hop, midi: 60 }
+  const level = new Float32Array(72).fill(0.6)
+  const pitch = Float32Array.from({ length: 108 }, (_, i) => (i % 2 ? 0.9 : 60))
+  const attacks = new Float32Array(72)
+  const changes = () =>
+    repeatedBows(note, hop, (t, k) => (k === 39 ? attacks[t]! : 0), level, pitch)
+  for (const at of [20, 44, 64]) attacks[at] = 0.72
+  expect(changes()).toEqual([])
+  for (const at of [20, 44, 64]) level[at - 2] = 0.2
+  expect(changes()).toEqual([19, 43])
+  attacks.fill(0.68, 14, 20)
+  expect(changes()).toEqual([43])
+  // 保持能量起伏，但换气后已转到另一音高。
+  for (let i = 66; i < pitch.length; i += 2) pitch[i] = 62
+  expect(changes()).toEqual([])
+})
+
+test('长音中的短转音要有独立起音、原键让位和稳定回落，滑音及重叠的第二声部不切键', () => {
+  const hop = 256 / 22050
+  const note = { start: 0, end: 64 * hop, midi: 60 }
+  const pitch = new Float32Array(96)
+  function candidate(delta: number, remaining = 0.1, attack = 0.75, returnPitch = 60) {
+    for (let i = 0; i < pitch.length; i += 2) {
+      const frame = Math.round((i * 0.008) / hop)
+      pitch[i] = frame < 20 ? 60 : frame < 31 ? 60 + delta : returnPitch
+      pitch[i + 1] = 0.9
+    }
+    return shortTurn(
+      note,
+      hop,
+      (t, k) => (t === 20 && k === 39 + delta ? attack : 0),
+      (t, k) => (t >= 20 && t < 31 ? (k === 39 ? remaining : 0.7) : k === 39 ? 0.7 : 0),
+      pitch,
+    )
+  }
+  expect(candidate(2)).toMatchObject({ first: 19, midi: 62 })
+  expect(candidate(-2)?.last).toBeGreaterThanOrEqual(28)
+  expect(candidate(1)).toBeUndefined()
+  expect(candidate(2, 0.68)).toBeUndefined()
+  expect(candidate(2, 0.1, 0.34)).toBeUndefined()
+  expect(candidate(2, 0.1, 0.75, 61)).toBeUndefined()
+})
+
 test('换弓起音撞上上一键的尾音时，保留随后站稳的换键', () => {
   const hop = 256 / 22050
   const pitch = Float32Array.from({ length: 96 }, (_, i) => (i % 2 ? 0.9 : i < 38 ? 62 : 60))
@@ -158,6 +209,34 @@ function evidence() {
   }
   return { pcm, detected, map, hit }
 }
+
+test('分轨先确认长音属于主奏，再区分换气，短暂偏离中央的第一击保留', () => {
+  const hop = 256 / 22050
+  const frames = 52 * 26
+  const at = 52 * 10
+  const sample = (i: number) => Math.round(i * hop * 8000)
+  const mix = new Float32Array(sample(frames)).fill(0.1)
+  const focus = mix.slice()
+  const foreground = mix.slice()
+  const detected = new Float32Array(Math.ceil((frames * hop) / 0.016) * 2)
+  const map = new Uint8Array(frames * 88 * 2)
+  const key = (i: number) => (Math.floor(i / 52) % 2 ? 65 : 60)
+  for (let i = 0; i < frames; i++) map[i * 88 + key(i) - 21] = 230
+  for (let i = 0; i < detected.length / 2; i++) {
+    detected[2 * i] = key((i * 0.016) / hop) + 0.26
+    detected[2 * i + 1] = 0.92
+  }
+  foreground.fill(0, sample(at - 3), sample(at + 18))
+  focus.fill(0.04, sample(at - 3), sample(at + 18))
+  focus.fill(0.005, sample(at + 17), sample(at + 20))
+  map[(frames + at + 20) * 88 + 39] = 210
+  const { notes, flexible } = principal(focus, map, detected, { mix, foreground })
+  expect(flexible).toBe(true)
+  expect(notes.slice(9, 13).map((n) => n.midi)).toEqual([65, 60, 60, 65])
+  expect(notes[10]!.end).toBe(notes[11]!.start)
+  expect(notes[11]!.velocity).toBeGreaterThan(notes[10]!.velocity)
+  expect(excludeBackingJumps(notes, focus, mix, foreground)).not.toContain(notes[10])
+})
 
 test('持续音不因瞬时八度抖动、弱起音峰而断开，两种模型的时间轴分别换算', () => {
   const { pcm, detected, map, hit } = evidence()
@@ -282,7 +361,7 @@ test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人�
     backing: true,
   }
   const song = buildSong(data)
-  expect(sheet.instrumentalAnalysis).toBe('lead-2')
+  expect(sheet.instrumentalAnalysis).toBe('lead-3')
   expect(song.legacyVoice).toBe(false)
   expect(song.legacyInstrumental).toBe(false)
   const previous = { ...data, sheet: { ...sheet, instrumentalAnalysis: undefined } }

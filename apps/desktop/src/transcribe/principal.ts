@@ -1,4 +1,4 @@
-import { bowChange, renewedTone, semitoneSteps } from './instrumentLegato'
+import { bowChange, renewedTone, repeatedBows, semitoneSteps, shortTurn } from './instrumentLegato'
 import { analysisRate, type Onset } from './pitch'
 import { pulse } from './pulse'
 import { restruck } from './restrike'
@@ -149,10 +149,20 @@ function sameKeyStrike(
 
 // 连奏中逐帧认出的同音只需落一次键。再次出现起音峰并伴随
 // 响度或音高概率恢复，才拆成两次。保留真实休止和谱面毫秒精度。
-export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32Array) {
+export function principal(
+  pcm: Float32Array,
+  map: Uint8Array,
+  detected: Float32Array,
+  ensemble?: { mix: Float32Array; foreground: Float32Array },
+) {
   const { line, rms, typical, flexible, distinct } = tracked(pcm, map, detected)
   const notes: Played[] = []
   const read = (t: number, k: number) => map[(t + line.length) * keys + k]! / 255
+  const velocity = (first: number, last: number) => {
+    let top = 0
+    for (let f = first; f < Math.min(last, first + 15); f++) top = Math.max(top, rms[f]!)
+    return Math.round(39 + Math.min(59, 33 * Math.sqrt(top / Math.max(0.001, typical))))
+  }
   for (let a = 0; a < line.length;) {
     const k = line[a]!
     let b = a + 1
@@ -205,12 +215,7 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
           if (start - prior.start < 0.04) return
           prior.end = start
         }
-        let top = 0
-        for (let f = first; f < Math.min(last, first + 15); f++) top = Math.max(top, rms[f]!)
-        const velocity = Math.round(
-          39 + Math.min(59, 33 * Math.sqrt(top / Math.max(0.001, typical))),
-        )
-        notes.push({ midi: k + 21, start, end, velocity })
+        notes.push({ midi: k + 21, start, end, velocity: velocity(first, last) })
         first = last
       }
       for (let t = first + 9; t < b - 5; t++) {
@@ -303,7 +308,41 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
     }
     clean.push(n)
   }
-  return { notes: clean, flexible, distinct }
+  // 先根据整段声音判断主奏归属。切短后再判断，轻声换气前的半段
+  // 可能被当成伴奏串音，导致本来正确的第一键消失。
+  const lead = ensemble
+    ? excludeBackingJumps(clean, pcm, ensemble.mix, flexible ? ensemble.foreground : undefined)
+    : clean
+  if (!flexible) return { notes: lead, flexible, distinct }
+  const phrased: Played[] = []
+  const body = (t: number, k: number) => map[t * keys + k]! / 255
+  function append(note: Played) {
+    const turn = shortTurn(note, hop, read, body, detected)
+    if (!turn) {
+      phrased.push(note)
+      return
+    }
+    const { first, last, midi } = turn
+    const start = first * hop,
+      end = last * hop
+    phrased.push(
+      { ...note, end: start },
+      { start, end, midi, velocity: velocity(first, last) },
+      { ...note, start: end, velocity: velocity(last, Math.round(note.end / hop)) },
+    )
+  }
+  for (const note of lead) {
+    const changes = repeatedBows(note, hop, read, rms, detected)
+    let current = note
+    for (const [i, at] of changes.entries()) {
+      const start = at * hop
+      append({ ...current, end: start })
+      const last = changes[i + 1] ?? Math.round(note.end / hop)
+      current = { ...note, start, velocity: velocity(at, last) }
+    }
+    append(current)
+  }
+  return { notes: phrased, flexible, distinct }
 }
 
 function median(values: number[]) {
