@@ -535,7 +535,9 @@ test('分轨播放限制琴声的瞬态峰值，反复切换回独奏时恢复�
   expect(safe.every((sample, i) => !i || sample >= safe[i - 1]!)).toBe(true)
   expect(safe.every((sample, i) => sample === -safe[2 * mid - i]!)).toBe(true)
   expect(safe[mid + 512]).toBeCloseTo(safe[mid + 256]! * 2, 5)
-  expect(safe.at(-1)! + (performanceVolume(100, true) / 100) * 1.05).toBeLessThan(1)
+  // 分轨文件接近满幅时，重采样后可能再高出约一成。
+  expect(safe.at(-1)! + (performanceVolume(100, true) / 100) * 1.1).toBeLessThan(1)
+  expect(safe[mid + 256]!).toBeGreaterThan(0.06)
   synth.setRecording(true)
   expect(limiter.curve).toBe(safe)
   synth.setRecording(false)
