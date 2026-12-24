@@ -393,7 +393,14 @@ export function makeScores(
       if (!next) return lift
       const hold = note.offset + note.duration === 8 ? Math.min(gap, carry * vocal.eighth) : 0
       const interval = Math.abs(next.key.midi - note.key.midi)
-      return Math.min(hold + lift, gap + (interval < 3 ? 0.12 : lift))
+      // 连续快速拨弦时只衔接下一次触键，避免三四个邻音叠在一起。
+      const rapid = note.seconds + gap <= 0.29 && next.seconds <= 0.29
+      const overlap = rapid
+        ? Math.min(next.seconds * 0.8, interval < 3 ? 0.075 : 0.18)
+        : interval < 3
+          ? 0.12
+          : lift
+      return Math.min(hold + lift, gap + overlap)
     })
   }
   return {

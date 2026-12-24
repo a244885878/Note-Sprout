@@ -65,6 +65,32 @@ test('跟练在定位中松键等定位结束再停，下一键和新示范不�
   expect(audio.pause).toHaveBeenCalledTimes(2)
 })
 
+test('示范刚开始就停止，播放已就绪但定位未完成时只在定位完成后暂停一次', async () => {
+  const audio = Object.assign(new EventTarget(), {
+    paused: true,
+    seeking: false,
+    currentTime: 0,
+    duration: 10,
+    playbackRate: 1,
+    pause: vi.fn(),
+    play: async () => {
+      audio.paused = false
+      audio.seeking = true
+    },
+  })
+  const band = recordedBand(audio as unknown as HTMLAudioElement, 0.25)
+  band.schedule(0, 4, 0.25)
+  await Promise.resolve()
+  band.schedule(0.02, 4.08, 0.25)
+  band.cancel()
+  band.cancel()
+  expect(audio.pause).not.toHaveBeenCalled()
+  audio.seeking = false
+  audio.dispatchEvent(new Event('seeked'))
+  audio.dispatchEvent(new Event('seeked'))
+  expect(audio.pause).toHaveBeenCalledOnce()
+})
+
 test('跟练接指不断开录音，短音将结束时不追赶刚完成的定位，抬手和跨句仍暂停', async () => {
   const audio = {
     paused: true,

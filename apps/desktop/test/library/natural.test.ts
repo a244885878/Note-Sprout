@@ -5,11 +5,103 @@ import { sustain } from '../../src/transcribe/sustain'
 import { syllables } from '../../src/transcribe/syllables'
 import { leadGain } from '../../src/piano/instrument'
 import { alignAttacks } from '../../src/transcribe/rhythm'
-import { dynamics } from '../../src/transcribe/dynamics'
+import { backingLevel, dynamics } from '../../src/transcribe/dynamics'
+import { settleVowels } from '../../src/transcribe/nuclei'
+import type { Onset } from '../../src/transcribe/pitch'
 import { upperLine } from '../../src/transcribe/upperLine'
 import { followPicking } from '../../src/transcribe/picking'
 
 afterEach(() => vi.restoreAllMocks())
+
+test('旧曲恢复时混合伴奏只算一次，估算音量不修改采样或跟着一个鼓点跳动', () => {
+  const buffer = new Float32Array(32000)
+  buffer[2400] = 0.9
+  for (let i = 16000; i < buffer.length; i++) buffer[i] = i % 4 < 2 ? 0.14 : -0.14
+  const saved = buffer.slice()
+  const level = backingLevel([buffer, buffer, buffer])
+  expect(level(0.4)).toBeLessThan(-36)
+  expect(level(3)).toEqual(backingLevel([buffer])(3))
+  expect(level(3)).toBeGreaterThan(-22)
+  expect(level(9)).toBe(-96)
+  expect(buffer).toEqual(saved)
+})
+
+function vowels(notes: Onset[], pitch: Float32Array, levels: Float32Array) {
+  const detector = Float32Array.from({ length: Math.ceil(pitch.length * 0.625) * 2 + 2 }, (_, i) =>
+    i % 2 ? 0.97 : pitch[Math.min(pitch.length - 1, Math.floor(i * 0.8))]!,
+  )
+  return settleVowels(notes, 120, new Float32Array(pitch.length * 80), levels, pitch, detector)
+}
+
+test('同音长句只有在换字和再次发声同时出现时才重弹，长音渐强与弱回声保持单键', () => {
+  const notes = [{ start: 0.2, end: 1.5, midi: 60 }]
+  const pitch = new Float32Array(180).fill(60)
+  const levels = new Float32Array(180).fill(0.1).fill(0.05, 64, 70).fill(0.15, 70)
+  expect(vowels(notes, pitch, levels)).toEqual(notes)
+  vi.spyOn(vowel, 'vowelBoundary').mockImplementation((_, _midi, at) => ({
+    at,
+    change: at === 70 ? 0.55 : 0.05,
+  }))
+  expect(vowels(notes, pitch, levels)).toEqual([
+    { start: 0.2, end: 0.7, midi: 60 },
+    { start: 0.7, end: 1.5, midi: 60 },
+  ])
+  expect(vowels(notes, pitch, new Float32Array(180).fill(0.1))).toEqual(notes)
+  expect(vowels(notes, pitch, levels.slice().fill(0.26, 20, 40))).toEqual(notes)
+  expect(vowels(notes, pitch.slice().fill(64, 73), levels)).toEqual(notes)
+})
+
+test('前一字有独立的半音中心时修正同键误合并，连续唱稳的变化音保留', () => {
+  const notes = [
+    { start: 0.1, end: 0.42, midi: 60 },
+    { start: 0.42, end: 0.7, midi: 60 },
+  ]
+  const levels = new Float32Array(100).fill(0.13)
+  const pitch = new Float32Array(100).fill(60)
+  expect(vowels(notes, pitch.slice().fill(59.04, 10, 42), levels).map((n) => n.midi)).toEqual([
+    59, 60,
+  ])
+  expect(vowels(notes, pitch.slice().fill(59.72, 10, 42), levels)).toEqual(notes)
+  expect(notes[0]?.midi).toBe(60)
+})
+
+test('两个字分别滑入同一主音时只按两次，清楚的四个半音起奏不合并', () => {
+  vi.spyOn(harmony, 'tonalPrior').mockReturnValue((k) => (k === 61 ? 0 : 0.4))
+  vi.spyOn(vowel, 'vowelBoundary').mockImplementation((_, _midi, at) => ({ at, change: 0.3 }))
+  const notes = [
+    { start: 0.2, end: 0.4, midi: 61 },
+    { start: 0.4, end: 0.62, midi: 62 },
+    { start: 0.62, end: 0.86, midi: 61 },
+    { start: 0.86, end: 1.2, midi: 62 },
+  ]
+  const levels = new Float32Array(155).fill(0.12).fill(0.02, 60, 64)
+  const pitch = new Float32Array(155).fill(62).fill(61, 20, 40).fill(61, 62, 86)
+  expect(vowels(notes, pitch, levels)).toEqual(notes)
+  const glide = pitch.slice().fill(61.44, 32, 40).fill(61.44, 74, 86)
+  expect(vowels(notes, glide, levels)).toEqual([
+    { start: 0.2, end: 0.62, midi: 62 },
+    { start: 0.62, end: 1.2, midi: 62 },
+  ])
+  const articulated = levels.slice().fill(0.01, 38, 42).fill(0.01, 84, 88)
+  expect(vowels(notes, glide, articulated)).toEqual(notes)
+})
+
+test('无换字的弱滑尾并回前一键，真实换字与休止不会被吞掉', () => {
+  const notes = [
+    { start: 0.1, end: 0.6, midi: 60 },
+    { start: 0.6, end: 0.75, midi: 59 },
+  ]
+  const levels = Float32Array.from({ length: 100 }, (_, i) =>
+    i <= 54 ? 0.12 : Math.max(0, 0.12 - (i - 54) * 0.0055),
+  )
+  const pitch = new Float32Array(100).fill(60).fill(59, 60)
+  const boundary = vi.spyOn(vowel, 'vowelBoundary').mockReturnValue({ at: 60, change: 0.12 })
+  expect(vowels(notes, pitch, levels)).toEqual([{ start: 0.1, end: 0.75, midi: 60 }])
+  boundary.mockReturnValue({ at: 60, change: 0.48 })
+  expect(vowels(notes, pitch, levels)).toEqual(notes)
+  const rest = [notes[0]!, { ...notes[1]!, start: 0.69 }]
+  expect(vowels(rest, pitch, levels)).toEqual(rest)
+})
 
 test('调外音有明确中心时不因几音分的偏差移动整键', () => {
   vi.spyOn(harmony, 'tonalPrior').mockReturnValue((k) => (k === 61 ? 0 : 0.4))
@@ -119,6 +211,41 @@ test('同一时值、整音力度相同的键，元音前段的强弱仍能控�
   expect(run(0.16)).toBeGreaterThan(run(0.06) + 8)
 })
 
+test('紧接主句的轻声应答保留远近，换气后另起的弱句不多扣力度', () => {
+  const render = (gap: number, replies: number) => {
+    const notes = Array.from({ length: 9 + replies }, (_, i) => {
+      const start = i * 0.25 + (i < 9 ? 0 : gap)
+      return { start, end: start + 0.25, midi: 60 + (i % 2), velocity: i < 9 ? 80 : 53 }
+    })
+    const levels = new Float32Array(500).fill(0.15).fill(0.045, 225)
+    dynamics(notes, 120, 0, undefined, levels)
+    return notes.slice(9).map((n) => n.velocity)
+  }
+  expect(Math.max(...render(0, 4))).toBeLessThan(42)
+  expect(Math.min(...render(0.38, 4))).toBeGreaterThanOrEqual(42)
+  expect(Math.min(...render(0, 2))).toBeGreaterThanOrEqual(42)
+  expect(Math.min(...render(0, 10))).toBeGreaterThanOrEqual(42)
+})
+
+test('连续同键按原声的起音分轻重，保留每个字的按键与时间', () => {
+  const notes = Array.from({ length: 7 }, (_, i) => ({
+    start: i / 4,
+    end: (i + 1) / 4,
+    midi: 60,
+    velocity: 70,
+  }))
+  const times = notes.map((n) => [n.start, n.end, n.midi])
+  dynamics(
+    notes,
+    120,
+    0,
+    undefined,
+    new Float32Array(175).fill(0.13).fill(0.16, 75, 93).fill(0.09, 100, 118),
+  )
+  expect(notes[3]!.velocity).toBeGreaterThan(notes[4]!.velocity + 10)
+  expect(notes.map((n) => [n.start, n.end, n.midi])).toEqual(times)
+})
+
 test('弦乐长音留出的空档只接回有起音且持续的实录音，单帧突刺不落键', () => {
   const bars = upperLine(24, (i) => {
     const frame = new Float64Array(107)
@@ -148,9 +275,10 @@ test('每四小节只跟一次原曲反拍，进唱和句尾不动，按键数�
     chorus: false,
     fourth: 0,
     fade: false,
-    syncopation: { slot: 3, weight: [9, 1, 4, 2, 7, 1, 3, 9][i]! },
+    syncopation: { slot: 3, weight: [9, 1, 4, 2, 7, 1, 3, 9][i]!, touch: 3 },
   }))
   followPicking(bars, { offset: 1, lines })
   expect(bars.map((b) => b.strum[3])).toEqual([50, 50, -1, 50, 50, 50, -1, 50])
+  expect(bars[2]!.strum[4]).toBe(53)
   expect(bars.every((b) => b.strum.filter((v) => v > 0).length === 3)).toBe(true)
 })

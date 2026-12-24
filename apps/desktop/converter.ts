@@ -13,7 +13,7 @@ const read = (name: string) => readFileSync(join(tool, name), 'utf8')
 function embeddedFonts() {
   const src = join(root, 'apps/desktop/src')
   const css = readFileSync(join(src, 'typography.css'), 'utf8')
-  const license = ['font-licenses.txt', 'FluidR3-LICENSE.txt']
+  const license = ['font-licenses.txt', 'FluidR3-LICENSE.txt', 'Folk-LICENSE.txt']
     .map((name) => readFileSync(join(root, 'apps/desktop/public', name), 'utf8'))
     .join('\n')
   return (
@@ -46,20 +46,23 @@ async function standalone(local: boolean) {
     },
   })
   const bundle = Array.isArray(result) ? result[0] : result
-  if (
-    !bundle ||
-    !('output' in bundle) ||
-    bundle.output.length !== 1 ||
-    bundle.output[0]?.type !== 'chunk'
-  )
-    throw new Error('转谱工具需要打包为单文件')
-  const code = bundle.output[0].code
+  if (!bundle || !('output' in bundle)) throw new Error('转谱工具需要打包为单文件')
+  const [script, ...assets] = bundle.output
+  if (!script || script.type !== 'chunk') throw new Error('转谱工具缺少脚本')
+  // 与演奏室共用的音色菜单等组件会带入 CSS。样式与脚本都必须内嵌。
+  const styles = assets.map((asset) => {
+    if (asset.type !== 'asset' || !asset.fileName.endsWith('.css'))
+      throw new Error('转谱工具不能依赖额外文件')
+    return Buffer.from(asset.source).toString('utf8')
+  })
+  const code = script.code
   return read('index.html')
     .replace('data-local="false"', 'data-local="' + local + '"')
     .replace(
       '/* css */',
       () =>
         embeddedFonts() +
+        styles.join('\n') +
         read('style.css').replace('WINDOWSILL', () =>
           readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
         ),

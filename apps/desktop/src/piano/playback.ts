@@ -1,4 +1,5 @@
 import { original } from './demo'
+import { vocalExpression } from '../library/expression'
 import { slotsPerBar, type ScoreData } from '../library/score'
 import type { createBand } from '../band/transport'
 import { position, type TimedMode } from './session'
@@ -32,9 +33,10 @@ export function createPlayback(
   initiallyPaused = false,
 ) {
   const { notes, eighth, demo } = score
-  // 人声短音可能在一次画面停顿中完整经过。多预排几个字给音频线程，
-  // 仍按当前音频时钟刷新谱面与歌词，不提前显示，也不延后按键。
-  const lookAhead = demo ? 0.8 : 0.5
+  // 分轨示范的录音和 Web Audio 都独立于画面播放。渲染卡住时，
+  // 给音频线程留出约三秒的短音。只预排声音，谱面、歌词仍读当前时间。
+  const recorded = score.pianoPedal || demo?.some((note) => vocalExpression(note.expression))
+  const lookAhead = recorded ? 3 : demo ? 0.8 : 0.5
   const firstSlot = notes[from]!.start
   const voices = new Map<number, Voice>()
   const initial = demo ? 0 : from

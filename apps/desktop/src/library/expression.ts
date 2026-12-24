@@ -1,5 +1,11 @@
 // 原速秒数为步长，音高相对当前 MIDI 音符，力度相对该音的平均响度。
-export type Expression = { step: number; cents: number[]; levels: number[]; brightness?: number[] }
+export type Expression = {
+  step: number
+  cents: number[]
+  levels: number[]
+  brightness?: number[]
+  backingDb?: number
+}
 
 // 单文件转谱工具会将长录音的曲线降采样到 20、40 或 80 ms。
 // 人声的亮度包络仍然存在，不能因此退回不带连奏控制的普通琴谱。
@@ -7,7 +13,7 @@ export const vocalExpression = (curve?: Expression) => curve?.step === 0.01 || !
 
 export function readExpression(input: unknown, milliseconds: number): Expression | undefined {
   if (!input || typeof input !== 'object') return
-  const { step, cents, levels, brightness } = input as Partial<Expression>
+  const { step, cents, levels, brightness, backingDb } = input as Partial<Expression>
   if (step !== 0.01 && step !== 0.02 && step !== 0.04 && step !== 0.08) return
   const length = Math.ceil(milliseconds / (step * 1000))
   if (
@@ -24,6 +30,11 @@ export function readExpression(input: unknown, milliseconds: number): Expression
     brightness.length === length &&
     brightness.every((n) => Number.isInteger(n) && n >= 0 && n <= 100)
   )
-    return { step, cents, levels, brightness }
+    return typeof backingDb === 'number' &&
+      Number.isInteger(backingDb) &&
+      backingDb >= -96 &&
+      backingDb <= 0
+      ? { step, cents, levels, brightness, backingDb }
+      : { step, cents, levels, brightness }
   return { step, cents, levels }
 }

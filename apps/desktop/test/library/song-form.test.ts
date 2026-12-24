@@ -6,6 +6,7 @@ import { vocalScore } from '../../src/transcribe/vocalScore'
 import { arrange } from '../../src/library/arrangement'
 import { pack, unpack } from '../../../../tools/converter/src/score'
 import { lyricTimeline } from '../../src/lyrics/timeline'
+import { harmonyAt } from '../../src/transcribe/harmony'
 
 function tone(midi: number, i: number) {
   return 0.15 * Math.sin((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) * i) / 8000)
@@ -14,6 +15,30 @@ const contour = [60, 64, 67, 64]
 const opening = Float32Array.from({ length: 16000 }, (_, i) =>
   tone(contour[Math.floor(i / 4000)]!, i),
 )
+
+test('贝斯串音不能压过钢琴的低音，真正的贝斯落键仍能主导判断', () => {
+  const keys = Float32Array.from(
+    opening,
+    (_, i) => tone(43, i) + tone(58, i) + tone(62, i) + 0.4 * tone(65, i),
+  )
+  const bass = Float32Array.from(keys, (_, i) => tone(38, i))
+  const faint = bass.map((v) => 0.003 * v)
+  expect(harmonyAt(faint, keys, 0, 2, 'Dm')).toBe('Gm')
+  expect(harmonyAt(bass, keys, 0, 2, 'Dm')).toBe('Dm')
+})
+
+test('间奏与轻声进唱分开判断，前后的弱唱和短换气仍是唱段', () => {
+  const samples = 16000
+  const voice = new Float32Array(14 * samples)
+    .fill(0.1)
+    .fill(0.04, 3 * samples, 4 * samples)
+    .fill(0.001, 4 * samples, 8 * samples)
+    .fill(0.04, 8 * samples, 9 * samples)
+    .fill(0.001, 11 * samples, 13 * samples)
+  const labels = instrumentalBars(voice, 0.25, Array(14).fill('F'), 0)
+  expect(labels.flatMap((v, i) => (v ? [i] : []))).toEqual([4, 5, 6, 7])
+  expect(labels[4]).toBe('间奏')
+})
 
 test('和声成句重复时换一次分解方向，低音、每拍按键数与换气不变，过门后重新起算', () => {
   const line = ['F#m', 'D', 'A', 'E'].map((symbol) => ({

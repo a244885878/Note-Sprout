@@ -394,9 +394,22 @@ footer {
   overflow-wrap: anywhere;
   max-width: 58%;
 }
-.heading button,
+.preview-actions,
 .save p {
   margin-left: auto;
+}
+.preview-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.preview-actions .tone .ant-btn {
+  color: var(--accent);
+  gap: 0.5rem;
+  padding-inline: 0.45rem;
+}
+.preview-actions .tone .anticon {
+  font-size: 0.75rem;
 }
 #original {
   width: 100%;

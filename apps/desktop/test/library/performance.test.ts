@@ -143,6 +143,53 @@ test('画面停顿 650 毫秒时仍能听全弱起短音，画面恢复后不补
   for (const call of play.mock.results) expect(call.value).toHaveBeenCalledOnce()
 })
 
+test('分轨示范在画面停顿两秒半时仍按时落键，变速和暂停能撤销后续音', () => {
+  const phrasing = [1200, 2040, 2370, 2840, 3700].map((at) => [at, at + 100, 60, 64])
+  const expression = phrasing.map(() => ({
+    step: 0.01,
+    levels: Array(10).fill(1),
+    cents: Array(10).fill(0),
+  }))
+  const song = arrange({ ...sheet, phrasing, expression })
+  const context = { currentTime: 0 }
+  const play = vi.fn(() => vi.fn())
+  let draw = () => {}
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+    draw = callback
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const publish = vi.fn()
+  const player = createPlayback(
+    'demo',
+    0,
+    1,
+    { context, play },
+    vi.fn(),
+    song.solo,
+    undefined,
+    publish,
+  )
+  expect(play).toHaveBeenCalledTimes(4)
+  expect(publish).toHaveBeenLastCalledWith(0)
+  context.currentTime = 2.5
+  draw()
+  expect(play).toHaveBeenCalledTimes(5)
+  expect(publish).toHaveBeenLastCalledWith(expect.closeTo(2.47))
+  player.setSpeed(0.5)
+  expect(play).toHaveBeenCalledTimes(7)
+  for (const call of play.mock.results.slice(3, 5)) expect(call.value).toHaveBeenCalledOnce()
+  expect(play).toHaveBeenLastCalledWith(
+    60,
+    expect.closeTo(4.96),
+    expect.any(Number),
+    64,
+    expect.closeTo(0.2),
+  )
+  player.pause()
+  for (const call of play.mock.results.slice(5)) expect(call.value).toHaveBeenCalledOnce()
+})
+
 test('转谱工具保留示范轨，人工改音只重写对应小节，拒绝非法或重叠的音符', () => {
   const song = arrange(sheet)
   const draft = unpack(song)

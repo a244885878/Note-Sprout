@@ -1,7 +1,7 @@
 import { useImperativeHandle, type Ref, useEffect, useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Select, Tooltip } from 'antd'
 import { CaretRightFilled, PauseOutlined } from '@ant-design/icons'
-import { play, stop, setBacking } from '../../../../tools/converter/src/preview'
+import { changeTone, play, stop, setBacking } from '../../../../tools/converter/src/preview'
 import { canChoose, offline, local, download, save } from '../../../../tools/converter/src/save'
 import {
   pack,
@@ -10,6 +10,8 @@ import {
   type Draft,
 } from '../../../../tools/converter/src/score'
 import Measure from './Measure'
+import TonePicker from '../piano/TonePicker'
+import type { Tone } from '../piano/timbres'
 
 function destination(backing?: Blob) {
   if (backing) return '加入曲库会保留分轨伴奏。导出的 JSON 仅含曲谱与歌词。'
@@ -42,6 +44,7 @@ export default function Editor({
 }: Props) {
   const { backing, alternatives = [] } = input
   const [draft, setDraft] = useState(input.draft)
+  const [tone, setTone] = useState<Tone>('piano')
   const [track, setTrack] = useState(-1)
   const [index, setIndex] = useState(0)
   const [cursor, setCursor] = useState(0)
@@ -127,6 +130,7 @@ export default function Editor({
       },
       silence,
       single,
+      tone,
     ).catch(() => {
       if (token !== generation.current) return
       silence()
@@ -165,14 +169,23 @@ export default function Editor({
         <div className="heading">
           <h2>校对练习谱</h2>
           <span id="summary">{draft.bars.length} 小节 · 4/4 拍</span>
-          <Button
-            type="primary"
-            id="play"
-            icon={playing ? <PauseOutlined /> : <CaretRightFilled />}
-            onClick={() => listen()}
-          >
-            {playing ? '停止试听' : '试听练习谱'}
-          </Button>
+          <div className="preview-actions">
+            <TonePicker
+              tone={tone}
+              onChange={(value) => {
+                setTone(value)
+                changeTone(value)
+              }}
+            />
+            <Button
+              type="primary"
+              id="play"
+              icon={playing ? <PauseOutlined /> : <CaretRightFilled />}
+              onClick={() => listen()}
+            >
+              {playing ? '停止试听' : '试听练习谱'}
+            </Button>
+          </div>
         </div>
         {recording && (
           <div className="recording">

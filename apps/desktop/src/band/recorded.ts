@@ -11,11 +11,12 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
   let first = 0,
     waiting = false,
     failed = false,
+    starting = false,
     practicing = false
   function cancel() {
-    // WebKit 在跟练极短按键时可能还没完成第一次跳转。此时同步暂停
-    // 会卡住播放器，等 seeked 再暂停。正常抬手和连续播放仍立即响应。
-    if (practicing && player.seeking && !player.paused) {
+    // WebKit 在极短按键或刚按播放就停止时，可能还没完成首次跳转。
+    // 此时同步暂停会卡住播放器。定位完成后再停，正常播放仍立即响应。
+    if (player.seeking && !player.paused && (practicing || starting || pendingPause.has(player))) {
       pendingPause.add(player)
       player.addEventListener('seeked', pauseAfterSeek)
       return
@@ -31,6 +32,8 @@ export function recordedBand(player: HTMLAudioElement, eighth: number) {
     const at = slot * eighth
     if (slot < first || failed || at >= player.duration) return
     practicing = until !== undefined
+    // play() 的 Promise 可能早于 seeked 完成，以媒体元素实际定位为准。
+    if (!player.seeking) starting = player.paused
     const resumed = pendingPause.delete(player)
     const rate = eighth / seconds
     if (player.playbackRate !== rate) player.playbackRate = rate

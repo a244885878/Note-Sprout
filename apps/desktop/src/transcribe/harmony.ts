@@ -36,6 +36,7 @@ function chroma(
   low: number,
   high: number,
   frame: number,
+  leftHand?: number,
 ) {
   const values = new Float64Array(12)
   const size = Math.min(frame, end - start)
@@ -52,10 +53,12 @@ function chroma(
         b = a
         a = next
       }
-      values[n % 12] = values[n % 12]! + Math.sqrt(Math.max(0, a * a + b * b - w * a * b))
+      // 在钢琴、吉他轨里，C3 以上的和弦内声经常响过更低的根音。
+      const weight = leftHand === undefined ? 1 : 2 ** -Math.max(0, n - 47)
+      values[n % 12] = values[n % 12]! + weight * Math.sqrt(Math.max(0, a * a + b * b - w * a * b))
     }
   }
-  const peak = Math.max(...values, 0.01)
+  const peak = Math.max(...values, 0.01, leftHand ?? 0)
   return (n: number) => values[n % 12]! / peak
 }
 const names = Object.keys(voicings) as Chord[]
@@ -66,12 +69,28 @@ export function harmonyAt(
   end: number,
   last: Chord,
   prior: (pitch: number) => number = () => 0,
+  halfBar = false,
 ) {
   const from = Math.floor(start * analysisRate)
   const to = Math.min(bass.length, Math.floor(end * analysisRate))
   if (to - from < 400) return last
-  const low = chroma(bass, from, to, 23, 51, 4800)
+  // 贝斯休止时，分轨器留下的微弱串音不能归一化到和独立贝斯一样响。
+  // 改听伴奏里实际弹出的低音。若连低音也很弱，降低它对和弦的影响。
+  let bassPower = 0,
+    otherPower = 0
+  if (bass !== other) {
+    for (let i = from; i < to; i++) {
+      bassPower += bass[i]! ** 2
+      otherPower += (other[i] ?? 0) ** 2
+    }
+  }
+  const quiet = bassPower < otherPower * 0.08 ** 2
+  const low = quiet
+    ? chroma(other, from, to, 28, 51, 4800, 0.026 * Math.sqrt(otherPower * (to - from)))
+    : chroma(bass, from, to, 23, 51, 4800)
   const chord = chroma(other, from, to, 45, 83, 2200)
+  // 没有贝斯换音的证据时，半小节内的一次分解和弦优先沿用整小节的判断。
+  const continuity = quiet && halfBar ? 0.74 : 0.12
   let best = 0,
     match = last
   for (const name of names) {
@@ -85,7 +104,7 @@ export function harmonyAt(
       0.75 * chord(root + 7) +
       prior(third) +
       0.5 * prior(root) +
-      (name === last ? 0.12 : 0)
+      (name === last ? continuity : 0)
     if (score > best) {
       match = name
       best = score

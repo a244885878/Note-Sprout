@@ -1,4 +1,39 @@
-import type { Onset } from './pitch'
+import { analysisRate, type Onset } from './pitch'
+
+// 只测伴奏里和琴声重叠的频段，不改伴奏波形。两级高通降低底鼓和低音的
+// 影响。按 100 ms 存能量前缀和，取起音周围约 1.7 秒，避免跟着每一拍抽动。
+export function backingLevel(stems: Float32Array[]) {
+  // 从旧分轨恢复时，三个参数指向同一条伴奏，只能计一次。
+  const sources = [...new Set(stems)]
+  const size = analysisRate / 10
+  const length = Math.max(0, ...sources.map((x) => x.length))
+  const sum = new Float64Array(1 + Math.ceil(length / size))
+  let x = 0,
+    y = 0,
+    total = 0
+  for (let k = 1; k < sum.length; k++) {
+    for (let i = (k - 1) * size; i < Math.min(k * size, length); i++) {
+      let input = 0
+      for (const signal of sources) input += signal[i] ?? 0
+      x += 0.125 * (input - x)
+      y += 0.125 * (input - x - y)
+      total += (input - x - y) ** 2
+    }
+    sum[k] = total
+  }
+  return (start: number) => {
+    const t = Math.round(start * 10)
+    const left = Math.max(0, t - 7),
+      right = Math.min(sum.length - 1, t + 10)
+    if (right <= left) return -96
+    const mean = (sum[right]! - sum[left]!) / ((right - left) * size)
+    // 低于乐句平均响度的片段仍保持原来的轻重。只有触键前后约两百
+    // 毫秒的伴奏明显更响时才稍作补偿，不能跟着单个鼓点突然变强。
+    const local = t >= 0 && t + 2 <= right ? (sum[t + 2]! - sum[t]!) / (2 * size) : mean
+    const pressure = mean + 0.42 * Math.max(0, Math.min(mean * 2, local - mean))
+    return Math.max(-96, Math.min(0, Math.round(10 * Math.log10(pressure))))
+  }
+}
 
 // 录音中持续元音的响度不能直接当成每次敲键的力度。以一口气为界，
 // 按前后一拍的音高、时值和响度找重心，弱起、经过音和收句轻带。
@@ -94,6 +129,81 @@ export function dynamics(
     const touch = turn * (0.13 + 0.38 * link) + (same ? 0.11 + 0.19 * link : 0)
     n.velocity = Math.round(strength - (strength - 49) * touch)
   })
+  if (attacks) {
+    followAccents(notes, attacks, beat)
+    softenReplies(notes, attacks, reference, beat)
+  }
+}
+
+// 贴键处理会压窄力度差。连续同键按原声的字头补回局部重音，
+// 不给均匀的长元音硬加交替重拍，也不改变按键次数和时间。
+function followAccents(notes: (Onset & { velocity: number })[], attacks: number[], beat: number) {
+  let i = 0
+  while (i < notes.length) {
+    const first = i++
+    while (
+      i < notes.length &&
+      notes[i]!.midi === notes[first]!.midi &&
+      notes[i]!.start - notes[i - 1]!.end < 0.075 &&
+      notes[i]!.start - notes[i - 1]!.start < beat
+    )
+      i++
+    if (i - first < 3) continue
+    for (let k = first; k < i; k++) {
+      const left = attacks[Math.max(first, k - 1)]!
+      const right = attacks[Math.min(i - 1, k + 1)]!
+      const accent = Math.max(-7, Math.min(6, (attacks[k]! * 2 - left - right) * 1.6))
+      notes[k]!.velocity = Math.round(Math.max(42, Math.min(88, notes[k]!.velocity + accent)))
+    }
+  }
+}
+
+// 响句后紧接的轻声应答，若整组都比主句低，保留两句的远近。
+// 只看短答句，换气后的新段、持续弱唱和孤立的弱起不再压低。
+function softenReplies(
+  notes: (Onset & { velocity: number })[],
+  attacks: number[],
+  reference: number,
+  beat: number,
+) {
+  let i = 0
+  while (i < notes.length) {
+    if (attacks[i]! >= reference - 4) {
+      i++
+      continue
+    }
+    const first = i++
+    let total = attacks[first]!
+    while (
+      i < notes.length &&
+      attacks[i]! < reference - 4 &&
+      notes[i]!.start - notes[i - 1]!.end < 0.16
+    )
+      total += attacks[i++]!
+    const start = notes[first]!.start
+    const span = (notes[i - 1]!.end - start) / beat
+    if (
+      i - first < 3 ||
+      span < 1 ||
+      span > 4.5 ||
+      first === 0 ||
+      start - notes[first - 1]!.end > 0.16
+    )
+      continue
+    let peak = -Infinity
+    let count = 0
+    for (let j = first - 1; j >= 0 && notes[j]!.end > start - 2 * beat; j--) {
+      if (notes[j + 1]!.start - notes[j]!.end > 0.16) break
+      peak = Math.max(peak, attacks[j]!)
+      count++
+    }
+    if (count < 2 || peak < reference - 1.5) continue
+    const difference = Math.min(reference, peak) - total / (i - first)
+    if (difference <= 3) continue
+    const scale = Math.max(0.71, 1 - (difference - 3) * 0.065)
+    for (let j = first; j < i; j++)
+      notes[j]!.velocity = Math.max(32, Math.round(notes[j]!.velocity * scale))
+  }
 }
 
 // 在一口气里找落脚音。长句优先从长音或下一次强拍处分开，短句不强行分组。

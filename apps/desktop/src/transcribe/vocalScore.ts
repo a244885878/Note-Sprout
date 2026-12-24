@@ -1,4 +1,5 @@
-import { dynamics } from './dynamics'
+import { backingLevel, dynamics } from './dynamics'
+import { settleVowels } from './nuclei'
 import { layeredEntries } from './articulation'
 import { analysisVersion } from './version'
 import { contour } from './contour'
@@ -19,18 +20,14 @@ export type Stems = {
   tempo?: number
   isolatedChords?: [Chord, Chord][]
   detected?: Float32Array
+  voiceModel?: Uint8Array
+  harmonyModel?: Uint8Array
   rhythm: Float32Array
   bass: Float32Array
   harmony: Float32Array
 }
 
-export function sing(
-  voice: Float32Array,
-  detected?: Float32Array,
-  bpm = 120,
-  strong?: (t: number) => boolean,
-  offset = 0,
-) {
+function trace(voice: Float32Array, detected: Float32Array | undefined, bpm: number) {
   const { notes: raw, pitch, levels } = vocalLine(voice, detected)
   const onsets = detected
     ? restorePhrases(
@@ -46,10 +43,30 @@ export function sing(
     ? centerSyllables(repeatedKeys(onsets, bpm, voice, levels, pitch), bpm, pitch, levels, detected)
     : onsets
   if (detected) layeredEntries(keys, pitch, levels, detected, voice, bpm)
-  const expression: ReturnType<typeof contour>[] = []
   const line = detected ? sustain(keys, bpm, voice, levels, pitch, detected) : keys
   if (detected) alignAttacks(line, levels, pitch, detected)
-  const notes = line.map((note) => {
+  return { line, levels, pitch, voice, detected, bpm }
+}
+
+export function draft({ voice, rhythm, detected, tempo }: Stems) {
+  return trace(voice, detected, tempo || pulse(rhythm) || pulse(voice) || 100)
+}
+
+export function sing(voice: Float32Array, detected?: Float32Array, bpm = 120) {
+  return render(trace(voice, detected, bpm))
+}
+
+function render(
+  { line, levels, pitch, voice, detected, bpm }: ReturnType<typeof trace>,
+  strong?: (t: number) => boolean,
+  offset = 0,
+  voiceModel?: Uint8Array,
+) {
+  const expression: ReturnType<typeof contour>[] = []
+  const settled = detected
+    ? settleVowels(line, bpm, voice, levels, pitch, detected, voiceModel)
+    : line
+  const notes = settled.map((note) => {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)
     let energy = 0
@@ -70,26 +87,24 @@ export function sing(
   ])
   return { notes, phrasing, expression }
 }
-export function vocalScore({
-  voice,
-  rhythm,
-  bass,
-  harmony,
-  detected,
-  tempo,
-  isolatedChords,
-}: Stems) {
-  const bpm = tempo || pulse(rhythm) || pulse(voice) || 100
+export function vocalScore(stems: Stems, take = draft(stems)) {
+  const { voice, rhythm, bass, harmony, detected, voiceModel, isolatedChords } = stems
+  const { bpm } = take
   const step = 30 / bpm
   const count = Math.ceil(voice.length / analysisRate / (8 * step))
   const patterns = pickingPattern(bass, harmony, step, count)
-  const { notes, phrasing, expression } = sing(
-    voice,
-    detected,
-    bpm,
+  const { notes, phrasing, expression } = render(
+    take,
     (t) => patterns?.lines[Math.floor(t / (step * 8))]?.chorus ?? false,
     patterns?.offset,
+    voiceModel,
   )
+  if (detected) {
+    const level = backingLevel([rhythm, bass, harmony])
+    notes.forEach((n, i) => {
+      expression[i]!.backingDb = level(n.start)
+    })
+  }
   const bars = []
   const roots: number[] = []
   const offset = patterns?.offset ?? 0
@@ -120,11 +135,19 @@ export function vocalScore({
       stable ??
       (!sounding(0)
         ? whole
-        : harmonyAt(bass, harmony, downbeat * step, (downbeat + 4) * step, whole, priorKey))
+        : harmonyAt(bass, harmony, downbeat * step, (downbeat + 4) * step, whole, priorKey, true))
     last =
       stable || !sounding(4) || patterns?.lines[i]?.fade
         ? left
-        : harmonyAt(bass, harmony, (downbeat + 4) * step, (downbeat + 8) * step, whole, priorKey)
+        : harmonyAt(
+            bass,
+            harmony,
+            (downbeat + 4) * step,
+            (downbeat + 8) * step,
+            whole,
+            priorKey,
+            true,
+          )
     for (let j = 0; j < 8; j++) {
       const time = (i * 8 + j) * step
       while (head < notes.length && notes[head]!.end <= time) head++
@@ -169,11 +192,20 @@ export function vocalScore({
       let end = start + 1
       while (end < count && labels[start] === labels[end]) end++
       if (labels[start]) {
-        const phrase = introLine(harmony, notes, step, end - start, priorKey, start, {
-          bass,
-          offset,
-          roots: roots.slice(start, end),
-        })
+        const phrase = introLine(
+          harmony,
+          notes,
+          step,
+          end - start,
+          priorKey,
+          start,
+          {
+            bass,
+            offset,
+            roots: roots.slice(start, end),
+          },
+          stems.harmonyModel,
+        )
         const hasMelody = phrase.some((line) => line.strum.some((v) => v > 0))
         for (const [i, line] of phrase.entries()) {
           const bar = bars[start + i]!
@@ -193,7 +225,7 @@ export function vocalScore({
     )
     followPicking(bars, patterns)
     // 起拍偏移量不改变每个和弦占用的拍数。末音经过小节线后让它自然延续。
-    if (offset) for (const bar of bars) if (bar.pattern === 'loop') bar.carry = offset
+    for (const bar of bars) if (bar.pattern === 'loop') bar.carry = offset
     // 尾部空白保留原来的时长。结束在最后一个有伴奏的小节，不在静音中再添音。
     const lastBar = bars
       .slice()

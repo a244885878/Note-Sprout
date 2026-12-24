@@ -6,6 +6,9 @@ import { toneFamilies, toneLabels, type Tone } from './timbres'
 import './tones.css'
 
 const paths: Record<Tone, string> = {
+  erhu: 'M11 16 13 3l-2-1M9 5l7 1M9 8l6 1M5 16l4-2 5 2v5l-4 1-5-2zM5 16l5 2 4-2m-4 2v4M3 11l18 4M3 11l1 2 17 2',
+  guzheng: 'M2 7Q12 4 22 6v11Q12 15 2 19ZM2 9q10-3 20-1M2 16q10-3 20-1M6 8v7m4-6v6m4-8v6m4-4v5',
+  dizi: 'M2 8h20v4H2zM5 8v4m14-4v4M8 10h.1m2.5 0h.1m2 0h.1m2 0h.1m2 0h.1M5 12v4m0 0-2 4h4z',
   epiano: 'M2 6h20v10H2zM2 9h20M6 10v3m4-3v3m5-3v3m3-3v3M7 16l-2 4m12-4 2 4',
   organ: 'M2 20V8h4v12zm4 0V5h4v15zm4 0V2h4v18zm4 0V5h4v15zm4 0V8h4v12zM3 16h18',
   bass: 'M9 10c-5 6-7 3-7 7a5 5 0 0 0 9 3c1-2 2-3 5-4-4 0-3-3-2-4l8-8-2-2-9 9q-2 1-2-1ZM6 15l3 3m0-5 2 2M17 3l1 1m-3 1 1 1',

@@ -17,11 +17,15 @@ export const toneLabels = {
   trombone: '长号',
   marimba: '马林巴',
   vibraphone: '颤音琴',
+  erhu: '二胡',
+  guzheng: '古筝',
+  dizi: '竹笛',
 }
 
 export type Tone = keyof typeof toneLabels
 export const toneFamilies: { label: string; tones: Tone[] }[] = [
   { label: '键盘', tones: ['piano', 'epiano', 'organ'] },
+  { label: '中国民乐', tones: ['erhu', 'guzheng', 'dizi'] },
   { label: '吉他与贝斯', tones: ['acoustic', 'electric', 'bass'] },
   { label: '弦乐', tones: ['violin', 'cello', 'harp'] },
   { label: '木管', tones: ['flute', 'clarinet', 'saxophone'] },
@@ -56,4 +60,7 @@ export const timbres: Record<Tone, Timbre> = {
   box: { gain: 1.08, attack: 0.001, release: 0.38, decay: 2.5 },
   marimba: { gain: 1.28, attack: 0.001, release: 0.19, decay: 1.2 },
   vibraphone: { gain: 1.1, attack: 0.002, release: 0.31, decay: 4.2 },
+  erhu: { gain: 0.95, attack: 0.01, release: 0.16 },
+  guzheng: { gain: 0.78, attack: 0.003, release: 0.38, decay: 4.6 },
+  dizi: { gain: 0.94, attack: 0.012, release: 0.12 },
 }

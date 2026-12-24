@@ -186,6 +186,7 @@ export function pack(draft: Draft) {
     sheet.expression = curves.map((n) =>
       n && n.step < 0.08
         ? {
+            backingDb: n.backingDb,
             step: n.step * 2,
             cents: n.cents.filter((_, i) => i % 2 === 0),
             brightness: n.brightness?.filter((_, i) => i % 2 === 0),

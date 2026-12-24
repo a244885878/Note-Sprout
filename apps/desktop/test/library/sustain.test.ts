@@ -192,6 +192,46 @@ test('低音的八度泛音不能触发高音旋律分支', () => {
   ).toBeUndefined()
 })
 
+test('间奏开头排除上小节的余振，同时起奏的新音保留', () => {
+  const before = new Float64Array(107)
+  before[81] = 0.85
+  const phrase = upperLine(
+    8,
+    (i) => {
+      const frame = new Float64Array(107)
+      if (!i) {
+        frame[81] = 0.8
+        frame[65] = 0.52
+      }
+      if (i % 2) frame[76 + i] = 1
+      return frame
+    },
+    before,
+  )
+  expect(phrase![0]!.pattern[0]).toBe(65)
+})
+
+test('自动前奏的快速相邻键及时抬踏板，不改变谱上的落键', () => {
+  const bar = {
+    symbol: 'C',
+    pitches: [60, ...Array(7).fill(null)],
+    strengths: [60],
+    pattern: [60, 64, 65, 67, 0, 0, 0, 0],
+    strum: [55, 48, 58, 62, -1, -1, 0, 0],
+    carry: 0,
+  }
+  const { vocal } = arrange({
+    title: '踏板',
+    author: '测试',
+    bpm: 150,
+    vocalAnalysis: 'test',
+    sections: [{ name: '前奏', bars: [bar] }],
+  })
+  expect(vocal.notes.filter((n) => !n.rest).map((n) => n.start)).toEqual([0, 1, 2, 3])
+  expect(vocal.pianoPedal![0]).toBeLessThan(vocal.eighth)
+  expect(vocal.pianoPedal![1]).toBeLessThan(vocal.pianoPedal![0]!)
+})
+
 test('密集和声中的渐强高音只起一次，短暂变弱不重弹', () => {
   const phrase = upperLine(24, (i) => {
     const f = new Float64Array(107)

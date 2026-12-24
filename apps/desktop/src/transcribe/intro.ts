@@ -1,6 +1,7 @@
 import { analysisRate, type Onset } from './pitch'
 import { peak } from './unison'
 import { upperLine } from './upperLine'
+import { keyEvidence } from './keyEvidence'
 
 // 用连续几拍里的元音强度寻找第一句。前面若已有成句的轻唱，不能仅因副歌更响就推迟进唱。
 export function preludeBars(voice: Float32Array, notes: Onset[], step: number) {
@@ -65,16 +66,25 @@ export function introLine(
   tonal: (midi: number) => number,
   fromBar = 0,
   downbeat?: { bass: Float32Array; offset: number; roots: number[] },
+  harmonyModel?: Uint8Array,
 ) {
   const width = analysisRate * step
   // 用较短且靠近拍头的窗捕捉右手高音。只拿候选音做比较，不移动拍子，
   // 同一首歌从混合伴奏恢复时也可使用，不能要求用户重新跑分轨。
   const size = Math.round(Math.min(analysisRate * 0.17, width * 0.88))
-  const upper = upperLine(bars * 8, (i, detune) => {
+  const spectrum = (i: number, detune: number) => {
     const center = Math.round((fromBar * 8 + i + 0.31) * width)
     const from = center - Math.floor(size / 2)
     return partials(harmony, Math.max(0, from), from + size, true, detune)
-  })
+  }
+  // 间奏起始处仍能听到上小节的尾音，保留前一格作为起音比较基线。
+  const evidence =
+    harmonyModel &&
+    ((slot: number, key: number) => {
+      const start = (fromBar * 8 + slot) * step
+      return keyEvidence(harmonyModel, key, start, start + Math.min(0.22, step))
+    })
+  const upper = upperLine(bars * 8, spectrum, fromBar > 0 ? spectrum(-1, 0) : undefined, evidence)
   if (upper) return upper
   const frames = Array.from({ length: bars * 8 }, (_, i) =>
     partials(
@@ -99,6 +109,7 @@ export function introLine(
   return Array.from({ length: bars }, (_, bar) => {
     const strum: number[] = []
     const pattern: number[] = []
+    const replies = new Set<number>()
     const root = downbeat?.roots[bar]
     // 低音先响、上方的拨弦后进时，不能把第二个音提前到强拍。
     // 和弦只给出候选，贝斯轨中必须有独立的根音起奏。
@@ -147,6 +158,7 @@ export function introLine(
       ) {
         key = response.midi
         best = reference * 0.75
+        if (response.end - response.start >= step * 0.55 && last !== key) replies.add(j)
       }
       if (
         bassEntry &&
@@ -156,6 +168,7 @@ export function introLine(
       ) {
         key = root + 12
         best = reference * 1.8
+        replies.delete(j)
       }
       // 超出手位的大跳才换八度，就近选取相同音名，保持旋律线和原调。
       if (key) {
@@ -175,22 +188,25 @@ export function introLine(
       if (key) hand = key
       last = key
     }
-    // 优先留住强拍和段末落音，快速歌曲每小节最多五次落键。
+    // 通常保留强拍和段末落音。若拨弦后有两个分轨里独立唱出的应答音，
+    // 允许保留第六个落键，避免删掉应答的前音后把尾音误并回拨弦。
     if (step < 0.26) {
       const attacks = pattern.flatMap((m, j) => (m ? [j] : []))
+      const limit = attacks.filter((j) => replies.has(j)).length >= 2 ? 6 : 5
       const score = (j: number) => {
         const k = attacks.indexOf(j)
         const repeated = pattern[attacks[k - 1]!] === pattern[attacks[k + 1]!]
         // 优先保留强拍后有独立拨弦的第二个音，次要的同音应答可以让位。
         const second = bassEntry && j === downbeat!.offset + 1
-        return strum[j]! + (second ? 10 : 0) + (repeated ? 8 : 0)
+        return strum[j]! + (second ? 10 : 0) + (repeated ? 8 : 0) + (replies.has(j) ? 12 : 0)
       }
       const inner = attacks.slice(1, -1).sort((a, b) => score(a) - score(b))
       const first = attacks[0]
       if (
         first !== undefined &&
         !bassEntry &&
-        attacks.length > 5 &&
+        attacks.length > limit &&
+        !replies.has(first) &&
         strum[first]! < 61 &&
         attacks[1] === first + 1
       ) {
@@ -201,7 +217,7 @@ export function introLine(
         inner.splice(position, 1)
         inner.unshift(first + 1)
       }
-      for (const j of inner.slice(0, Math.max(0, attacks.length - 5))) {
+      for (const j of inner.slice(0, Math.max(0, attacks.length - limit))) {
         strum[j] = !j || strum[j - 1] === 0 ? 0 : -1
         pattern[j] = 0
       }
@@ -221,6 +237,8 @@ export function introLine(
     if (keys.length === 5) {
       const [a, b, c, d, e] = keys as [number, number, number, number, number]
       if (
+        !replies.has(d) &&
+        !replies.has(e) &&
         pattern[a] === pattern[c] &&
         pattern[c] === pattern[e] &&
         pattern[b] === pattern[d] &&
@@ -232,7 +250,7 @@ export function introLine(
         }
       }
     }
-    return { strum, pattern }
+    return { strum, pattern, carry: 0 }
   })
 }
 
@@ -253,23 +271,30 @@ export function instrumentalBars(
   })
   const level = energy.slice().sort((a, b) => a - b)[Math.floor(energy.length * 0.7)]!
   const sections = symbols.map((_, i): string => (i < opening ? '前奏' : ''))
-  const quiet = (i: number) => energy[i]! < level * 0.62
-  for (let i = opening + 1; i < energy.length; i++) {
-    if (!quiet(i)) continue
-    const start = i
-    while (i < energy.length && quiet(i)) i++
-    const length = i - start
-    const ending = i === energy.length
-    if (length < (ending ? 2 : 3)) continue
-    const silent = energy.slice(start, i).every((v) => v < level * 0.18)
-    let matches = 0
+  // 弱起进唱所在小节的平均音量很低。将完全没人唱的连续小节单独识别，
+  // 否则只要末尾挨着一个弱起，整段间奏就会被当成唱段。
+  function reprisesOpening(start: number, length: number) {
+    if (opening < 3) return false
     for (let j = 0; j < opening; j++) {
       let same = 0
       for (let k = 0; k < length; k++) if (symbols[start + k] === symbols[(j + k) % opening]) same++
-      matches = Math.max(matches, same)
+      if (same >= Math.max(3, length * 0.7)) return true
     }
-    if (silent || (opening >= 3 && matches >= Math.max(3, length * 0.7)))
+    return false
+  }
+  for (const threshold of [0.62, 0.18]) {
+    const quiet = (i: number) => energy[i]! < level * threshold
+    for (let i = opening + 1; i < energy.length; i++) {
+      if (!quiet(i)) continue
+      const start = i
+      while (i < energy.length && quiet(i)) i++
+      const length = i - start
+      const ending = i === energy.length
+      if (length < (ending ? 2 : 3)) continue
+      if (threshold === 0.62 && !reprisesOpening(start, length)) continue
+      if (sections[start]) continue
       sections.fill(ending ? '尾奏' : '间奏', start, i)
+    }
   }
   return sections
 }

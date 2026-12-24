@@ -1,10 +1,13 @@
 import { demoTrack } from '../../../apps/desktop/src/library/phrasing'
-import { createSynth } from '../../../apps/desktop/src/piano/sound'
+import { createSynth, type Tone } from '../../../apps/desktop/src/piano/sound'
 import { voicings } from '../../../apps/desktop/src/library/arrangement'
 import type { Draft } from './score'
 
 let synth: ReturnType<typeof createSynth> | undefined
 let backing: HTMLAudioElement | undefined
+export function changeTone(tone: Tone) {
+  synth?.changeTone(tone)
+}
 export function setBacking(blob?: Blob) {
   if (backing) {
     backing.pause()
@@ -26,10 +29,11 @@ export async function play(
   show: (slot: number) => void,
   done: () => void,
   single = false,
+  tone: Tone = 'piano',
 ) {
   stop()
   const track = draft.phrasing && !single ? demoTrack(draft.phrasing, draft.expression) : undefined
-  const player = createSynth('piano')
+  const player = createSynth(tone)
   synth = player
   player.volume.value = 0.55
   await player.context.resume()

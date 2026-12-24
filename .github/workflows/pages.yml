@@ -47,7 +47,9 @@ jobs:
         working-directory: apps/desktop/dist
         run: |
           for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
-            pitch/detect.mjs pitch/swift-f0-*.onnx alignment/mandarin.mjs alignment/features.mjs \
+            pitch/detect.mjs pitch/swift-f0-*.onnx pitch/basic-pitch-*.onnx \
+            pitch/LICENSE.txt pitch/Basic-Pitch-LICENSE.txt FluidR3-LICENSE.txt Folk-LICENSE.txt \
+            alignment/mandarin.mjs alignment/features.mjs \
             engine/ort-wasm-simd-threaded.wasm engine/mandarin-tokens.txt \
             engine/voice-{0..10}.bin engine/mandarin-{0..3}.bin; do
             test -s "$file" || { echo "::error::缺少发布文件 $file"; exit 1; }

@@ -116,6 +116,17 @@ export function pickingPattern(
     const barStart = bar * 8 + offset
     const barPeak = Math.max(...strength.slice(barStart, barStart + 8))
     const present = barPeak >= 0.1 && p >= 0.035
+    // 在同一小节内跟随原演奏的轻重。只靠小节峰值，副歌的每一下
+    // 都会弹得一样响，主歌里伴奏已经收住的位置也会冒出重音。
+    const touch = (i: number) => {
+      const level = strength[i] ?? 0
+      const rise = Math.max(
+        0,
+        (high[i] ?? 0) - (high[i - 1] ?? 0),
+        ((low[i] ?? 0) - (low[i - 1] ?? 0)) * 0.7,
+      )
+      return Math.max(-7, Math.min(5, (level * 8 + rise * 10) / Math.max(0.1, barPeak) - 7))
+    }
     let playing = false
     for (let j = 0; j < 8; j++) {
       const i = bar * 8 + j
@@ -136,7 +147,11 @@ export function pickingPattern(
       const accent = beat === 0 ? 14 : beat === 4 ? 7 : 0
       strum.push(
         Math.round(
-          42 + Math.min(1, 0.35 * value + 0.65 * barPeak) ** 0.6 * 12 + accent + (chorus ? 3 : 0),
+          42 +
+            Math.min(1, 0.35 * value + 0.65 * barPeak) ** 0.6 * 12 +
+            accent +
+            (chorus ? 3 : 0) +
+            touch(i) * (entrance ? 0.5 : 1),
         ),
       )
     }
@@ -146,7 +161,7 @@ export function pickingPattern(
     const lift = (x: number[]) => (x[at] ?? 0) - (x[at - 1] ?? 0)
     const fourth =
       offset >= 2 && chorus && Math.max(lift(low), lift(high)) > barPeak * 0.16
-        ? Math.round(43 + 10 * Math.min(1, strength[at] ?? 0))
+        ? Math.round(43 + 10 * Math.min(1, strength[at] ?? 0) + touch(at))
         : 0
     // 低音与上声部里若已有明显的反拍，记录相对第二拍更清楚的拨弦。
     const attack = (j: number) => {
@@ -159,7 +174,11 @@ export function pickingPattern(
       present &&
       liftAt > Math.max(barPeak * 0.14, attack(2) * 1.6) &&
       strength[barStart + slot]! > barPeak * 0.35
-        ? { slot, weight: (liftAt - attack(2)) / barPeak }
+        ? {
+            slot,
+            weight: (liftAt - attack(2)) / barPeak,
+            touch: Math.round(touch(barStart + slot) - touch(barStart + 2)),
+          }
         : undefined
     return { strum, chorus, fourth, syncopation, fade: early > 0.18 && late < early * 0.28 }
   })
@@ -207,7 +226,8 @@ export function followPicking(
       }
       if (chosen < 0) continue
       const strum = bars[chosen]!.strum!
-      strum[offset + lines[chosen]!.syncopation!.slot] = strum[offset + 2]!
+      const pulse = lines[chosen]!.syncopation!
+      strum[offset + pulse.slot] = strum[offset + 2]! + pulse.touch
       strum[offset + 2] = -1
     }
     start = end

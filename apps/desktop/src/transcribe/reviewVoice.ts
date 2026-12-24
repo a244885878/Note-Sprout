@@ -1,0 +1,299 @@
+import { keyEvidence, possibleCrossing, possibleScoop } from './keyEvidence'
+import type { Onset } from './pitch'
+
+type Boundary = (
+  t: number,
+  key: number,
+) => {
+  change: number
+  dip: number
+  conf: number
+  ratio: number
+}
+type Sample = (tick: number) => number
+const tick = (t: number) => Math.round(t * 100)
+
+// 辅助模型只核对有疑问的键。以原始分轨的 10 ms 位置查询，
+// 不用伴奏和弦补旋律，也不从多声部模型里直接选最响的键。
+export function reviewVoice(
+  voiceModel: Uint8Array,
+  pitch: Sample,
+  q: Sample,
+  level: Sample,
+  edge: Boundary,
+  step: number,
+) {
+  // 同键连唱时，前一字的滑入、滑出可能都停在后一字的键上。
+  // 只让两种模型都确认的元音中心改键。
+  function center(key: number, a: number, b: number) {
+    if (b - a < 11) return key
+    const trim = Math.min(8, Math.round((b - a) * 0.22))
+    const from = a + trim,
+      to = b - trim
+    const pitches: number[] = []
+    for (let j = from; j < to; j++) {
+      if (q(j) > 0.6) pitches.push(pitch(j))
+    }
+    const middle = Math.round(pitches.sort((x, y) => x - y)[pitches.length >> 1] ?? key)
+    if (
+      Math.abs(middle - key) !== 1 ||
+      pitches.filter((f) => Math.abs(f - middle) < 0.5).length < Math.max(6, (to - from) * 0.68)
+    )
+      return key
+    const current = keyEvidence(voiceModel, key, from / 100, to / 100)
+    const other = keyEvidence(voiceModel, middle, from / 100, to / 100)
+    return current && other && other.mean > 0.44 && other.mean - current.mean > 0.14 ? middle : key
+  }
+
+  // 两声部同时响时，单基频可能被短暂拉到另一个声部。只有主音
+  // 贯穿整个跳进且返回没有新字头，才把三段连回原来的一次持键。
+  function crossing(prev: Onset, n: Onset, next: Onset) {
+    if (!possibleCrossing(prev, n, next, step)) return false
+    const hold = keyEvidence(voiceModel, prev.midi, n.start, n.end)
+    if (!hold || hold.floor < 0.45 || hold.mean < 0.56) return false
+    const before = keyEvidence(
+      voiceModel,
+      prev.midi,
+      Math.max(prev.start, prev.end - step),
+      prev.end,
+    )
+    const after = keyEvidence(
+      voiceModel,
+      next.midi,
+      next.start,
+      Math.min(next.end, next.start + step),
+    )
+    const other = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    if (
+      !before ||
+      !after ||
+      !other ||
+      before.mean < 0.4 ||
+      after.mean < 0.4 ||
+      other.mean > hold.mean + 0.1 ||
+      after.onset > 0.6
+    )
+      return false
+    return edge(tick(n.start), prev.midi).dip > 0.48 && edge(tick(next.start), next.midi).dip > 0.48
+  }
+
+  // 气口后从两键之间滑进来。落点与另一次同句相同、字头本身
+  // 没唱稳且中途没有换字时，钢琴只弹落点，弓弦仍能读取滑音曲线。
+  function scoop(prev: Onset, n: Onset, next: Onset, a: number, b: number) {
+    if (!possibleScoop(prev, n, next, step)) return false
+    const key = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    if (!key || key.peak >= 0.42 || key.mean > 0.33) return false
+    const glide = keyEvidence(voiceModel, n.midi + 1, n.start, n.end)
+    const landing = keyEvidence(
+      voiceModel,
+      next.midi,
+      next.start,
+      Math.min(next.end, next.start + step),
+    )
+    if (!glide || glide.mean <= key.mean + 0.12 || !landing || landing.mean < 0.48) return false
+    let rising = 0
+    for (let i = a; i < b; i++) if (q(i) > 0.5 && Math.abs(pitch(i) - (n.midi + 1)) < 0.55) rising++
+    const join = edge(b, next.midi)
+    return rising >= 4 && join.dip > 0.48 && join.change < 0.48
+  }
+
+  // 收声时音高会向下漂，基频跟踪器又把最后一口气拉回原键。
+  // 整段持续走弱、末尾没有重新唱稳，才让原键自然收掉。
+  function fadingTurn(prev: Onset, n: Onset, next: Onset) {
+    if (
+      prev.midi !== next.midi ||
+      prev.midi - n.midi !== 1 ||
+      prev.end - prev.start < step * 1.5 ||
+      n.end - n.start > step ||
+      n.start - prev.end > 0.03 ||
+      next.start - n.end > 0.03 ||
+      next.end - next.start < step
+    )
+      return false
+    const dip = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    const back = keyEvidence(voiceModel, next.midi, next.start, next.end)
+    if (
+      !dip ||
+      !back ||
+      dip.mean > 0.5 ||
+      dip.onset > 0.65 ||
+      back.onset > 0.45 ||
+      back.mean > 0.28
+    )
+      return false
+    const join = edge(tick(n.start), n.midi)
+    if (join.dip < 0.65 || join.change > 0.35) return false
+    function energy(note: Onset) {
+      let total = 0
+      for (let j = tick(note.start); j < tick(note.end); j++) total += level(j) ** 2
+      return total / (note.end - note.start)
+    }
+    const middle = energy(n)
+    if (middle > energy(prev) * 0.78 || energy(next) > middle * 0.85) return false
+    let returned = 0
+    for (let j = tick(next.start); j < tick(next.end); j++) {
+      if (q(j) > 0.55 && Math.abs(pitch(j) - next.midi) < 0.48) returned++
+    }
+    return returned < 6
+  }
+
+  // 弱回声可以和原字一样准。只在听不到新起音、字头没有独立抬升时，
+  // 把衰减部分交给上一键。轻声再唱即使比上一字弱，也有自己的起伏。
+  function echo(prev: Onset, n: Onset, a: number, b: number) {
+    if (n.midi !== prev.midi || n.start - prev.end > 0.06 || a < 12) return false
+    const key = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    if (!key || key.onset > 0.42 || key.mean > 0.35) return false
+    const from = Math.max(tick(prev.start), a - 45)
+    if (a - from < 15 || b - a < 6) return false
+    let left = 0,
+      right = 0,
+      peak = 0,
+      head = 0
+    for (let i = from; i < a; i++) {
+      left += level(i) ** 2
+      peak = Math.max(peak, level(i))
+    }
+    for (let i = a; i < b; i++) {
+      right += level(i) ** 2
+      if (i >= a + 3) head = Math.max(head, level(i))
+    }
+    if (right / (b - a) > (0.38 * left) / (a - from)) return false
+    const e = edge(a, n.midi)
+    return e.change < 0.5 && e.dip > 0.4 && (e.dip > 0.78 || head < peak * 0.44)
+  }
+  // 气口两边常有一条跨过好几个键的滑线。检查原始基频走过的路程，
+  // 排除颤音、回转和真正停稳的短音。连续音高仍由原曲的表情曲线保存。
+  function sweep(a: number, b: number, direction: number) {
+    let last = 0,
+      distance = 0,
+      reverse = 0,
+      count = 0
+    for (let i = Math.max(0, a); i < b; i++) {
+      if (q(i) < 0.5) continue
+      const p = pitch(i)
+      if (last) {
+        const step = (p - last) * direction
+        if (step > 3) return false
+        if (step < 0) reverse -= step
+        distance += step
+      }
+      last = p
+      count++
+    }
+    return count >= 7 && distance > 2.5 && reverse < 0.85
+  }
+
+  function slide(
+    prev: Onset | undefined,
+    n: Onset,
+    next: Onset | undefined,
+    a: number,
+    b: number,
+    stable: number,
+  ) {
+    const gap = next ? next.start - n.end : Infinity
+    const key = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    if (
+      key &&
+      next &&
+      gap < 0.025 &&
+      (!prev || n.start - prev.end > 0.12) &&
+      next.midi - n.midi >= 2 &&
+      next.midi - n.midi <= 8 &&
+      key.peak < 0.32 &&
+      key.onset < 0.48 &&
+      stable >= 6 &&
+      sweep(a, b, 1)
+    ) {
+      // 气口后已经接近落点才按键。
+      return 'after'
+    }
+    if (
+      key &&
+      prev &&
+      gap > 0.18 &&
+      n.start - prev.end < 0.04 &&
+      prev.end - prev.start > step &&
+      prev.midi - n.midi >= 2 &&
+      prev.midi - n.midi <= 5 &&
+      key.peak < 0.46 &&
+      key.mean < 0.32 &&
+      level(b - 2) < 0.52 * level(a) &&
+      edge(a, n.midi).dip > 0.65 &&
+      sweep(a - 6, b, -1)
+    ) {
+      return 'before'
+    }
+    // 辅音或叠唱使跟踪器短暂下坠。若字头没有站稳，后面的元音
+    // 音高明确，中间又没第二次开口，就只在这个字上按一次。
+    if (
+      !key ||
+      !next ||
+      !prev ||
+      gap > 0.025 ||
+      key.peak >= 0.4 ||
+      key.mean >= 0.3 ||
+      next.midi <= n.midi ||
+      next.midi - n.midi > 5 ||
+      stable < 10 ||
+      next.end - next.start < step * 1.25
+    )
+      return
+    const landing = keyEvidence(
+      voiceModel,
+      next.midi,
+      next.start,
+      Math.min(next.end, next.start + step),
+    )
+    if (!landing || landing.peak < 0.6 || landing.mean < 0.42) return
+    const join = edge(b, next.midi)
+    if (join.dip < 0.48 || join.change > 0.36) return
+    if (prev.midi === n.midi && n.start - prev.end < 0.03 && key.onset < 0.34) return 'before'
+    if (prev.midi <= next.midi) return
+    if (n.start - prev.end > 0.1) return key.onset < 0.4 ? 'after' : undefined
+    const head = edge(a, n.midi)
+    const consonant = head.dip < 0.45 || (head.conf < 0.25 && head.ratio > 2)
+    if (consonant && head.change > 0.4) return 'vowel'
+  }
+
+  // 有时一句的两次换音被标在后面的回声上。只有原始基频先离开、
+  // 再回到主音，并且两处均有独立起音时，才把这两次按键移回原处。
+  function turn(n: Onset, end: number) {
+    if (n.end - n.start < step * 2.6) return
+    const a = tick(n.start),
+      b = tick(n.end)
+    const near = (i: number, k: number) => q(i) >= 0.36 && Math.abs(pitch(i) - k) < 0.52
+    const minimum = Math.max(9, Math.round(step * 45))
+    for (let i = a + minimum; i < b - minimum; i++) {
+      const key = Math.round(pitch(i))
+      const span = Math.abs(key - n.midi)
+      if (span < 2 || span > 4 || !near(i, key)) continue
+      const start = i
+      while (i < b && near(i, key)) i++
+      if (i - start < minimum || !near(start - 5, n.midi)) continue
+      const from = (start - 3) / 100
+      const moved = keyEvidence(voiceModel, key, from, i / 100)
+      if (!moved || moved.onset < 0.64 || moved.peak < 0.5) continue
+      let back = i
+      // 过渡处两条轨迹可能短暂交替，取第一个连续回稳的时刻。
+      while (
+        back < i + 12 &&
+        back + minimum <= b &&
+        !(near(back, n.midi) && near(back + 2, n.midi) && q(back) >= 0.6)
+      )
+        back++
+      if (back + minimum > b || back >= i + 12) continue
+      let held = 0
+      for (let j = back; j < back + minimum; j++) if (near(j, n.midi)) held++
+      const returned = keyEvidence(voiceModel, n.midi, back / 100, n.end)
+      if (held >= minimum * 0.7 && returned && returned.onset >= 0.48 && returned.peak > 0.43) {
+        return {
+          middle: { start: from, end: back / 100, midi: key },
+          returned: { start: back / 100, end, midi: n.midi },
+        }
+      }
+    }
+  }
+
+  return { center, crossing, echo, fadingTurn, scoop, slide, turn }
+}

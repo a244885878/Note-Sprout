@@ -1,0 +1,213 @@
+import { expect, test } from 'vitest'
+import { keyEvidence, verificationRanges } from '../../src/transcribe/keyEvidence'
+import { reviewVoice } from '../../src/transcribe/reviewVoice'
+import { upperLine } from '../../src/transcribe/upperLine'
+
+const note = (midi: number, start: number, end: number) => ({ midi, start, end })
+const frame = (time: number) => Math.round((time * 22050) / 256)
+const frames = frame(3)
+
+// 直接构造两张概率表，不使用录音、歌词或用户曲谱。
+function observations() {
+  const map = new Uint8Array(2 * 88 * frames)
+  function mark(midi: number, start: number, end: number, value: number, onset = 0) {
+    const key = midi - 21
+    for (let i = frame(start); i < frame(end); i++) map[i * 88 + key] = value
+    map[(frames + frame(start)) * 88 + key] = onset
+  }
+  return { map, mark }
+}
+
+const smooth = { dip: 0.88, change: 0.21, ratio: 1, conf: 0.97 }
+const stable = () => 1
+const boundary = () => smooth
+
+test('按整曲时间取两张概率表，越界、空窗和没有该键的时段都不提供依据', () => {
+  const { map, mark } = observations()
+  mark(21, 0, 0.15, 128, 250)
+  mark(108, 1.62, 1.76, 200, 220)
+  mark(108, 1.76, 1.95, 153, 252)
+  expect(keyEvidence(map, 21, 0, 0.1)?.onset).toBeCloseTo(250 / 255)
+  expect(keyEvidence(map, 108, 1.64, 1.9)?.onset).toBeCloseTo(220 / 255)
+  expect(keyEvidence(map, 108, 1.77, 1.91)?.mean).toBeCloseTo(153 / 255)
+  expect(keyEvidence(map, 108, 0.2, 0.6)).toBeUndefined()
+  expect(keyEvidence(map, 20, 1.63, 1.8)).toBeUndefined()
+  expect(keyEvidence(map, 109, 0, 0.2)).toBeUndefined()
+  expect(keyEvidence(map, 21, 3.2, 4)).toBeUndefined()
+  expect(keyEvidence(map, 21, 0, 0.3)).toBeUndefined()
+})
+
+test('只复核相邻音、同键和短滑音，伴奏只送前奏与足够长的空档', () => {
+  const notes = [
+    note(64, 4, 4.5),
+    note(60, 4.5, 4.65),
+    note(62, 4.65, 5.2),
+    note(66, 8, 8.4),
+    note(66, 8.4, 8.8),
+  ]
+  const ranges = verificationRanges(notes, 120, 4)
+  expect(ranges.singing).toEqual([
+    [4.5, 4.9],
+    [8, 8.4],
+    [8.4, 8.8],
+  ])
+  expect(ranges.instrumental).toEqual([
+    [0, 4],
+    [5.2, 8],
+  ])
+  expect(verificationRanges([note(60, 0, 2)], 120, 0)).toEqual({ singing: [], instrumental: [] })
+})
+
+test('同键中间唱稳的邻音需要两种模型同时支持，不能单凭伴唱改键', () => {
+  const { map, mark } = observations()
+  const review = (midi: number) =>
+    reviewVoice(map, () => midi, stable, stable, boundary, 0.25).center(60, 20, 49)
+  mark(60, 0.2, 0.49, 75)
+  expect(review(61)).toBe(60)
+  mark(61, 0.2, 0.49, 171)
+  expect(review(60)).toBe(60)
+  expect(review(61)).toBe(61)
+  expect(review(62)).toBe(60)
+})
+
+test('叠唱短暂改道要求两个声部同时有声，转音和重新咬字保留', () => {
+  const { map, mark } = observations()
+  const prev = note(60, 0, 0.3),
+    n = note(64, 0.3, 0.45),
+    next = note(60, 0.45, 0.8)
+  const review = reviewVoice(map, () => 64, stable, stable, boundary, 0.25)
+  const crossing = () => review.crossing(prev, n, next)
+  expect(verificationRanges([prev, n, next], 120, 0).singing[0]).toEqual([prev.end - 0.25, 0.7])
+  mark(60, 0, 0.3, 183, 205)
+  mark(64, 0.3, 0.45, 196, 199)
+  mark(60, 0.45, 0.8, 171, 110)
+  expect(crossing()).toBe(false)
+  mark(60, 0.3, 0.45, 182)
+  expect(crossing()).toBe(true)
+  mark(60, 0.45, 0.8, 171, 220)
+  expect(crossing()).toBe(false)
+  mark(60, 0.45, 0.8, 171, 110)
+  mark(60, 0.35, 0.38, 16)
+  expect(crossing()).toBe(false)
+})
+
+test('气口后的滑入要有连续音高和落点支持，清楚唱稳的弱起仍独立落键', () => {
+  const { map, mark } = observations()
+  const review = reviewVoice(map, () => 61, stable, stable, boundary, 0.25)
+  const check = () =>
+    review.scoop(note(57, 0, 0.2), note(60, 0.3, 0.45), note(62, 0.45, 0.88), 30, 45)
+  mark(60, 0.3, 0.45, 54, 86)
+  mark(61, 0.3, 0.45, 146, 192)
+  expect(check()).toBe(false)
+  mark(62, 0.45, 0.88, 174, 194)
+  expect(check()).toBe(true)
+  mark(60, 0.3, 0.45, 139, 182)
+  expect(check()).toBe(false)
+})
+
+test('句末轻轻下滑再失声时不反复敲邻键，回到原音且唱稳时保留', () => {
+  const { map, mark } = observations()
+  const level = (i: number) => (i < 50 ? 1 : i < 70 ? 0.65 : 0.5)
+  const check = (f: number) =>
+    reviewVoice(map, () => f, stable, level, boundary, 0.25).fadingTurn(
+      note(60, 0, 0.5),
+      note(59, 0.5, 0.7),
+      note(60, 0.7, 1.1),
+    )
+  mark(59, 0.5, 0.7, 94, 140)
+  mark(60, 0.7, 1.1, 56, 86)
+  expect(check(59)).toBe(true)
+  expect(check(60)).toBe(false)
+  mark(60, 0.7, 1.1, 56, 208)
+  expect(check(59)).toBe(false)
+})
+
+test('同一字的弱滑入落在元音主键上，两次清楚开口或独立起音保持分开', () => {
+  const { map, mark } = observations()
+  mark(58, 0.3, 0.45, 56, 110)
+  mark(60, 0.45, 0.9, 177, 205)
+  const slide = (pause = false) => {
+    const score = reviewVoice(
+      map,
+      () => 60,
+      stable,
+      stable,
+      (i) => (i === 30 || pause ? { ...smooth, dip: 0.19, change: 0.65 } : smooth),
+      0.25,
+    )
+    return score.slide(note(62, 0, 0.3), note(58, 0.3, 0.45), note(60, 0.45, 0.9), 30, 45, 32)
+  }
+  expect(slide()).toBe('vowel')
+  expect(slide(true)).toBeUndefined()
+  mark(58, 0.3, 0.45, 171, 213)
+  expect(slide()).toBeUndefined()
+})
+
+test('同键弱尾声只合并回声，清晰起音和静音后的再入保留', () => {
+  const { map, mark } = observations()
+  const review = reviewVoice(
+    map,
+    () => 60,
+    stable,
+    (i) => (i < 50 ? 0.6 : 0.2),
+    boundary,
+    0.25,
+  )
+  const prev = note(60, 0, 0.5),
+    next = note(60, 0.5, 0.8)
+  expect(review.echo(prev, next, 50, 80)).toBe(false)
+  mark(60, 0.5, 0.8, 58, 66)
+  expect(review.echo(prev, next, 50, 80)).toBe(true)
+  expect(review.echo({ ...prev, end: 0.3 }, next, 50, 80)).toBe(false)
+  mark(60, 0.5, 0.8, 58, 214)
+  expect(review.echo(prev, next, 50, 80)).toBe(false)
+})
+
+test('回声上的错位按键仅能移到原声确实离开又回到主音的两处起音', () => {
+  const { map, mark } = observations()
+  const turn = (span: number) =>
+    reviewVoice(
+      map,
+      (i) => (i >= 30 && i < 30 + span ? 62 : 60),
+      stable,
+      stable,
+      boundary,
+      0.25,
+    ).turn(note(60, 0, 0.92), 1.4)
+  mark(62, 0.26, 0.51, 180, 212)
+  expect(turn(21)).toBeUndefined()
+  mark(60, 0.52, 0.92, 155, 161)
+  expect(turn(5)).toBeUndefined()
+  expect(turn(21)).toEqual({ middle: note(62, 0.27, 0.51), returned: note(60, 0.51, 1.4) })
+})
+
+test('器乐段修正八度需要频谱支持，低声部没有再次触键时保留高声部', () => {
+  const result = (level: number, high: number, repeated = false) =>
+    upperLine(
+      8,
+      (i, detune) => {
+        const frame = new Float64Array(107)
+        if (i === 0) frame[repeated ? 70 : 69] = 1
+        if (i === 2) {
+          frame[82] = 1
+          // 低声部偏离中心频率，第二轮放宽频带才听见。
+          frame[70] = detune ? level : 0
+        }
+        if (i === 4 || i === 6) frame[76 + i / 2] = 1
+        return frame
+      },
+      undefined,
+      (i, midi) => {
+        if (i !== 2) return
+        const mean = midi === 82 ? high : 0.58
+        return { mean, peak: mean, floor: mean, onset: 0.27 }
+      },
+    )![0]!.pattern
+  const plain = result(0.6, 0.76)
+  expect(plain[2]).toBe(82)
+  const corrected = result(0.6, 0.11)
+  expect(corrected[2]).toBe(70)
+  expect(corrected.map(Boolean)).toEqual(plain.map(Boolean))
+  expect(result(0, 0.11)[2]).toBe(82)
+  expect(result(0.6, 0.11, true)[2]).toBe(82)
+})

@@ -1,13 +1,25 @@
-import bank from '../assets/FluidR3.bin?url&inline'
+import fluidBank from '../assets/FluidR3.bin?url&inline'
+import folkBank from '../assets/Folk.bin?url&inline'
 import type { Tone } from './timbres'
 
-// FluidR3 GM 3.1 (MIT)。静态站点与离线转谱工具使用同一份 PCM16，
+// FluidR3 GM 3.1 (MIT) 和民乐实录 (CC0)。静态站点与离线转谱工具共用 PCM16，
 // 每个采样按 3 字节对齐，避免在首次按键时解码整个音色库。
 type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, drift: number]
 const rate = 24000
-const start = bank.indexOf(',') + 1
-const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
-const zones = JSON.parse(atob(bank.slice(start + 8, data))) as Record<Tone, Zone[]>
+const zones = {} as Record<Tone, Zone[]>
+function openBank(bank: string, base = 0) {
+  const start = bank.indexOf(',') + 1
+  const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
+  const index = JSON.parse(atob(bank.slice(start + 8, data))) as Partial<typeof zones>
+  // 两个文件共用连续的字节地址。只合并索引，避免复制整段 Base64。
+  for (const rows of Object.values(index)) {
+    for (const zone of rows) zone[2] += base
+  }
+  Object.assign(zones, index)
+  return { bank, base, data, bytes: ((bank.length - data) * 3) / 4 }
+}
+const fluid = openBank(fluidBank)
+const folk = openBank(folkBank, fluid.bytes)
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
 type PianoSample = Pick<AudioBuffer, 'getChannelData'>
 const attackPeaks = new WeakMap<PianoSample, number>()
@@ -93,7 +105,8 @@ function decode(context: BaseAudioContext, zone: Zone) {
   const hit = buffers.get(zone)
   if (hit) return hit
   const [, , offset, frames] = zone
-  const from = data + (offset * 4) / 3
+  const { bank, data, base } = offset >= folk.base ? folk : fluid
+  const from = data + ((offset - base) * 4) / 3
   const bytes = atob(bank.slice(from, from + Math.ceil((frames * 2) / 3) * 4))
   const audio = context.createBuffer(1, frames, rate)
   const mono = audio.getChannelData(0)

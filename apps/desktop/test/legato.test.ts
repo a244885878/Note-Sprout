@@ -265,6 +265,83 @@ const pianoCurve = {
   cents: Array<number>(20).fill(0),
 }
 
+const hammerAhead = 0.013
+
+test('唱到末尾才收轻的音按原唱比例收弦，变速和半途续播不再敲键', () => {
+  const { synth, gains, nodes, rates } = instrument('piano')
+  const curve = { ...pianoCurve, levels: pianoCurve.levels.slice().fill(0.25, 12) }
+  const track = demoTrack([[0, 200, 60, 80]], [curve])
+  const release = synth.playDemo(track, 0, 1)
+  const ending = gains[4]!
+  const gain = 1 - (0.72 - 0.25) * 0.8
+  expect(ending.setValueAtTime).toHaveBeenCalledWith(1, expect.closeTo(1 - hammerAhead + 0.095, 6))
+  expect(ending.exponentialRampToValueAtTime).toHaveBeenCalledWith(
+    expect.closeTo(gain, 6),
+    expect.closeTo(1 - hammerAhead + 0.2, 6),
+  )
+  release.retime!(1.15, 0.15, 0.5)
+  expect(ending.cancelScheduledValues).toHaveBeenLastCalledWith(1.15)
+  expect(ending.setValueAtTime).toHaveBeenLastCalledWith(
+    expect.closeTo(gain ** (0.055 / 0.105), 6),
+    1.15,
+  )
+  expect(ending.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(
+    expect.closeTo(gain, 6),
+    expect.closeTo(1.25, 6),
+  )
+  expect(nodes).toHaveLength(1)
+  synth.playDemo(track, 0, 2, 0.15)
+  expect(gains[7]!.setValueAtTime).toHaveBeenLastCalledWith(
+    expect.closeTo(gain ** (0.055 / 0.105), 6),
+    2,
+  )
+  expect(nodes[1]!.start).toHaveBeenCalledWith(2, expect.closeTo(0.15 * rates[1]!.value, 6))
+})
+
+test('手弹按原唱收轻音尾但继续持键，颤音和短音不额外衰减', () => {
+  const { synth, gains, nodes, context } = instrument('piano')
+  const lift = synth.playKey(60, 80, {
+    ...pianoCurve,
+    levels: pianoCurve.levels.slice().fill(0.2, 12),
+  })
+  expect(gains[4]!.exponentialRampToValueAtTime).toHaveBeenCalledExactlyOnceWith(
+    expect.any(Number),
+    0.2,
+  )
+  context.currentTime = 0.5
+  lift()
+  expect(nodes[0]!.stop.mock.calls.at(-1)![0]).toBeGreaterThan(0.5)
+  const initial = gains.length
+  synth.playKey(61, 80, {
+    ...pianoCurve,
+    levels: pianoCurve.levels.map((_, i) => (i % 2 ? 0.2 : 1)),
+  })
+  synth.playKey(62, 80, { step: 0.01, levels: [1, 1, 0.15], cents: [0, 0, 0] })
+  expect(gains.length - initial).toBe(4)
+})
+
+test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限幅，未知响度仍按原力度', () => {
+  const gain = (backingDb?: number) => {
+    const { synth, gains, nodes } = instrument('piano')
+    const curve = { ...pianoCurve, brightness: Array<number>(20).fill(45), backingDb }
+    const track = demoTrack([[0, 200, 60, 80]], [curve])
+    synth.playDemo(track, 0, 1)
+    synth.playKey(60, 80, track[0]!.expression)
+    const demo = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+    expect(demo).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
+    expect(nodes[0]!.start).toHaveBeenCalledWith(1 - hammerAhead, 0)
+    expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
+    return demo
+  }
+  const plain = gain()
+  expect(gain(-27)).toBe(plain)
+  expect(gain(-16)).toBeGreaterThan(plain)
+  expect(gain(-16)).toBeLessThan(1.4 * plain)
+  expect(gain(-53)).toBeLessThan(plain)
+  expect(gain(-53)).toBeGreaterThan(0.8 * plain)
+  expect(gain(1)).toBe(plain)
+})
+
 test('分轨合奏只在高音量下为叠加留余量，默认音量、弹唱和自由琴键不变', () => {
   expect(performanceVolume(0, true)).toBe(0)
   expect(performanceVolume(65, true)).toBe(65)
@@ -292,7 +369,9 @@ test('转谱工具降采样后播放与跟弹仍使用同一套钢琴延音、�
   )
   synth.playDemo(track, 0, 1)
   synth.playKey(60, 80, compressed)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.2 + 0.078 + 0.38, 5))
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
+    expect.closeTo(1.2 - hammerAhead + 0.078 + 0.38, 5),
+  )
   for (const i of [2, 4])
     expect(gains[i]!.linearRampToValueAtTime.mock.calls[0]![0]).toBeCloseTo(
       timbres.piano.gain * 0.66,
@@ -304,6 +383,8 @@ test.each([
   [240, 62, 1, 0.118],
   [240, 62, 0.5, 0.236],
   [240, 64, 1, 0.192],
+  [240, 53, 1, 0.086],
+  [240, 65, 1, 0.086],
   [200, 60, 1, 0],
   [240, 60, 1, 0.04],
   [330, 60, 1, 0.13],
@@ -321,7 +402,9 @@ test.each([
   )
   synth.playDemo(track, 0, 1, 0, speed)
   expect(nodes).toHaveLength(1)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
+    expect.closeTo(1 - hammerAhead + 0.2 / speed + ring + 0.38, 5),
+  )
 })
 
 test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再敲击琴槌', () => {
@@ -336,8 +419,10 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
   context.currentTime = 0.08
   player.setSpeed(0.5)
   expect(nodes).toHaveLength(1)
-  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03, 0)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.08 + 0.15 / 0.5 + 0.38, 5))
+  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03 - hammerAhead, 0)
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
+    expect.closeTo(0.08 - hammerAhead + 0.15 / 0.5 + 0.38, 5),
+  )
   context.currentTime = 0.18
   player.pause()
   context.currentTime = 1
@@ -348,25 +433,34 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
     expect.closeTo(timbres.piano.gain * 0.66),
     expect.closeTo(1.01, 5),
   )
-  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.1 / 0.5 + 0.38, 5))
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(
+    expect.closeTo(1 - hammerAhead + 0.1 / 0.5 + 0.38, 5),
+  )
   player.stop()
 })
 
 test.each([
-  [60, 1, 0.038],
-  [60, 2, 0.02],
-  [62, 1, 0.012],
-])('人声钢琴同键抬指先于邻键连奏，快弹仍保留短音主体，MIDI %i，%s 倍速', (midi, speed, lift) => {
+  [60, 1, 0.038, 0.1],
+  [60, 2, 0.02, 0.1],
+  [60, 1, 0.007, 1],
+  [62, 1, 0.009, 1],
+  [62, 1, 0.026, 0.1],
+  [53, 1, 0.019, 1],
+  [53, 1, 0.03, 0.1],
+])('人声钢琴按换字间的收声、音程和速度抬指，MIDI %i，%s 倍速', (midi, speed, lift, entry) => {
   const { synth, gains } = instrument('piano')
   const track = demoTrack(
     [
       [0, 200, 60, 80],
       [200, 400, midi, 80],
     ],
-    [pianoCurve, pianoCurve],
+    [pianoCurve, { ...pianoCurve, levels: Array<number>(20).fill(entry) }],
   )
   synth.playDemo(track, 0, 1, 0, speed)
-  expect(gains[2]!.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(1 + 0.2 / speed - lift, 5)
+  expect(gains[2]!.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(
+    1 - hammerAhead + 0.2 / speed - lift,
+    5,
+  )
 })
 
 test('同键再击、级进和协和换指的旧弦依次放长，遇到长休止只留下渐弱的余音', () => {
