@@ -1,4 +1,4 @@
-import { renewedTone, semitoneSteps } from './instrumentLegato'
+import { bowChange, renewedTone, semitoneSteps } from './instrumentLegato'
 import { analysisRate, type Onset } from './pitch'
 import { pulse } from './pulse'
 import { restruck } from './restrike'
@@ -166,6 +166,35 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
       const peak = read(best, k) > 0.42
       const boundary = peak ? best : a
       let first = Math.max(0, boundary + (flexible ? -2 : peak ? 1 : 0))
+      if (flexible && b - a >= 10) {
+        const tail = notes.at(-1),
+          prev = notes.at(-2)
+        if (
+          tail &&
+          prev &&
+          tail.midi !== k + 21 &&
+          prev.midi === tail.midi &&
+          tail.start === prev.end &&
+          tail.end - tail.start < 0.16 &&
+          a * hop - tail.end < 0.02
+        ) {
+          const joint = bowChange(
+            tail.midi,
+            k + 21,
+            Math.round(tail.start / hop),
+            first,
+            a,
+            hop,
+            read,
+            detected,
+          )
+          if (joint !== undefined && joint * hop - prev.start >= 0.04) {
+            first = joint
+            prev.end = tail.end
+            notes.pop()
+          }
+        }
+      }
       const put = (last: number) => {
         if (last - first < 5) return
         const start = first * hop,

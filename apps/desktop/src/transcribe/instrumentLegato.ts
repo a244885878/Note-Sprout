@@ -52,3 +52,35 @@ export function semitoneSteps(notes: Onset[], hop: number, read: Attack, detecte
     return stable >= 4
   }
 }
+
+// 短同音贴着下一键时，两键的起音峰可能来自同一次换弓或换气。
+// 新音需先站稳，再看旧键的重击时刻是否已经向新键转移。
+export function bowChange(
+  oldKey: number,
+  key: number,
+  repeat: number,
+  onset: number,
+  boundary: number,
+  hop: number,
+  read: Attack,
+  detected: Float32Array,
+) {
+  const pitch = (t: number) => {
+    const j = 2 * Math.round((t * hop) / 0.016)
+    return detected[j + 1]! > 0.5 ? detected[j]! : NaN
+  }
+  let stable = 0
+  for (let i = boundary; i < boundary + 10; i++) if (Math.abs(pitch(i) - key) < 0.7) stable++
+  if (stable < 5) return
+  const direction = Math.sign(key - oldKey)
+  let moving = 0,
+    attack = 0
+  for (let t = repeat - 1; t <= repeat + 2; t++) {
+    const distance = (pitch(t) - oldKey) * direction
+    if (distance > 0.6 && distance < Math.abs(key - oldKey) + 0.4) moving++
+    attack = Math.max(attack, read(t, key - 21))
+  }
+  if (moving >= 3 && attack >= 0.55) return Math.min(onset, repeat)
+  // 旧音仍清晰，但提前搜索的峰挤掉了新键。退回实际转音附近再交接。
+  if (onset - repeat < 4) return Math.max(onset, boundary - 2)
+}

@@ -8,7 +8,7 @@ import {
   instrumentalTempo,
   excludeBackingJumps,
 } from '../../src/transcribe/principal'
-import { renewedTone, semitoneSteps } from '../../src/transcribe/instrumentLegato'
+import { bowChange, renewedTone, semitoneSteps } from '../../src/transcribe/instrumentLegato'
 import { instrumentalScore } from '../../src/transcribe/vocalScore'
 
 test('器乐主奏两句间的弱低音留给伴奏，保留同声像跳进、真实低声部和独奏', () => {
@@ -87,6 +87,24 @@ test('只有前后音高稳定且音量出现明显凹口，才把连奏拆为�
   }
   pitch.fill(0, 22)
   expect(change()).toBe(false)
+})
+
+test('换弓起音撞上上一键的尾音时，保留随后站稳的换键', () => {
+  const hop = 256 / 22050
+  const pitch = Float32Array.from({ length: 96 }, (_, i) => (i % 2 ? 0.9 : i < 38 ? 62 : 60))
+  const key = (onset: number, strength = 0.75) =>
+    bowChange(62, 60, 18, onset, 26, hop, (t, k) => (t === 18 && k === 39 ? strength : 0), pitch)
+  // 旧键仍在响，过早的峰值不能让下一键倒退到旧键起点之前。
+  expect(key(16)).toBe(24)
+  expect(key(24)).toBeUndefined()
+  // 两个峰近乎同时、基频也已向下移动，才由新键接管。
+  for (let i = 22; i < 38; i += 2) pitch[i] = 61
+  expect(key(24)).toBe(18)
+  expect(key(24, 0.2)).toBeUndefined()
+  for (let i = 22; i < 38; i += 2) pitch[i] = 63
+  expect(key(24)).toBeUndefined()
+  pitch.fill(0, 38)
+  expect(key(16)).toBeUndefined()
 })
 
 test('有两个独立起音的常用半音不被当成滑音抹掉', () => {
@@ -264,7 +282,7 @@ test('器乐主奏保留起止毫秒与力度，进出转谱工具不触发人�
     backing: true,
   }
   const song = buildSong(data)
-  expect(sheet.instrumentalAnalysis).toBe('lead-1')
+  expect(sheet.instrumentalAnalysis).toBe('lead-2')
   expect(song.legacyVoice).toBe(false)
   expect(song.legacyInstrumental).toBe(false)
   const previous = { ...data, sheet: { ...sheet, instrumentalAnalysis: undefined } }
