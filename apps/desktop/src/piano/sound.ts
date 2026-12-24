@@ -125,10 +125,11 @@ export function createSynth(tone: Tone) {
       if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
       else pianoRoom ??= phraseRoom(context, master, 'pedal')
       const cutoff = pianoLead
-        ? 800 + 3950 * (velocity / 110) ** 2.23 * (1 - 0.42 * touch) + 90 * presence
+        ? 1150 + 6000 * (velocity / 110) ** 2.05 * (1 - 0.34 * touch) + 90 * presence
         : 510 + 3400 * (velocity / 110) ** 2
       // 弹唱前奏有轻触的高音，给实际基频留余量，收掉过亮的槌击泛音。
       const floor = pianoLead ? unit * 3 : frequency(midi) * 1.16
+      if (pianoLead) body.Q.value = -5.5
       body.frequency.value = Math.min(body.frequency.value, Math.max(floor, cutoff))
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
@@ -144,7 +145,7 @@ export function createSynth(tone: Tone) {
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const onset = pianoLead ? 0.006 + 0.01 * touch : withPedal ? 0.009 : attack
+    const onset = pianoLead ? 0.002 + 0.004 * touch : withPedal ? 0.009 : attack
     const rise = Math.min(elapsed ? 0.01 : onset, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
@@ -190,11 +191,12 @@ export function createSynth(tone: Tone) {
       // 抵消造成忽强忽弱。快弹时缩短抬指时间，保持每个短音的音身。
       const leap = pianoNote?.leap && pianoNote.gap < 0.18
       const link = pianoNote?.link ?? 0
-      const liftTime = pianoNote?.repeat
-        ? Math.min(0.038 - 0.031 * link, remaining * 0.2)
+      const repeat = pianoNote?.repeat && pianoNote.gap < 0.18
+      const liftTime = repeat
+        ? Math.min(0.022 - 0.01 * link, remaining * 0.2)
         : leap
-          ? Math.min(0.03 - 0.011 * link, remaining * 0.18)
-          : Math.min(0.026 - 0.017 * link, remaining * 0.18)
+          ? Math.min(0.021 - 0.007 * link, remaining * 0.18)
+          : Math.min(0.014 - 0.01 * link, remaining * 0.18)
       const damp =
         pianoNote && pianoNote.gap < 0.32
           ? Math.max(start + rise, at, end - Math.min(ring, pianoNote.overlap / rate) - liftTime)
@@ -210,10 +212,14 @@ export function createSynth(tone: Tone) {
         // 收掉上一根弦，级进快收，协和音可以托住下一键的起音。
         const breath = Math.max(0, Math.min(1, (pianoNote.gap - 0.18) / 0.15))
         const shared = Math.min(1, Math.min(ring, pianoNote.overlap / rate) / 0.19) ** 2
-        const body = leap ? 0.105 : 0.18 + 0.04 * link + 0.42 * breath + 0.24 * shared
+        const body = leap
+          ? 0.105
+          : repeat
+            ? 0.21 + 0.025 * link
+            : 0.2 + 0.05 * link + 0.42 * breath + 0.24 * shared
         envelope.gain.exponentialRampToValueAtTime(
           level * body,
-          damp + (leap ? 0.042 : 0.053 + shared * 0.061),
+          damp + (leap ? 0.042 : repeat ? 0.045 : 0.052 + shared * 0.061),
         )
         envelope.gain.exponentialRampToValueAtTime(
           level * (leap ? 0.036 : 0.085),
@@ -258,7 +264,8 @@ export function createSynth(tone: Tone) {
       pianoLead && curve ? Math.min(1, Math.max(0, (Math.abs(curve.cents[0] ?? 0) - 50) / 95)) : 0
     const hammerLevel =
       phrased && !elapsed && source.buffer
-        ? hammerGain(source.buffer) * 10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
+        ? hammerGain(source.buffer, pianoLead) *
+          10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1

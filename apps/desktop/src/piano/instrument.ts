@@ -24,7 +24,7 @@ const fluid = openBank(fluidBank)
 const folk = openBank(folkBank, fluid.bytes)
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
 type PianoSample = Pick<AudioBuffer, 'getChannelData'>
-const attackPeaks = new WeakMap<PianoSample, number>()
+const attacks = new WeakMap<PianoSample, { chord: number; lead: number }>()
 const leadLevels = new WeakMap<PianoSample, number>()
 const sustainLevels = new WeakMap<PianoSample, number>()
 export const hammerHold = 0.058
@@ -32,15 +32,29 @@ export const hammerEnd = 0.135
 
 // 不同音区的钢琴录音已按平均响度归一，但锤击相对音身的峰值仍可相差一倍。
 // 仅测量采样开头，每个分区只读一次，不能直接裁剪波形。
-export function hammerGain(buffer: PianoSample) {
-  const saved = attackPeaks.get(buffer)
-  if (saved !== undefined) return saved
-  const samples = buffer.getChannelData(0).subarray(0, rate * 0.1)
+export function hammerGain(buffer: PianoSample, melody = false) {
+  const part = melody ? 'lead' : 'chord'
+  const saved = attacks.get(buffer)
+  if (saved) return saved[part]
+  const samples = buffer.getChannelData(0)
   let peak = 0
-  for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
-  const gain = Math.min(1, 0.4 / Math.max(0.001, peak))
-  attackPeaks.set(buffer, gain)
-  return gain
+  for (const sample of samples.subarray(0, rate * 0.1)) peak = Math.max(peak, Math.abs(sample))
+  const chord = Math.min(1, 0.4 / Math.max(0.001, peak))
+  // 单旋律只按波峰削槌头，会把自然衰减的中音弦压成先弱后强。
+  // 对比起音和音身的有效值，放开平稳的槌头，尖短的高音保留原有保护。
+  let lead = chord
+  if (chord < 1 && samples.length >= rate * 0.16) {
+    let head = 0
+    let body = 0
+    for (let i = 0; i < rate * 0.06; i++) {
+      head += samples[i]! ** 2
+      body += samples[i + rate * 0.1]! ** 2
+    }
+    const limit = 1.35 * Math.sqrt(body / Math.max(1e-6, head))
+    lead = Math.max(chord, Math.min(1, 0.58 / peak, limit))
+  }
+  attacks.set(buffer, { chord, lead })
+  return melody ? lead : chord
 }
 
 // 不同分区的琴槌峰值相近时，听到的音身仍有轻重差别。按实际琴槌包络
@@ -52,14 +66,14 @@ export function leadGain(buffer: PianoSample) {
   const from = 0.02 * rate,
     to = 0.14 * rate
   if (samples.length < to) return 1
-  const hammer = hammerGain(buffer)
+  const hammer = hammerGain(buffer, true)
   let energy = 0
   for (let i = from; i < to; i++) {
     const fade = Math.max(0, Math.min(1, (i / rate - hammerHold) / (hammerEnd - hammerHold)))
     energy += (samples[i]! * (hammer + (1 - hammer) * fade)) ** 2
   }
   const rms = Math.sqrt(energy / (to - from))
-  const gain = rms > 0.01 ? Math.max(0.86, Math.min(1.12, 0.136 / rms)) : 1
+  const gain = rms > 0.01 ? Math.max(0.86, Math.min(1.12, 0.132 / rms)) : 1
   leadLevels.set(buffer, gain)
   return gain
 }

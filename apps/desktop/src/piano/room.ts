@@ -12,7 +12,7 @@ export function phraseRoom(
   const lead = mode === 'lead'
   const length = mode === 'key' ? 0.16 : 0.84
   const decay = lead ? 6 : mode === 'pedal' ? 8 : 38
-  const wet = lead ? 0.11 : mode === 'pedal' ? 0.16 : 0.115
+  const wet = lead ? 0.19 : mode === 'pedal' ? 0.16 : 0.115
   const response = context.createBuffer(
     2,
     Math.ceil(context.sampleRate * length),

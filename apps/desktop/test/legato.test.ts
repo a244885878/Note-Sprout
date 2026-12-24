@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { sustainGain, zoneFor } from '../src/piano/instrument'
+import { hammerGain, leadGain, sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
 import { compileScore } from '../src/library/score'
@@ -74,6 +74,25 @@ function instrument(tone: Tone) {
   return { nodes, gains, context, rates, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
+
+test('相同波峰下保留自然衰减的琴槌，高音尖峰和弹唱和弦仍各自限幅', () => {
+  function sample(attack: number) {
+    const pcm = new Float32Array(4800).fill(0.14)
+    pcm.fill(attack, 0, 1440)
+    pcm[720] = 0.55
+    return { getChannelData: () => pcm }
+  }
+  const warm = sample(0.17)
+  const sharp = sample(0.38)
+  expect(hammerGain(warm)).toBeCloseTo(0.4 / 0.55)
+  expect(hammerGain(warm, true)).toBe(1)
+  expect(hammerGain(sharp, true)).toBeCloseTo(0.4 / 0.55)
+  expect(hammerGain(sharp)).toBe(hammerGain(warm))
+  expect(leadGain(warm)).toBeLessThan(1)
+  expect(hammerGain(warm)).toBeCloseTo(0.4 / 0.55)
+  const tiny = { getChannelData: () => new Float32Array([0.8, 0]) }
+  expect(hammerGain(tiny, true)).toBeCloseTo(0.5)
+})
 
 test('只托住衰减过快的钢琴采样，保留自然回落且限制补偿幅度', () => {
   function sample(tail: number) {
@@ -440,13 +459,13 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
 })
 
 test.each([
-  [60, 1, 0.038, 0.1],
+  [60, 1, 0.022, 0.1],
   [60, 2, 0.02, 0.1],
-  [60, 1, 0.007, 1],
-  [62, 1, 0.009, 1],
-  [62, 1, 0.026, 0.1],
-  [53, 1, 0.019, 1],
-  [53, 1, 0.03, 0.1],
+  [60, 1, 0.012, 1],
+  [62, 1, 0.004, 1],
+  [62, 1, 0.014, 0.1],
+  [53, 1, 0.014, 1],
+  [53, 1, 0.021, 0.1],
 ])('人声钢琴按换字间的收声、音程和速度抬指，MIDI %i，%s 倍速', (midi, speed, lift, entry) => {
   const { synth, gains } = instrument('piano')
   const track = demoTrack(
@@ -480,6 +499,8 @@ test('同键再击、级进和协和换指的旧弦依次放长，遇到长休�
   const neighbor = fade(62, 200)
   const third = fade(64, 200)
   const rest = fade(62, 730)
+  // 同键相隔一口气时不应再用短促的制音包络。
+  expect(fade(60, 730)).toEqual(rest)
   expect(same[0]![0]).toBeLessThan(neighbor[0]![0])
   expect(neighbor[0]![0]).toBeLessThan(third[0]![0])
   expect(neighbor[0]![1]).toBeLessThan(third[0]![1])
