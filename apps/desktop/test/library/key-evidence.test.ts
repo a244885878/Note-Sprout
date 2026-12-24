@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
-import { keyEvidence, verificationRanges } from '../../src/transcribe/keyEvidence'
+import { innerAttacks, keyEvidence, verificationRanges } from '../../src/transcribe/keyEvidence'
+import { alignEntries } from '../../src/transcribe/entries'
 import { reviewVoice } from '../../src/transcribe/reviewVoice'
+import { joinRepeatedTakes } from '../../src/transcribe/repeatedTake'
 import { upperLine } from '../../src/transcribe/upperLine'
 
 const note = (midi: number, start: number, end: number) => ({ midi, start, end })
@@ -21,6 +23,176 @@ function observations() {
 const smooth = { dip: 0.88, change: 0.21, ratio: 1, conf: 0.97 }
 const stable = () => 1
 const boundary = () => smooth
+
+test('用持续主音接住同时开口的短和声，独立再起和隔开的两个音不合并', () => {
+  const { map, mark } = observations()
+  const high = note(65, 0.2, 0.32)
+  const main = note(61, 0.32, 0.8)
+  const pitch = new Float32Array(100).fill(61)
+  const run = (next = main) =>
+    alignEntries(
+      [high, next],
+      0.2,
+      map,
+      (i) => (i < 32 ? 65 : 61),
+      stable,
+      pitch,
+      new Float32Array(0),
+      stable,
+    )
+  const range = verificationRanges([high, main], 120, 0).singing[0]!
+  expect(range[0]).toBe(0.2)
+  expect(range[1]).toBeCloseTo(0.68)
+  mark(65, 0.2, 0.32, 148, 204)
+  mark(61, 0.32, 0.8, 190, 61)
+  expect(run()).toEqual([high, main])
+  mark(61, 0.2, 0.32, 169, 218)
+  pitch.fill(65, 20, 32)
+  expect(run()).toEqual([note(61, 0.2, 0.8)])
+  expect(pitch[22]).toBe(0)
+  expect(pitch[32]).toBe(61)
+  expect(run({ ...main, start: 0.5 })).toHaveLength(2)
+  mark(61, 0.32, 0.8, 190, 203)
+  expect(run()).toEqual([high, main])
+})
+
+test('滑过的弱低音只有在后面确有两次发声时才允许重新分配两次按键', () => {
+  const { map, mark } = observations()
+  const pair = [note(50, 0.1, 0.28), note(54, 0.28, 0.55), note(56, 0.64, 0.83)]
+  const check = (low = false) =>
+    alignEntries(
+      pair,
+      0.22,
+      map,
+      (i) => (i < 28 ? (low ? 50 : 47) : i < 46 ? 54 : 56),
+      stable,
+      new Float32Array(100),
+      new Float32Array(0),
+      stable,
+    )
+  mark(50, 0.1, 0.28, 35, 55)
+  mark(54, 0.28, 0.46, 178, 203)
+  mark(56, 0.28, 0.44, 23)
+  mark(56, 0.44, 0.55, 181, 83)
+  expect(check()).toEqual(pair)
+  mark(56, 0.44, 0.55, 181, 221)
+  expect(check()).toEqual([note(54, 0.24, 0.44), note(56, 0.44, 0.55), pair[2]])
+  expect(check(true)).toEqual(pair)
+  mark(50, 0.1, 0.28, 187, 222)
+  expect(check()).toEqual(pair)
+})
+
+test('调外滑入要有连续基频、独立起音与调内落点的共同证据，稳定变化音照常弹奏', () => {
+  const { map, mark } = observations()
+  const input = [note(66, 0.1, 0.36)]
+  const testKey = (start: number, scale: (key: number) => number = (k) => (k === 67 ? 0.45 : 0)) =>
+    alignEntries(
+      input,
+      0.23,
+      map,
+      (i) => (i < start ? 66 : 67),
+      stable,
+      new Float32Array(40),
+      new Float32Array(0),
+      scale,
+    )
+  mark(66, 0.1, 0.36, 140, 157)
+  expect(testKey(18)).toEqual(input)
+  mark(67, 0.18, 0.36, 182, 201)
+  expect(testKey(18)).toEqual([note(67, 0.1, 0.36)])
+  expect(testKey(25)).toEqual(input)
+  expect(testKey(18, () => 0)).toEqual(input)
+  expect(testKey(18, stable)).toEqual(input)
+})
+
+test('同键连唱只取中间的新起音峰，响度的波动和模型边界不能凭空增加按键', () => {
+  const { map, mark } = observations()
+  const n = note(60, 0.2, 0.68)
+  mark(60, 0.2, 0.68, 183, 220)
+  mark(60, 0.44, 0.67, 196, 205)
+  mark(60, 0.67, 0.68, 121, 209)
+  expect(innerAttacks(map, n, 0.14)).toEqual([44])
+  expect(innerAttacks(map, note(60, 3.2, 3.7), 0.14)).toEqual([])
+  expect(verificationRanges([n], 120, 0, stable).singing).toEqual([[0.2, 0.68]])
+  const flat = new Float32Array(8000).fill(0.02)
+  flat.fill(0.12, 3520)
+  expect(
+    alignEntries([n], 0.25, map, () => 60, stable, new Float32Array(100), flat, stable),
+  ).toEqual([n])
+  // 用两段频谱不同的测试数据表示连续开口。换字后仍要保留原来的结束位置。
+  const change = repeatedInput().subarray(0, 8000)
+  for (let i = 1; i < 3520; i++) change[i] = change[i - 1]! * 0.96 + change[i]! * 0.04
+  const split = alignEntries(
+    [n],
+    0.25,
+    map,
+    () => 60,
+    stable,
+    new Float32Array(100),
+    change,
+    stable,
+  )
+  expect(split).toHaveLength(2)
+  expect(split[0]!.start).toBe(n.start)
+  expect(split[1]!.start).toBe(split[0]!.end)
+  expect(split[1]!.end).toBe(n.end)
+})
+
+// 只用确定性的无调性测试数据。两段相隔两小节，第二段有两个采样的偏移。
+function repeatedInput() {
+  const pcm = new Float32Array(3 * 8000)
+  let state = 7
+  for (let j = 1; j < 8000; j++) {
+    state = (state * 16807) % 2147483647
+    pcm[j] = state / 2147483647 - 0.5
+    pcm[j + 16002] = pcm[j]! * 0.7
+  }
+  return pcm
+}
+
+test('叠唱只在本次字头持续含有上声部且同一录音对齐时收回低声部的误击', () => {
+  const { map, mark } = observations()
+  const pcm = repeatedInput()
+  const input = [
+    note(65, 0.26, 0.56),
+    note(58, 2.1, 2.29),
+    note(58, 2.29, 2.4),
+    note(65, 2.4, 2.56),
+  ]
+  const join = (key = 46) => joinRepeatedTakes(input, 0.125, pcm, map, () => key, stable)
+  mark(58, 2.29, 2.4, 78, 193)
+  mark(65, 2.4, 2.56, 165, 136)
+  expect(join()).toEqual(input)
+  mark(65, 2.26, 2.4, 147)
+  expect(join()).toEqual([input[0], note(58, 2.1, 2.26), note(65, 2.26, 2.56)])
+  expect(input[1]!.end).toBe(2.29)
+  expect(join(58)).toEqual(input)
+  mark(65, 2.3, 2.32, 23)
+  expect(join()).toEqual(input)
+  mark(65, 2.3, 2.32, 147)
+  pcm.fill(0, 2.29 * 8000, 2.4 * 8000)
+  expect(join()).toEqual(input)
+})
+
+test('只有同一录音中的弱滑入和衰减尾音合回单键，清晰的再次起音保留', () => {
+  const { map, mark } = observations()
+  const pcm = repeatedInput()
+  const ref = note(62, 0.2, 0.45)
+  const pickup = [ref, note(60, 2.2, 2.31), note(62, 2.31, 2.45)]
+  const ending = [ref, note(62, 2.2, 2.34), note(62, 2.34, 2.45)]
+  const join = (n: typeof pickup) => joinRepeatedTakes(n, 0.125, pcm, map, () => 0, stable)
+  mark(60, 2.2, 2.31, 32)
+  mark(62, 2.31, 2.45, 145)
+  expect(join(pickup)).toEqual([ref, note(62, 2.2, 2.45)])
+  expect(join(pickup.slice(1))).toEqual(pickup.slice(1))
+  mark(60, 2.2, 2.31, 158)
+  expect(join(pickup)).toEqual(pickup)
+  mark(62, 2.2, 2.34, 184)
+  mark(62, 2.34, 2.45, 59, 25)
+  expect(join(ending)).toEqual([ref, note(62, 2.2, 2.45)])
+  mark(62, 2.34, 2.45, 59, 183)
+  expect(join(ending)).toEqual(ending)
+})
 
 test('按整曲时间取两张概率表，越界、空窗和没有该键的时段都不提供依据', () => {
   const { map, mark } = observations()

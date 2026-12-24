@@ -1,5 +1,6 @@
-import { keyEvidence, possibleCrossing, possibleScoop } from './keyEvidence'
+import { keyEvidence, possibleCrossing, possibleGlide, possibleScoop } from './keyEvidence'
 import type { Onset } from './pitch'
+import { glideColor } from './vowel'
 
 type Boundary = (
   t: number,
@@ -95,6 +96,40 @@ export function reviewVoice(
     for (let i = a; i < b; i++) if (q(i) > 0.5 && Math.abs(pitch(i) - (n.midi + 1)) < 0.55) rising++
     const join = edge(b, next.midi)
     return rising >= 4 && join.dip > 0.48 && join.change < 0.48
+  }
+
+  // 同一字的短滑入。低音若已唱稳、元音发生变化或音高阶跃，
+  // 保留两键。确认滑入后仍由原始连续曲线驱动弓弦与管乐。
+  function glide(n: Onset, next: Onset, pcm: Float32Array) {
+    if (!possibleGlide(n, next, step)) return false
+    const start = tick(n.start),
+      at = tick(next.start)
+    const initial = keyEvidence(voiceModel, n.midi, n.start, n.end)
+    const landing = keyEvidence(
+      voiceModel,
+      next.midi,
+      next.start,
+      Math.min(next.end, next.start + 0.24),
+    )
+    if (!initial || !landing || landing.mean < Math.max(0.52, initial.mean + 0.09)) return false
+    let run = 0
+    for (let i = start; i < at; i++) {
+      if (q(i) > 0.6 && Math.abs(pitch(i) - n.midi) < 0.39) {
+        if (++run >= 10) return false
+      } else run = 0
+    }
+    let held = 0
+    for (let i = at; i < Math.min(at + 24, tick(next.end)); i++) {
+      if (q(i) > 0.55 && Math.abs(pitch(i) - next.midi) < 0.49) held++
+    }
+    if (held < 12 || edge(at, next.midi).dip < 0.62) return false
+    let moving = 0
+    for (let j = at - 4; j <= at + 4; j++) {
+      const delta = pitch(j) - pitch(j - 1)
+      if (q(j) < 0.6 || delta > 0.86 || delta < -0.28) return false
+      if (delta > 0.14) moving++
+    }
+    return moving >= 3 && glideColor(pcm, at, pitch) < 0.3
   }
 
   // 收声时音高会向下漂，基频跟踪器又把最后一口气拉回原键。
@@ -295,5 +330,5 @@ export function reviewVoice(
     }
   }
 
-  return { center, crossing, echo, fadingTurn, scoop, slide, turn }
+  return { center, crossing, echo, fadingTurn, glide, scoop, slide, turn }
 }

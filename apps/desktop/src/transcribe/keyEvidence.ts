@@ -26,9 +26,59 @@ export function possibleScoop(prev: Onset, n: Onset, next: Onset, step: number) 
   )
 }
 
-// 同音、相邻半音和疑似滑音的短音需要交叉核对。伴奏仅检查器乐段，
+export function possibleGlide(n: Onset, next: Onset, step: number) {
+  const span = next.start - n.start
+  return (
+    next.start - n.end < 0.025 &&
+    next.midi > n.midi &&
+    next.midi - n.midi <= 2 &&
+    span >= 0.075 &&
+    span <= Math.min(0.205, step) &&
+    next.end - next.start >= Math.max(0.2, span * 1.5)
+  )
+}
+
+// 短音跳进长音时，两个声部可能同时开口，也可能是字头先滑过了低音。
+export function possibleDisplacement(n: Onset, next: Onset, step: number) {
+  const leap = Math.abs(next.midi - n.midi)
+  return (
+    leap >= 3 &&
+    leap <= 8 &&
+    next.start - n.end <= 0.045 &&
+    n.end - n.start <= Math.min(step + 0.01, 0.225) &&
+    next.end - next.start >= 0.19
+  )
+}
+
+export function linkedSpan(n: Onset, step: number) {
+  const duration = n.end - n.start
+  return duration >= Math.max(0.31, step * 1.6) && duration <= Math.min(0.95, 4 * step)
+}
+
+// 原始起音峰只作候选。略过键首和尾部，不能把同一次起音的余波重算一次。
+export function innerAttacks(map: Uint8Array, n: Onset, margin: number) {
+  const offset = map.length / 2
+  const a = Math.max(3, frame(n.start + margin))
+  const b = Math.min(offset / keys - 3, frame(n.end - margin))
+  const peaks: number[] = []
+  const value = (i: number) => map[offset + i * keys + n.midi - 21]!
+  for (let i = a; i <= b; i++) {
+    const peak = value(i)
+    if (peak < 158 || peak < value(i - 1) || peak <= value(i + 1)) continue
+    if (peak - Math.max(value(i - 3), value(i + 3)) < 32) continue
+    peaks.push(Math.round((i * 25600) / 22050))
+  }
+  return peaks
+}
+
+// 同音、连唱、邻近半音和疑似滑音的短音需要交叉核对。伴奏仅检查器乐段，
 // 没有候选的窗口不做推理，尤其不能让漫长的前奏拖慢人声处理。
-export function verificationRanges(notes: Onset[], bpm: number, opening: number) {
+export function verificationRanges(
+  notes: Onset[],
+  bpm: number,
+  opening: number,
+  scale?: (key: number) => number,
+) {
   const singing: Span[] = []
   const instrumental: Span[] = opening ? [[0, opening]] : []
   const step = 30 / bpm
@@ -47,15 +97,29 @@ export function verificationRanges(notes: Onset[], bpm: number, opening: number)
       n.end - n.start <= step
     if (prev && next && possibleCrossing(prev, n, next, step))
       singing.push([Math.max(prev.start, prev.end - step), Math.min(next.end, next.start + step)])
-    const scoop = prev && next && possibleScoop(prev, n, next, step)
+    const scoop =
+      next && (possibleGlide(n, next, step) || (prev && possibleScoop(prev, n, next, step)))
+    const displaced = next && possibleDisplacement(n, next, step)
+    const sung =
+      scale &&
+      (linkedSpan(n, step) ||
+        (!scale(n.midi) &&
+          n.end - n.start <= 0.5 &&
+          Math.max(scale(n.midi - 1), scale(n.midi + 1)) >= 0.4))
     if (
       (gap < 0.12 && near(prev)) ||
       (rest < 0.12 && near(next)) ||
       pickup ||
       scoop ||
+      displaced ||
+      sung ||
       ((gap > 0.1 || rest > 0.1) && n.end - n.start <= step + 0.02)
     ) {
-      singing.push([n.start, pickup || scoop ? Math.min(next.end, next.start + step) : n.end])
+      const span = displaced ? 0.36 : step
+      singing.push([
+        n.start,
+        pickup || scoop || displaced ? Math.min(next.end, next.start + span) : n.end,
+      ])
     }
     if (prev && gap >= step * 8 && n.start > opening) instrumental.push([prev.end, n.start])
   }

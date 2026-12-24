@@ -5,6 +5,7 @@ import { estimateTempo } from './tempo'
 import { preludeBars } from './intro'
 import { verificationRanges, type Span } from './keyEvidence'
 import { analysisVersion } from './version'
+import { tonalPrior } from './harmony'
 
 type Input = Stems & {
   detector: string
@@ -100,7 +101,12 @@ globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
     if (result && take.line.length) {
       const step = 30 / take.bpm
       const opening = preludeBars(data.voice, take.line, step) * step * 8
-      const { singing, instrumental } = verificationRanges(take.line, take.bpm, opening)
+      const { singing, instrumental } = verificationRanges(
+        take.line,
+        take.bpm,
+        opening,
+        tonalPrior(take.line),
+      )
       if (singing.length || instrumental.length) {
         const maps = await optional(
           () =>

@@ -1,0 +1,151 @@
+import { innerAttacks, keyEvidence, linkedSpan, possibleDisplacement } from './keyEvidence'
+import type { Onset } from './pitch'
+import { glideColor, vowelBoundary } from './vowel'
+
+const tick = (seconds: number) => Math.round(seconds * 100)
+
+// 换键的位置必须由本次录音支持。连续基频容易在和声之间切换，
+// 同时还会把滑入的最低点当成一个音，挤掉元音末尾真正的短音。
+export function alignEntries(
+  notes: Onset[],
+  step: number,
+  map: Uint8Array,
+  raw: (i: number) => number,
+  confidence: (i: number) => number,
+  pitch: Float32Array,
+  pcm: Float32Array,
+  scale: (key: number) => number,
+) {
+  const near = (i: number, key: number) => confidence(i) > 0.55 && Math.abs(raw(i) - key) < 0.55
+  function count(a: number, b: number, key: number) {
+    let frames = 0
+    for (let i = a; i < b; i++) if (near(i, key)) frames++
+    return frames
+  }
+
+  // 滑音落点可能比整段中值高或低半音。只有调性明确、目标音在
+  // 原声中达到过、两套分析都能确认时才改键，保护唱稳的变化音。
+  function landing(n: Onset) {
+    if (scale(n.midi) || n.end - n.start > 0.5) return n
+    const current = keyEvidence(map, n.midi, n.start, n.end)
+    if (!current) return n
+    const a = tick(n.start),
+      b = tick(n.end)
+    let run = 0
+    for (let i = a; i < b; i++) {
+      if (confidence(i) > 0.65 && Math.abs(raw(i) - n.midi) < 0.36) {
+        if (++run >= 11) return n
+      } else run = 0
+    }
+    for (const key of [n.midi - 1, n.midi + 1]) {
+      if (scale(key) < 0.4) continue
+      for (let i = a; i <= b - 7; i++) {
+        if (count(i, i + 7, key) < 5) continue
+        const target = keyEvidence(map, key, i / 100, (i + 7) / 100)
+        if (
+          target &&
+          target.mean > 0.48 &&
+          target.peak > Math.max(0.52, current.peak - 0.06) &&
+          target.onset > 0.68 &&
+          target.onset > current.onset - 0.09
+        )
+          return { ...n, midi: key }
+      }
+    }
+    return n
+  }
+
+  // 连唱同键有时完全没有音量谷。要求另一次起音、元音变化、
+  // 两侧持续发声同时成立。单有呼吸、渐强或连贯的滑音都不再敲键。
+  function linked(n: Onset) {
+    if (!linkedSpan(n, step)) return
+    const key = n.midi
+    const a = tick(n.start),
+      b = tick(n.end)
+    for (const at of innerAttacks(map, n, Math.max(0.13, step * 0.62))) {
+      if (count(Math.max(a, at - 17), at, key) < 12 || count(at, Math.min(at + 17, b), key) < 12)
+        continue
+      const left = keyEvidence(map, key, (at - 12) / 100, at / 100)
+      const right = keyEvidence(map, key, at / 100, (at + 12) / 100)
+      if (!left || !right || Math.min(left.mean, right.mean) < 0.51) continue
+      const edge = vowelBoundary(pcm, key, at)
+      if (!edge || edge.change < 0.28 || glideColor(pcm, at, raw) < 0.25) continue
+      return Math.round((edge.at + at) / 2) / 100
+    }
+  }
+
+  function pair(n: Onset, next: Onset, after?: Onset) {
+    if (!possibleDisplacement(n, next, step)) return
+    const first = keyEvidence(map, n.midi, n.start, n.end)
+    const key = next.midi
+    const middle = keyEvidence(map, key, next.start, Math.min(next.end, next.start + 0.15))
+    if (!first || !middle) return
+    const a = tick(n.start),
+      at = tick(next.start),
+      b = tick(next.end)
+    // 上方和声和主音同时响起。主音在换键前后都在，切回去没有
+    // 独立起音。连成一次持键，不能把和声误写成弦乐的滑音。
+    if (
+      n.midi > key &&
+      next.start - n.end <= 0.02 &&
+      next.end - next.start > 1.8 * (n.end - n.start) &&
+      middle.peak > 0.45 &&
+      middle.onset < 0.63
+    ) {
+      const under = keyEvidence(map, key, n.start, n.end)
+      if (
+        under &&
+        under.mean > Math.max(0.48, first.mean - 0.1) &&
+        under.onset > Math.max(0.68, middle.onset + 0.21) &&
+        count(at, Math.min(at + 14, b), key) >= 5
+      ) {
+        for (let i = a; i < at; i++) if (Math.abs(pitch[i]! - key) > 1.5) pitch[i] = 0
+        return [{ ...next, start: n.start }]
+      }
+    }
+    // 弱滑入后实际唱了两个音。前一键没有站稳，后一个音在原切分
+    // 末尾已有独立起音和连续基频。把两次落键一起移回元音，不加键。
+    if (
+      !after ||
+      key <= n.midi ||
+      first.peak >= 0.32 ||
+      first.onset > 0.56 ||
+      middle.mean < 0.46 ||
+      middle.onset < 0.62 ||
+      count(a, tick(n.end), n.midi) >= 5 ||
+      Math.abs(after.midi - key) < 2 ||
+      Math.abs(after.midi - key) > 5 ||
+      after.start - next.end > step ||
+      b - at > 36
+    )
+      return
+    for (let i = at + 11; i <= b - 5; i++) {
+      if (!near(i, after.midi) || count(i, b, after.midi) < 4 || count(at, i, key) < 7) continue
+      const edge = Math.max(at + 9, i - 2)
+      const last = keyEvidence(map, after.midi, edge / 100, next.end)
+      const before = keyEvidence(map, after.midi, next.start, (edge - 3) / 100)
+      if (!last || !before || last.mean < 0.48 || last.onset < 0.74 || before.peak > 0.36) return
+      const split = Math.min(edge, b - 8)
+      return [
+        { midi: key, start: Math.max(n.start, (at - 4) / 100), end: split / 100 },
+        { midi: after.midi, start: split / 100, end: next.end },
+      ]
+    }
+  }
+
+  const output: Onset[] = []
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i]!,
+      next = notes[i + 1]
+    const replacement = next && pair(n, next, notes[i + 2])
+    if (replacement) {
+      output.push(...replacement)
+      i++
+    } else {
+      const at = linked(n)
+      if (at) output.push({ ...n, end: at }, { ...n, start: at })
+      else output.push(landing(n))
+    }
+  }
+  return output
+}

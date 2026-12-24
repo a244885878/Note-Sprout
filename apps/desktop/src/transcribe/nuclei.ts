@@ -1,4 +1,6 @@
 import { tonalPrior } from './harmony'
+import { joinRepeatedTakes } from './repeatedTake'
+import { alignEntries } from './entries'
 import { reviewVoice } from './reviewVoice'
 import type { Onset } from './pitch'
 import { peak } from './unison'
@@ -313,6 +315,11 @@ export function settleVowels(
     const { a, b, stable, mean } = stats[i]!
     const duration = n.end - n.start
     const gap = next ? next.start - n.end : Infinity
+    if (next && review?.glide(n, next, pcm)) {
+      output.push({ ...next, start: n.start })
+      i++
+      continue
+    }
     if (prev && next && !scale(n.midi) && scale(prev.midi) && review?.fadingTurn(prev, n, next)) {
       prev.end = next.end
       i++
@@ -496,5 +503,8 @@ export function settleVowels(
     }
     output.push(n)
   }
-  return output
+  if (!voiceModel) return output
+  const raw = (i: number) => detected[model(i)]!
+  const joined = joinRepeatedTakes(output, step, pcm, voiceModel, raw, q)
+  return alignEntries(joined, step, voiceModel, raw, q, pitch, pcm, scale)
 }
