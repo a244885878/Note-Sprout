@@ -3,12 +3,32 @@
   height: 1.3rem;
   flex: none;
 }
+.tone-menu {
+  --tone-columns: 3;
+  --tone-width: 32rem;
+  --recommendation-width: 35rem;
+  padding-inline: 0.5rem;
+}
+/* 优先让七组乐器并排，较窄时整组换行，保留每个选项的点击面积。 */
+@media (min-width: 720px) {
+  .tone-menu {
+    --tone-columns: 4;
+    --tone-width: 45rem;
+    --recommendation-width: var(--tone-width);
+  }
+}
+@media (min-width: 1024px) {
+  .tone-menu {
+    --tone-columns: 7;
+    --tone-width: 74rem;
+  }
+}
 .tone-menu.tempo-menu .ant-dropdown-menu {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.66rem 0.78rem;
+  grid-template-columns: repeat(var(--tone-columns), minmax(0, 1fr));
+  gap: 0.66rem 0.55rem;
   padding: 0.65rem;
-  width: min(32rem, calc(100vw - 3.5rem));
+  width: min(var(--tone-width), calc(100vw - 3.5rem));
   max-height: 60dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -17,7 +37,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.24rem 0.6rem 0.4rem;
+  padding: 0.24rem 0.45rem 0.4rem;
   color: var(--accent);
   font-weight: 600;
   font-size: 0.8rem;
@@ -30,7 +50,7 @@
 }
 .tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-list .ant-dropdown-menu-item {
   min-height: max(2.5rem, 38px);
-  padding: 0.19rem 0.6rem;
+  padding: 0.19rem 0.45rem;
   border-radius: 0.55rem;
 }
 .tone-menu .instrument-choice {
@@ -41,9 +61,12 @@
   gap: 0.38rem;
   white-space: nowrap;
 }
+.tone-menu .instrument-choice:has(.tone-recommended) {
+  gap: 0.23rem;
+}
 .tone-menu .instrument-choice .tone-recommended {
   margin: 0;
-  padding-inline: 0.34em;
+  padding-inline: 0.24em;
   border: 0;
   border-radius: 0.34rem;
   background: #e0eddb;
@@ -62,13 +85,13 @@
   }
 }
 @media (max-width: 520px) {
-  .tone-menu.tempo-menu .ant-dropdown-menu {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .tone-menu {
+    --tone-columns: 2;
   }
 }
 
 .recommended-tone {
-  width: min(35rem, calc(100vw - 3.5rem));
+  width: min(var(--recommendation-width), calc(100vw - 3.5rem));
   display: flex;
   flex-direction: column;
   max-height: 92dvh;
@@ -86,7 +109,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.78rem 1rem;
+  padding: 0.65rem 1rem;
   background: #385949;
   color: var(--paper);
   line-height: 1.55;
@@ -132,7 +155,8 @@
   border-radius: 0;
   box-shadow: none;
   min-height: 7rem;
-  max-height: 45dvh;
+  /* 弹层按触发按钮上下的实际空间限高，列表使用扣除推荐和音域后的余量。 */
+  max-height: none;
 }
 .tone-menu .recommended-tone .ant-dropdown-menu-item-group-list {
   margin-inline: 0;
@@ -156,6 +180,19 @@
 .tone-register .ant-segmented-item-selected {
   color: var(--accent);
   font-weight: 600;
+}
+
+@media (min-width: 720px) and (max-width: 1023px), (min-width: 1024px) and (max-height: 690px) {
+  .tone-menu.tempo-menu .ant-dropdown-menu {
+    padding-block: 0.4rem;
+    row-gap: 0.32rem;
+  }
+  .tone-menu .ant-dropdown-menu .ant-dropdown-menu-item-group-title {
+    padding-block: 0.1rem 0.25rem;
+  }
+  .tone-register {
+    padding-block: 0.28rem;
+  }
 }
 
 @media (max-width: 520px) {

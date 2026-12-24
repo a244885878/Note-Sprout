@@ -92,6 +92,7 @@ export default function TonePicker({
         classNames={{ root: 'tempo-menu tone-menu' }}
         trigger={['click']}
         placement="topLeft"
+        align={{ overflow: { shiftX: true, adjustY: true } }}
         autoFocus
         open={open}
         onOpenChange={setOpen}
