@@ -1,5 +1,25 @@
 import type { Expression } from '../library/expression'
 
+// 同键连唱时，比较收尾 40 ms 和前面 60 ms 的相对响度。轻声唱稳也能
+// 连起来。中间明显收声、只在最后一帧重新变响时给下一字留出抬指时间。
+export function pianoLink(current: Expression, next: Expression, repeat: boolean) {
+  const { levels, step } = current
+  const end = levels.length
+  const tail = levels[end - 1] ?? 0
+  const entry = next.levels[0] ?? 0
+  const near = Math.round(0.04 / step)
+  const span = Math.round(0.1 / step)
+  const unit = (value: number) => Math.min(1, Math.max(0, value))
+  if (!repeat || !current.brightness || near < 2 || end < span)
+    return unit((Math.min(tail, entry) - 0.16) / 0.66)
+
+  let low = 1.2
+  let high = 0.16
+  for (let i = end - near; i < end; i++) low = Math.min(low, levels[i]!)
+  for (let i = end - span; i < end - near; i++) high = Math.max(high, levels[i]!)
+  return unit((tail - 0.1) / 0.16) * unit((entry - 0.15) / 0.47) * unit((low / high - 0.14) / 0.56)
+}
+
 // 一个字只定一次触键。取字头和元音前 140 ms 的亮度，以能量加权，
 // 避免清辅音或漏进来的镲声把整颗音弹得发硬。不同精度的谱取相同时间窗。
 export function vocalTouch(curve: Expression, velocity: number, entry: number, presence: number) {

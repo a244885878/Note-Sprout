@@ -4,7 +4,7 @@ import * as vowel from '../../src/transcribe/vowel'
 import { sustain } from '../../src/transcribe/sustain'
 import { syllables } from '../../src/transcribe/syllables'
 import { leadGain } from '../../src/piano/instrument'
-import { alignAttacks } from '../../src/transcribe/rhythm'
+import { alignAttacks, alignVowelOnsets } from '../../src/transcribe/rhythm'
 import { backingLevel, dynamics, shapeGlides } from '../../src/transcribe/dynamics'
 import { settleVowels } from '../../src/transcribe/nuclei'
 import type { Onset } from '../../src/transcribe/pitch'
@@ -12,6 +12,32 @@ import { upperLine } from '../../src/transcribe/upperLine'
 import { followPicking } from '../../src/transcribe/picking'
 
 afterEach(() => vi.restoreAllMocks())
+
+test('元音起点只收回辅音里的预留时间，不切掉弱起、短音或把换气补满', () => {
+  const levels = new Float32Array(60).fill(0.04).fill(0.14, 23)
+  const pitch = new Float32Array(60).fill(62, 23)
+  const frames = new Float32Array(80)
+  for (let i = 14; i < 40; i++) frames.set([62, 0.9], i * 2)
+  function start(previousEnd: number, detected = frames, line = pitch, end = 0.48) {
+    const notes = [
+      { start: 0, end: previousEnd, midi: 60 },
+      { start: 0.2, end, midi: 62 },
+    ]
+    alignVowelOnsets(notes, levels, line, detected)
+    return [notes[0]!.end, notes[1]!.start]
+  }
+  expect(start(0.2)).toEqual([0.22, 0.22])
+  expect(start(0.15)).toEqual([0.15, 0.22])
+  expect(start(0.2, frames, pitch.slice().fill(62, 20))).toEqual([0.2, 0.2])
+  expect(start(0.2, frames, pitch, 0.3)).toEqual([0.2, 0.2])
+  const scoop = frames.slice()
+  scoop.set([59, 0.94], 26)
+  expect(start(0.12, scoop)).toEqual([0.12, 0.2])
+  // 10 毫秒分析帧可能连续两次读到同一条检测值。一次偶然命中不够。
+  const transient = new Float32Array(80)
+  transient.set([62, 0.97], 30)
+  expect(start(0.2, transient)).toEqual([0.2, 0.2])
+})
 
 test('一口气滑进长音时轻带短音，分开唱、重新发力或转向时保持原力度', () => {
   const slide = (direction: number, gap = 0, level = 1, jump = false, step = 0.01) => {

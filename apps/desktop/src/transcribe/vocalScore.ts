@@ -5,7 +5,7 @@ import { analysisVersion } from './version'
 import { contour } from './contour'
 import { vocalLine } from './vocals'
 import { centerSyllables, repeatedKeys } from './repetition'
-import { alignAttacks, clearEchoes, settleRhythm, restorePhrases } from './rhythm'
+import { alignAttacks, alignVowelOnsets, clearEchoes, settleRhythm, restorePhrases } from './rhythm'
 import { syllables } from './syllables'
 import { sustain } from './sustain'
 import type { Played } from './principal'
@@ -67,6 +67,7 @@ function render(
   const settled = detected
     ? settleVowels(line, bpm, voice, levels, pitch, detected, voiceModel)
     : line
+  if (detected) alignVowelOnsets(settled, levels, pitch, detected)
   const notes = settled.map((note) => {
     const start = Math.round(note.start * analysisRate),
       end = Math.round(note.end * analysisRate)

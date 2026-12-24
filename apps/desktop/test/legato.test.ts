@@ -7,7 +7,7 @@ import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 import { phraseRoom } from '../src/piano/room'
-import { pianoEnding, vocalTouch } from '../src/piano/vocalPiano'
+import { pianoEnding, pianoLink, vocalTouch } from '../src/piano/vocalPiano'
 
 function param() {
   return {
@@ -350,7 +350,21 @@ const pianoCurve = {
   cents: Array<number>(20).fill(0),
 }
 
-const hammerAhead = 0.013
+const instrumentalAhead = 0.013
+
+test('同键弱声连唱保留共鸣，先换气再发声仍抬指，低精度曲线按两端衔接', () => {
+  const quiet = {
+    ...pianoCurve,
+    levels: Array<number>(20).fill(0.32),
+    brightness: Array<number>(20).fill(30),
+  }
+  const breath = { ...quiet, levels: quiet.levels.slice().fill(0.09, 16, 19) }
+  const next = { ...pianoCurve, levels: Array<number>(20).fill(0.87) }
+  expect(pianoLink(quiet, next, true)).toBe(1)
+  expect(pianoLink(breath, next, true)).toBeLessThan(0.3)
+  expect(pianoLink(quiet, next, false)).toBeCloseTo(0.16 / 0.66)
+  expect(pianoLink({ ...quiet, step: 0.04 }, next, true)).toBeCloseTo(0.16 / 0.66)
+})
 
 test('按有效元音决定明暗，忽略微弱辅音和后半段的噪声，密集伴奏里保留清晰度', () => {
   const dark = { ...pianoCurve, brightness: Array<number>(20).fill(20), backingDb: -32 }
@@ -410,8 +424,10 @@ test('器乐分轨的主奏与跟弹共用钢琴余量，短停顿不按歌声�
   )
   score.instrumental = true
   const player = createPlayback('demo', 0, 1, synth, vi.fn(), score)
-  expect(nodes[0]!.start).toHaveBeenCalledWith(0.03 - hammerAhead, 0)
-  expect(nodes[0]!.stop).toHaveBeenCalledWith(expect.closeTo(0.03 - hammerAhead + 0.15 + 0.38, 5))
+  expect(nodes[0]!.start).toHaveBeenCalledWith(0.03 - instrumentalAhead, 0)
+  expect(nodes[0]!.stop).toHaveBeenCalledWith(
+    expect.closeTo(0.03 - instrumentalAhead + 0.15 + 0.38, 5),
+  )
   synth.playKey(60, 80, undefined, 1, true)
   const gain = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
   expect(gain).toBe(gains[6]!.linearRampToValueAtTime.mock.calls[0]![0])
@@ -430,10 +446,10 @@ test('唱到末尾才收轻的音按原唱比例收弦，变速和半途续播�
   const release = synth.playDemo(track, 0, 1)
   const ending = gains[4]!
   const gain = 1 - (0.72 - 0.25) * 0.8
-  expect(ending.setValueAtTime).toHaveBeenCalledWith(1, expect.closeTo(1 - hammerAhead + 0.095, 6))
+  expect(ending.setValueAtTime).toHaveBeenCalledWith(1, expect.closeTo(1 + 0.095, 6))
   expect(ending.exponentialRampToValueAtTime).toHaveBeenCalledWith(
     expect.closeTo(gain, 6),
-    expect.closeTo(1 - hammerAhead + 0.2, 6),
+    expect.closeTo(1 + 0.2, 6),
   )
   release.retime!(1.15, 0.15, 0.5)
   expect(ending.cancelScheduledValues).toHaveBeenLastCalledWith(1.15)
@@ -485,7 +501,7 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
     synth.playKey(60, 80, track[0]!.expression)
     const demo = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
     expect(demo).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
-    expect(nodes[0]!.start).toHaveBeenCalledWith(1 - hammerAhead, 0)
+    expect(nodes[0]!.start).toHaveBeenCalledWith(1, 0)
     expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
     return demo
   }
@@ -543,9 +559,7 @@ test('转谱工具降采样后播放与跟弹仍使用同一套钢琴延音、�
   )
   synth.playDemo(track, 0, 1)
   synth.playKey(60, 80, compressed)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
-    expect.closeTo(1.2 - hammerAhead + 0.078 + 0.38, 5),
-  )
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.2 + 0.078 + 0.38, 5))
   const gain = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
   expect(gain).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
   expect(gain).toBeCloseTo(timbres.piano.gain * 0.66 * 10 ** (1.2 / 20))
@@ -576,9 +590,7 @@ test.each([
   )
   synth.playDemo(track, 0, 1, 0, speed)
   expect(nodes).toHaveLength(1)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
-    expect.closeTo(1 - hammerAhead + 0.2 / speed + ring + 0.38, 5),
-  )
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
 })
 
 test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再敲击琴槌', () => {
@@ -593,10 +605,8 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
   context.currentTime = 0.08
   player.setSpeed(0.5)
   expect(nodes).toHaveLength(1)
-  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03 - hammerAhead, 0)
-  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(
-    expect.closeTo(0.08 - hammerAhead + 0.15 / 0.5 + 0.38, 5),
-  )
+  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03, 0)
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.08 + 0.15 / 0.5 + 0.38, 5))
   context.currentTime = 0.18
   player.pause()
   context.currentTime = 1
@@ -607,9 +617,7 @@ test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再�
     expect.closeTo(timbres.piano.gain * 0.66),
     expect.closeTo(1.01, 5),
   )
-  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(
-    expect.closeTo(1 - hammerAhead + 0.1 / 0.5 + 0.38, 5),
-  )
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.1 / 0.5 + 0.38, 5))
   player.stop()
 })
 
@@ -631,10 +639,7 @@ test.each([
     [pianoCurve, { ...pianoCurve, levels: Array<number>(20).fill(entry) }],
   )
   synth.playDemo(track, 0, 1, 0, speed)
-  expect(gains[2]!.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(
-    1 - hammerAhead + 0.2 / speed - lift,
-    5,
-  )
+  expect(gains[2]!.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(1 + 0.2 / speed - lift, 5)
 })
 
 test.each([
@@ -659,7 +664,7 @@ test.each([
     )
     const voice = synth.playDemo(track, 0, 1)
     const envelope = gains[2]!
-    const damp = 1 - hammerAhead + next / 1000 - lift
+    const damp = 1 + next / 1000 - lift
     expect(envelope.setValueAtTime.mock.calls.at(-1)![1]).toBeCloseTo(damp, 5)
     const ramps = envelope.exponentialRampToValueAtTime.mock.calls
     expect(ramps[0]![1]).toBeCloseTo(damp + fade, 5)
@@ -669,7 +674,7 @@ test.each([
     voice.retime!(1.1, 0.1, 0.5)
     expect(nodes).toHaveLength(1)
     expect(envelope.exponentialRampToValueAtTime.mock.calls.at(-3)![1]).toBeCloseTo(
-      1.1 + (next / 1000 - 0.1) / 0.5 - hammerAhead - lift + fade,
+      1.1 + (next / 1000 - 0.1) / 0.5 - lift + fade,
       5,
     )
   },

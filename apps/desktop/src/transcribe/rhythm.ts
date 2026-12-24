@@ -1,16 +1,22 @@
 import { peak } from './unison'
 import type { Onset } from './pitch'
 
-// 辅音和元音之间可能相隔几十毫秒。分音结束后，找出确有收声、再起音的
-// 字头。琴槌在元音开始前约 10 ms 落下，连续滑音不吸附到节拍或波峰。
+const tick = (seconds: number) => Math.round(seconds * 100)
+const modelIndex = (i: number) => 2 * Math.round((10 * i + 5) / 16)
+
+function smoothed(levels: Float32Array, j: number) {
+  return ((levels[j - 1] ?? 0) + 2 * (levels[j] ?? 0) + (levels[j + 1] ?? 0)) / 4
+}
+
+// 辅音和元音之间可能相隔几十毫秒。先在元音前留一两帧，供后续分辨
+// 同键换字和连音，连续滑音不吸附到节拍或波峰。
 export function alignAttacks(
   notes: Onset[],
   levels: Float32Array,
   pitch: Float32Array,
   detected: Float32Array,
 ) {
-  const tick = (seconds: number) => Math.round(seconds * 100)
-  const level = (j: number) => ((levels[j - 1] ?? 0) + 2 * levels[j]! + (levels[j + 1] ?? 0)) / 4
+  const level = (j: number) => smoothed(levels, j)
   for (const [i, n] of notes.entries()) {
     const prev = notes[i - 1]
     const at = tick(n.start),
@@ -33,7 +39,7 @@ export function alignAttacks(
         open = 0
       for (let k = j; k < Math.min(j + 8, end); k++) {
         if (level(k) > 0.65 * peak) open++
-        const q = detected[2 * Math.round((10 * k + 5) / 16) + 1] ?? 0
+        const q = detected[modelIndex(k) + 1] ?? 0
         if (q > 0.4 && Math.abs(pitch[k]! - n.midi) < 1.6) voiced++
       }
       if (voiced < 4 || open < 3) break
@@ -54,6 +60,61 @@ export function alignAttacks(
       if (prev && (prev.end > n.start || (gap <= 2 && target - at <= 6))) prev.end = n.start
       break
     }
+  }
+}
+
+// 分音、并音都完成后，将辅音里的触键落在元音的上升沿。最多移动
+// 两帧，保留弱起、气口和短音，连着的两音共享同一个换指时刻。
+export function alignVowelOnsets(
+  notes: Onset[],
+  levels: Float32Array,
+  pitch: Float32Array,
+  detected: Float32Array,
+) {
+  const level = (j: number) => smoothed(levels, j)
+  for (const [i, note] of notes.entries()) {
+    const start = tick(note.start)
+    const end = Math.min(tick(note.end), levels.length)
+    if (start < 2 || end - start < 10) continue
+    let peak = 0
+    for (let j = start; j < Math.min(start + 11, end); j++) peak = Math.max(peak, level(j))
+    if (peak < 0.012) continue
+    let edge = start
+    while (edge < start + 5 && level(edge) < 0.62 * peak) edge++
+    if (edge === start || edge >= start + 5 || level(edge) < 1.32 * level(edge - 2)) continue
+
+    // 不能只跟着响度走。连续两个检测帧落在目标音附近才认作开口。
+    let voiced = false
+    for (let k = modelIndex(edge); k < modelIndex(edge + 4); k += 2) {
+      if (
+        detected[k + 1]! > 0.5 &&
+        Math.abs(detected[k]! - note.midi) < 1.65 &&
+        detected[k + 3]! > 0.5 &&
+        Math.abs(detected[k + 2]! - note.midi) < 1.65
+      ) {
+        voiced = true
+        break
+      }
+    }
+    if (!voiced) continue
+
+    const prev = notes[i - 1]
+    const connected = prev?.end === note.start
+    let at = start
+    while (at < Math.min(edge, start + 2)) {
+      const k = modelIndex(at)
+      const clear = detected[k + 1]! > 0.58 && Math.abs(detected[k]! - note.midi) < 0.66
+      const arrived = clear || Math.abs(pitch[at]! - note.midi) < 0.55
+      if (
+        level(at) > peak * 0.19 &&
+        ((!connected && detected[k + 1]! > 0.6) || (prev?.midi !== note.midi && arrived))
+      )
+        break
+      at++
+    }
+    if (at === start || end - at < 9) continue
+    note.start = at / 100
+    if (connected) prev.end = note.start
   }
 }
 

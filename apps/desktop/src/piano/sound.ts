@@ -1,6 +1,6 @@
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { pianoEnding, vocalTouch } from './vocalPiano'
+import { pianoEnding, pianoLink, vocalTouch } from './vocalPiano'
 import { connectOutput } from './volume'
 import {
   hammerEnd,
@@ -19,9 +19,9 @@ import { timbres, type Tone } from './timbres'
 
 export { toneLabels, type Tone } from './timbres'
 
-// 补偿钢琴槌音进入音身和压缩器预读的时间。只用于能提前排程的示范，
-// 不改变谱面时间、手弹响应、歌词和伴奏时钟。
-const hammerAhead = 0.013
+// 器乐主奏识别到的是已响起的音身，给琴槌和压缩器预读预留时间。
+// 人声谱已经对齐元音上升沿，再提前会让钢琴抢在歌声前面。
+const instrumentalAhead = 0.013
 
 export function createSynth(tone: Tone) {
   const context = new AudioContext({ latencyHint: 'interactive' })
@@ -51,6 +51,7 @@ export function createSynth(tone: Tone) {
       pedal?: number
       pianoNote?: {
         seconds: number
+        advance: number
         gap: number
         overlap: number
         offset: number
@@ -317,7 +318,7 @@ export function createSynth(tone: Tone) {
         if (at >= tail) return
         taper(at, offset, rate)
         envelope.gain.cancelScheduledValues(Math.max(start + rise, at) + 1e-6)
-        finishAt(at, Math.max(0, (pianoNote.seconds - offset) / rate - hammerAhead), rate)
+        finishAt(at, Math.max(0, (pianoNote.seconds - offset) / rate - pianoNote.advance), rate)
         source.stop(tail)
       }
     }
@@ -407,16 +408,16 @@ export function createSynth(tone: Tone) {
         // 同键、大跳和级进都跟着原唱收放。有连续的声音才贴键换指，
         // 换气和清辅音处提前收弦。音量包络比单看音程更能区分两种奏法。
         const repeat = next?.midi === note.midi
-        const bridge =
-          next && gap < 0.05
-            ? Math.min(note.expression?.levels.at(-1) ?? 0, next.expression?.levels[0] ?? 0)
+        const link =
+          note.expression && next?.expression && gap < 0.05
+            ? pianoLink(note.expression, next.expression, repeat)
             : 0
-        const link = Math.min(1, Math.max(0, (bridge - 0.16) / 0.66))
-        const attack = offset > 0 ? start : Math.max(context.currentTime, start - hammerAhead)
+        const advance = instrumental ? instrumentalAhead : 0
+        const attack = offset > 0 ? start : Math.max(context.currentTime, start - advance)
         return voice(
           note.midi,
           attack,
-          Math.max(0.01, held + start - attack - hammerAhead),
+          Math.max(0.01, held + start - attack - advance),
           note.velocity,
           {
             lead: true,
@@ -424,6 +425,7 @@ export function createSynth(tone: Tone) {
             speed,
             pianoNote: {
               seconds: note.seconds,
+              advance,
               gap,
               offset,
               overlap,
