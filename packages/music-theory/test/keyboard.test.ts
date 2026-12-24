@@ -39,3 +39,13 @@ test('标准音 A4 和八度关系', () => {
   expect(frequency(60)).toBeCloseTo(261.626, 3)
   expect(frequency(72)).toBeCloseTo(2 * frequency(60))
 })
+
+test.each([
+  ['C', 'E3', 164.814],
+  ['V', 'F3', 174.614],
+  ['T', 'G4', 391.995],
+] as const)('默认音区物理键 %s 对应 %s', (label, note, hz) => {
+  const key = mapping.find((k) => k.code === 'Key' + label)!
+  expect(key.note).toBe(note)
+  expect(frequency(key.midi)).toBeCloseTo(hz, 3)
+})

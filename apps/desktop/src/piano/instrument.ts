@@ -139,8 +139,13 @@ export function instrument(context: BaseAudioContext, tone: Tone, midi: number, 
   function start(at: number, skip = 0) {
     if (drift) {
       const ratio = unit / (440 * 2 ** ((midi - 69) / 12))
-      source.detune.setValueAtTime(0, at + Math.max(0, 0.36 - skip) * ratio)
-      source.detune.linearRampToValueAtTime(drift, at + (0.91 - skip) * ratio)
+      // 钢琴只在接近循环时微调。拖动或续播到长音内部时，沿用对应位置的
+      // 校正值，避免重新滑音或把自动化事件排在播放起点之前。
+      const end = tone === 'piano' ? source.loopStart : 0.91
+      const from = tone === 'piano' ? end - 0.16 : 0.36
+      const progress = Math.min(1, Math.max(0, (skip - from) / (end - from)))
+      source.detune.setValueAtTime(drift * progress, at + Math.max(0, from - skip) * ratio)
+      if (skip < end) source.detune.linearRampToValueAtTime(drift, at + (end - skip) * ratio)
     }
     source.start(at, skip)
   }

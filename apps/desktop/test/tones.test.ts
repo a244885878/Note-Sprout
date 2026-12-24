@@ -13,6 +13,7 @@ const param = () => ({
 
 const connect = <T>(node: T) => node
 const oscillator = () => ({
+  buffer: null as AudioBuffer | null,
   frequency: param(),
   playbackRate: param(),
   detune: param(),
@@ -40,7 +41,10 @@ function instrument(tone: Tone) {
       attack: param(),
       release: param(),
     }),
-    createBuffer: () => ({ getChannelData: () => new Float32Array(8) }),
+    createBuffer: (_channels: number, length: number, sampleRate: number) => {
+      const data = new Float32Array(length)
+      return { sampleRate, getChannelData: () => data }
+    },
     createPeriodicWave: (_real: Float32Array, sine: Float32Array) => sine,
     createBufferSource: () => {
       const node = oscillator()
@@ -59,6 +63,59 @@ function instrument(tone: Tone) {
   return { nodes, context, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
+
+// 直接测量浏览器解码的真实录音。只检查 playbackRate 会漏掉录音本身的偏差。
+function spectrum(buffer: AudioBuffer, start: number, end: number) {
+  const rate = buffer.sampleRate
+  const x = buffer.getChannelData(0).slice(Math.round(start * rate), Math.round(end * rate))
+  const rms = Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length)
+  const windowed = x.map((v, i) => v * (1 - Math.cos((2 * Math.PI * i) / (x.length - 1))))
+  function level(hz: number) {
+    const w = (2 * Math.PI * hz) / rate
+    let a = 0,
+      b = 0
+    for (let i = 0; i < x.length; i++) {
+      a += windowed[i]! * Math.sin(w * i)
+      b += windowed[i]! * Math.cos(w * i)
+    }
+    return 20 * Math.log10(Math.hypot(a, b) / x.length)
+  }
+  return { rms, level }
+}
+
+test.each([52, 53])('钢琴 %i 分区的音身和长按循环都与标称基音一致', (midi) => {
+  const { synth, nodes } = instrument('piano')
+  synth.playKey(midi)
+  const sample = nodes[0]!.buffer!
+  const [, hz, , frames, loop, drift] = zoneFor('piano', midi)
+  for (const [start, end] of [
+    [0.12, 0.45],
+    [0.4, 0.88],
+  ] as const) {
+    const { level } = spectrum(sample, start, end)
+    // 基音附近三个频点，在对数幅度上做抛物线插值。
+    const left = level(hz - 0.5),
+      center = level(hz),
+      right = level(hz + 0.5)
+    const peak = hz + (0.25 * (left - right)) / (left + right - 2 * center)
+    expect(Math.abs(1200 * Math.log2(peak / hz))).toBeLessThan(1)
+    expect(level(4 * hz) - center).toBeLessThan(-9)
+  }
+  const period = (frames - loop) / sample.sampleRate
+  const loopHz = Math.round(hz * period) / period
+  expect(Math.abs(1200 * Math.log2(loopHz / hz) + drift)).toBeLessThan(0.5)
+})
+
+test('古筝 G4 单次触键的余音没有二次拨弦和异音', () => {
+  const { synth, nodes } = instrument('guzheng')
+  synth.playKey(67)
+  expect(nodes).toHaveLength(1)
+  const sample = nodes[0]!.buffer!
+  const { level } = spectrum(sample, 0.2, 0.31)
+  expect(level(1321) - level(392)).toBeLessThan(-30)
+  expect(level(4470) - level(392)).toBeLessThan(-35)
+  expect(spectrum(sample, 0.25, 0.29).rms).toBeLessThan(spectrum(sample, 0.18, 0.22).rms * 1.1)
+})
 
 test('分类菜单覆盖每个音色且不重复', () => {
   const keys = toneFamilies.flatMap((family) => family.tones)

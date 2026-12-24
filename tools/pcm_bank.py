@@ -4,13 +4,60 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import correlate
+from scipy.ndimage import uniform_filter1d
+from scipy.signal import butter, correlate, sosfiltfilt
 
 rate = 24000
 
 
 def rms(x):
     return np.sqrt(np.mean(x*x))
+
+
+def band(x, center, width):
+    sos = butter(3, [center-width, center+width], 'bandpass', fs=rate, output='sos')
+    return sosfiltfilt(sos, x)
+
+
+def balance_piano(x, key, hz, point):
+    # FluidR3 的 E3 和 F3 分别位于两条不同录音的边缘。这里的二次谐波
+    # 强于基音，用实测音身的基频修正多谐波估计，再按循环的整周期数定长音。
+    cents = {50: -4, 54: -3.25}
+    hz = round(hz * 2**(cents[key]/1200), 4)
+    seconds = (len(x)-point)/rate
+    loop_hz = round(hz*seconds)/seconds
+    drift = round(float(1200*np.log2(hz/loop_hz)), 2)
+    # 保留琴槌和循环接缝。柔化较突出的四次谐波，令相邻录音的音色更接近。
+    weight = np.interp(np.arange(len(x))/rate, [0, .025, .17, .35, .85, 1.18],
+                       [0, 1, 1, .85, .55, 0])
+    change = (.22 if key == 50 else .13)*band(x, hz, 35)
+    change -= (.105 if key == 50 else .13)*band(x, 2*hz, 50)
+    if key == 50:
+        change -= .45*band(x, 4*hz, 70)
+    return x + change*weight, hz, drift
+
+
+def clean_guzheng_g4(x):
+    # 原始 G4 在约 0.2 秒处混入另一根弦的拨弦声。去掉其高频瞬态和
+    # 四个偏离 G4 的共振峰，滤波前后渐变，保留本弦的起音和长按接缝。
+    t = np.arange(len(x))/rate
+    low = sosfiltfilt(butter(8, 1940, fs=rate, output='sos'), x)
+    x = x + (low-x)*np.interp(t, [.14, .19, .37, .76], [0, 1, 1, 0])
+    bleed = np.interp(t, [.15, .19, .48, .72], [0, 1, 1, 0])
+    for center, width in [(445, 22), (882, 46), (1321, 85), (1763, 94)]:
+        x -= bleed*band(x, center, width)
+    # 二次谐波在 0.1 和 0.28 秒两次盖过基音，平衡两者并约束回升的音量。
+    x += band(x, 784, 60)*np.interp(
+        t, [.045, .075, .104, .14, .185, .209, .24, .28, .32, .38, .50],
+        [0, -.5, -.70, -.66, -.27, -.22, -.66, -.80, -.78, -.43, 0])
+    x += band(x, 392, 39)*np.interp(t, [0, .02, .056, .115, .21, .31, .42, .67],
+                                    [0, .29, .55, .68, .67, 0, -.28, 0])
+    window = round(.025*rate)
+    level = np.sqrt(np.maximum(1e-14, uniform_filter1d(x*x, window)))
+    ceiling = np.interp(t, [.01, .04, .085, .16, .20, .28, .4, .52, .72, .96],
+                        [-12.5, -15, -17.5, -19, -21, -23, -25, -26, -27, -28])
+    gain = uniform_filter1d(np.minimum(1, 10**(ceiling/20)/level), window)
+    return x * (1 + np.interp(t, [.007, .026, .76, .97], [0, 1, 1, 0])*(gain-1))
 
 
 def tune(x, key):

@@ -11,7 +11,7 @@ import numpy as np
 from scipy.signal import butter, resample_poly, sosfiltfilt
 import soundfile as sf
 
-from pcm_bank import add_sample, loop, rate, rms, save_bank, tune
+from pcm_bank import add_sample, clean_guzheng_g4, loop, rate, rms, save_bank, tune
 
 source = Path(sys.argv[1])
 index = {}
@@ -49,6 +49,8 @@ def store(tone, key, samples, start, end):
     # 避免少数拨弦的指甲瞬态耗尽与分轨伴奏相加所需的余量。
     limit = .9 if sustain else .56
     x *= min(limit/max(abs(x)), .135/level)
+    if tone == 'guzheng' and key == 67:
+        x = clean_guzheng_g4(np.rint(x*32767)/32767)
     add_sample(index.setdefault(tone, []), payload, key, hz, x, point, drift)
 
 
