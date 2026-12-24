@@ -106,7 +106,19 @@ export function createSynth(tone: Tone) {
         : 520 + 3300 * (velocity / 110) ** 2
       const floor = pianoLead ? unit * 3 : frequency(midi) * 1.25
       if (pianoLead) body.Q.value = -5.5
-      body.frequency.value = Math.min(body.frequency.value, Math.max(floor, cutoff))
+      const ceiling = body.frequency.value
+      const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
+      const normal = limit(cutoff)
+      body.frequency.value = normal
+      // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
+      if (vocal?.colorShift && !pianoNote?.offset) {
+        const head = limit(normal * 2 ** vocal.colorShift)
+        const vowel = limit(normal * 2 ** (-0.25 * vocal.colorShift))
+        body.frequency.setValueAtTime(head, start)
+        body.frequency.setValueAtTime(head, start + 0.022)
+        body.frequency.exponentialRampToValueAtTime(vowel, start + 0.072)
+        body.frequency.exponentialRampToValueAtTime(normal, start + 0.15)
+      }
       // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
       if (withPedal) {
         const mellow = context.createBiquadFilter()
@@ -263,6 +275,7 @@ export function createSynth(tone: Tone) {
       phrased && !elapsed && source.buffer
         ? hammerGain(source.buffer) * 10 ** (-(bodyLift + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
+    const strike = !elapsed && vocal ? hammerLevel * 10 ** (vocal.hammerDb / 20) : hammerLevel
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
     if (tone === 'vibraphone') {
@@ -276,17 +289,18 @@ export function createSynth(tone: Tone) {
       rotor.connect(depth).connect(resonance.gain)
       body.connect(resonance).connect(envelope)
       nodes.push(rotor)
-    } else if (hammerLevel < 1 || support > 1) {
-      // 只减轻过响的槌头，再平滑回到原来的力度。独立于制音踏板，
+    } else if (hammerLevel < 1 || strike !== hammerLevel || support > 1) {
+      // 字头的轻重在琴槌离弦前回到采样自身的力度。独立于制音踏板，
       // 极短按键提前抬起、暂停或换速时不会因后续的回升重新发声。
       const hammer = context.createGain()
       const lift = 0.18 / base
       // 高音弦在前 300 毫秒已明显衰减，踏板托音要赶在这里，不能等到循环点。
       const supportAt = withPedal && unit > 550 ? Math.min(sustainTime, 0.34 / base) : sustainTime
       const portion = Math.max(0, Math.min(1, (elapsed - lift) / (supportAt - lift)))
-      hammer.gain.value = elapsed ? support ** portion : hammerLevel
+      hammer.gain.value = elapsed ? support ** portion : strike
       if (!elapsed) {
-        hammer.gain.setValueAtTime(hammerLevel, start + hammerHold / base)
+        hammer.gain.setValueAtTime(strike, start + (hammerHold * 0.5) / base)
+        hammer.gain.linearRampToValueAtTime(hammerLevel, start + hammerHold / base)
         hammer.gain.linearRampToValueAtTime(1, start + hammerEnd / base)
       }
       if (support > 1 && elapsed < supportAt) {

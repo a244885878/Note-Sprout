@@ -73,6 +73,7 @@ function instrument(tone: Tone) {
   const nodes: ReturnType<typeof oscillator>[] = []
   const gains: ReturnType<typeof param>[] = []
   const rates: ReturnType<typeof param>[] = []
+  const filters: ReturnType<typeof param>[] = []
   const limiter = { connect, curve: new Float32Array() }
   const context = {
     createBufferSource: () => {
@@ -85,7 +86,11 @@ function instrument(tone: Tone) {
     currentTime: 0,
     sampleRate: 44100,
     destination: {},
-    createBiquadFilter: () => ({ frequency: param(), Q: param(), connect }),
+    createBiquadFilter() {
+      const frequency = param()
+      filters.push(frequency)
+      return { frequency, Q: param(), connect }
+    },
     createWaveShaper: () => limiter,
     createDynamicsCompressor: () => ({
       connect,
@@ -113,7 +118,7 @@ function instrument(tone: Tone) {
   })
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
-  return { nodes, gains, context, rates, limiter, synth: createSynth(tone) }
+  return { nodes, gains, filters, context, rates, limiter, synth: createSynth(tone) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -381,6 +386,56 @@ test('按有效元音决定明暗，忽略微弱辅音和后半段的噪声，�
   expect(vocalTouch(consonant, 74, 1, 0)!.cutoff).toBeCloseTo(quiet.cutoff, -1)
   expect(vocalTouch({ ...dark, backingDb: -22 }, 74, 1, 0)!.cutoff).toBeGreaterThan(quiet.cutoff)
   expect(vocalTouch(pianoCurve, 74, 1, 0)).toBeUndefined()
+})
+
+test('字头和元音相对强弱只控制一次触键，压缩曲线按时间取窗', () => {
+  const touch = (step: number, level: number, color: number, duration = 0.2) => {
+    const length = Math.round(duration / step)
+    const head = Math.round(0.04 / step)
+    const curve = {
+      step,
+      cents: Array<number>(length).fill(0),
+      levels: Array<number>(length).fill(0.75).fill(level, 0, head),
+      brightness: Array<number>(length).fill(40).fill(color, 0, head),
+    }
+    return vocalTouch(curve, 70, level, 0)!
+  }
+  const soft = touch(0.01, 0.35, 10)
+  expect(soft.hammerDb).toBeCloseTo(-3.7)
+  expect(soft.colorShift).toBeLessThan(0)
+  expect(touch(0.02, 0.35, 10).hammerDb).toBeCloseTo(soft.hammerDb)
+  expect(touch(0.02, 0.35, 10).colorShift).toBeCloseTo(soft.colorShift)
+  expect(touch(0.01, 1.2, 80).hammerDb).toBeCloseTo(3)
+  expect(touch(0.01, 1.2, 80).colorShift).toBeCloseTo(0.4)
+  expect(touch(0.01, 0.08, 100).colorShift).toBeLessThan(0.01)
+  for (const flat of [touch(0.04, 1, 15), touch(0.08, 1, 15), touch(0.01, 1, 15, 0.09)]) {
+    expect(flat.hammerDb).toBe(0)
+    expect(flat.colorShift).toBe(0)
+  }
+})
+
+test('人声钢琴示范与手弹的弱起相同，长音中间续播不再敲一次琴槌', () => {
+  const curve = {
+    ...pianoCurve,
+    levels: pianoCurve.levels.slice().fill(0.42, 0, 4),
+    brightness: Array<number>(20).fill(55).fill(18, 0, 4),
+  }
+  const track = demoTrack([[0, 200, 60, 74]], [curve])
+  const { synth, filters, gains, nodes } = instrument('piano')
+  synth.playDemo(track, 0, 1)
+  const strike = gains.at(-1)!.setValueAtTime.mock.calls[0]![0]
+  expect(strike).toBeLessThan(1)
+  synth.playKey(60, 74, curve)
+  expect(gains.at(-1)!.setValueAtTime.mock.calls[0]![0]).toBe(strike)
+  const [demo, pressed] = filters
+  const head = demo!.setValueAtTime.mock.calls[0]![0]
+  expect(head).toBeLessThan(demo!.value)
+  expect(pressed!.setValueAtTime).toHaveBeenCalledWith(head, 0)
+  expect(demo!.exponentialRampToValueAtTime).toHaveBeenLastCalledWith(demo!.value, 1.15)
+  synth.playDemo(track, 0, 2, 0.12)
+  expect(filters[2]!.setValueAtTime).not.toHaveBeenCalled()
+  expect(nodes[2]!.start.mock.calls[0]![1]).toBeGreaterThan(0)
+  expect(nodes).toHaveLength(3)
 })
 
 test('长气口回看最后的元音，按原速时间收弦，跳到气口中途不会重新放大', () => {

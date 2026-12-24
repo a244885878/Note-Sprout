@@ -20,20 +20,37 @@ export function pianoLink(current: Expression, next: Expression, repeat: boolean
   return unit((tail - 0.1) / 0.16) * unit((entry - 0.15) / 0.47) * unit((low / high - 0.14) / 0.56)
 }
 
-// 一个字只定一次触键。取字头和元音前 140 ms 的亮度，以能量加权，
-// 避免清辅音或漏进来的镲声把整颗音弹得发硬。不同精度的谱取相同时间窗。
+// 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
+// 只管一次触键，不随原唱的颤音反复敲键。低精度谱沿用整颗音的触键。
 export function vocalTouch(curve: Expression, velocity: number, entry: number, presence: number) {
   const { brightness, levels, step, backingDb } = curve
   if (!brightness?.length) return
-  let energy = 0,
-    color = 0
-  for (let i = 0; i < brightness.length && i * step < 0.14; i++) {
-    const weight = levels[i]! ** 2
-    energy += weight
-    color += weight * brightness[i]!
+  const measure = (from: number, to: number) => {
+    let energy = 0,
+      color = 0
+    for (let i = from; i < to; i++) {
+      const weight = levels[i]! ** 2
+      energy += weight
+      color += weight * brightness[i]!
+    }
+    return { power: energy / (to - from), light: color / Math.max(1e-6, 100 * energy) }
   }
-  if (!energy) return
-  const light = color / (100 * energy)
+  const { power, light } = measure(0, Math.min(brightness.length, Math.ceil(140 / (step * 1000))))
+  if (!power) return
+  let hammerDb = 0,
+    colorShift = 0
+  const width = Math.round(0.04 / step)
+  const middle = Math.round(0.06 / step)
+  const end = Math.min(brightness.length, Math.round(0.12 / step))
+  if (width >= 2 && end >= middle + width) {
+    const head = measure(0, width)
+    const vowel = measure(middle, end)
+    const change = 10 * Math.log10((head.power + 0.01) / (vowel.power + 0.01))
+    hammerDb = Math.max(-3.7, Math.min(3, 0.95 * change))
+    // 清辅音起始的高频不能把弱起变成重锤。限制滤波变化，避免噪声放大。
+    const tilt = 2.5 * (head.light - vowel.light)
+    colorShift = Math.max(-0.68, Math.min(0.4, tilt)) * Math.min(1, head.power / 0.35)
+  }
   // 伴奏稀疏时收住连续敲键的高次泛音，乐队变响时让琴声更清晰。
   const density = Math.min(1, Math.max(0, ((backingDb ?? -27) + 30) / 8))
   const cutoff =
@@ -43,7 +60,7 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
     72 * presence +
     640 * density ** 1.4
   // 滤掉高音的同时补偿音身，保留原来的轻重对比。
-  return { cutoff, gainDb: 1.2, rise: 0.002 * entry }
+  return { cutoff, gainDb: 1.2 - 0.1 * hammerDb, rise: 0.002 * entry, hammerDb, colorShift }
 }
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。
