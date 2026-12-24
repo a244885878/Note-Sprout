@@ -50,7 +50,7 @@ export default function Preview({ song }: { song: Song }) {
         const start = note.start - offset
         if (start < 0) continue
         if (start >= 12) break
-        if (demo) player.playDemo(demo, index, anchor + start)
+        if (demo) player.playDemo(demo, index, anchor + start, 0, 1, song.solo.instrumental)
         else
           player.play(note.midi, anchor + start, note.seconds + 0.65, note.velocity, note.seconds)
       }

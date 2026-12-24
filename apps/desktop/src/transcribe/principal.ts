@@ -222,6 +222,52 @@ export function principal(pcm: Float32Array, map: Uint8Array, detected: Float32A
   return { notes: clean, flexible, distinct }
 }
 
+// 主奏歇下来的空隙里，低声部有时会短暂成为最响的音。只有前后都能
+// 听见更集中的同一音区，且这一音明显偏弱、偏离声像时，才把它留给伴奏。
+// 用于减去主奏的音符和谱面必须一致，不能先扣掉再从谱上删除。
+export function excludeBackingJumps(notes: Played[], focus: Float32Array, mix: Float32Array) {
+  if (focus === mix || notes.length < 5) return notes
+  const concentration = notes.map(({ start, end }) => {
+    const stop = Math.min(mix.length, Math.round(Math.min(end, start + 0.2) * analysisRate))
+    let center = 0
+    let total = 0
+    for (let i = Math.round(start * analysisRate); i < stop; i++) {
+      center += focus[i]! ** 2
+      total += mix[i]! ** 2
+    }
+    return total > 1e-8 ? Math.sqrt(center / total) : 1
+  })
+  function median(values: number[]) {
+    values.sort((a, b) => a - b)
+    return (values[(values.length - 1) >> 1]! + values[values.length >> 1]!) / 2
+  }
+  return notes.filter((note, i) => {
+    const strength = concentration[i]!
+    // 同一声像内的弱音、完整的低声部乐句和长跳音照常保留。
+    if (strength > 0.45 || note.end - note.start > 0.46) return true
+    let count = 0
+    const position: number[] = []
+    const velocity: number[] = []
+    for (const direction of [-1, 1]) {
+      const before = position.length
+      for (let j = i + direction; notes[j]; j += direction) {
+        const other = notes[j]!
+        if (Math.abs(other.start - note.start) >= 2.2) break
+        count++
+        if (other.midi < note.midi + 5) continue
+        position.push(concentration[j]!)
+        velocity.push(other.velocity)
+      }
+      if (position.length === before) return true
+    }
+    return (
+      position.length < Math.max(4, count * 0.65) ||
+      median(position) <= strength * 1.5 ||
+      median(velocity) < note.velocity + 5
+    )
+  })
+}
+
 function power(pcm: Float32Array) {
   let total = 0
   for (let i = 0; i < pcm.length; i += 4) total += pcm[i]! ** 2

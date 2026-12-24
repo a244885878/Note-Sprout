@@ -68,7 +68,7 @@ export async function play(
       if (at >= now + 0.18) break
       const offset = Math.max(0, now - at)
       if (item.seconds - offset > 0.01)
-        player.playDemo(track, event, origin + Math.max(at, now), offset)
+        player.playDemo(track, event, origin + Math.max(at, now), offset, 1, draft.instrumental)
       event++
     }
     while (next < end && (next - start) * step < now + 0.18) {

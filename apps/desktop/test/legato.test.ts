@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { hammerGain, leadGain, sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
-import { compileScore } from '../src/library/score'
+import { compileScore, type ScoreData } from '../src/library/score'
 import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
@@ -285,6 +285,36 @@ const pianoCurve = {
 }
 
 const hammerAhead = 0.013
+
+test('器乐分轨的主奏与跟弹共用钢琴余量，短停顿不按歌声的辅音填满', () => {
+  const { synth, nodes, gains } = instrument('piano')
+  const score: ScoreData = compileScore(
+    [
+      [
+        [60, 62, null, null, null, null, null, null],
+        [80, 80],
+      ],
+    ],
+    120,
+    [
+      [0, 150, 60, 80],
+      [250, 400, 62, 80],
+    ],
+  )
+  score.instrumental = true
+  const player = createPlayback('demo', 0, 1, synth, vi.fn(), score)
+  expect(nodes[0]!.start).toHaveBeenCalledWith(0.03 - hammerAhead, 0)
+  expect(nodes[0]!.stop).toHaveBeenCalledWith(expect.closeTo(0.03 - hammerAhead + 0.15 + 0.38, 5))
+  synth.playKey(60, 80, undefined, 1, true)
+  const gain = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+  expect(gain).toBe(gains[6]!.linearRampToValueAtTime.mock.calls[0]![0])
+  expect(gain).toBeLessThan(timbres.piano.gain)
+  // 其它手写的无表情谱仍沿用自己的力度和起音。
+  synth.playDemo(score.demo!, 0, 3)
+  expect(nodes[3]!.start).toHaveBeenCalledWith(3, 0)
+  expect(gains[8]!.linearRampToValueAtTime.mock.calls[0]![0]).toBe(timbres.piano.gain)
+  player.stop()
+})
 
 test('唱到末尾才收轻的音按原唱比例收弦，变速和半途续播不再敲键', () => {
   const { synth, gains, nodes, rates } = instrument('piano')

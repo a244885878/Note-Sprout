@@ -2,8 +2,43 @@ import { expect, test } from 'vitest'
 import { pack, unpack } from '../../../../tools/converter/src/score'
 import { buildSong } from '../../src/importer/definition'
 import { recommendScore } from '../../src/piano/recommendation'
-import { principal, isolatedInstrument, instrumentalTempo } from '../../src/transcribe/principal'
+import {
+  principal,
+  isolatedInstrument,
+  instrumentalTempo,
+  excludeBackingJumps,
+} from '../../src/transcribe/principal'
 import { instrumentalScore } from '../../src/transcribe/vocalScore'
+
+test('器乐主奏两句间的弱低音留给伴奏，保留同声像跳进、真实低声部和独奏', () => {
+  const mix = new Float32Array(8 * 8000).fill(0.2)
+  const focus = mix.slice()
+  const notes = Array.from({ length: 9 }, (_, i) => ({
+    start: i * 0.4,
+    end: i * 0.4 + 0.25,
+    midi: 60 + (i % 3),
+    velocity: 76,
+  }))
+  const low = notes[4]!
+  low.midi = 45
+  low.velocity = 57
+  expect(excludeBackingJumps(notes, mix, mix)).toBe(notes)
+  expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes)
+  focus.fill(0.055, low.start * 8000, low.end * 8000)
+  expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes.filter((n) => n !== low))
+  // 首尾缺少衔接证据，不能用一侧的高音区替另一侧选主奏。
+  expect(excludeBackingJumps(notes.slice(4), focus, mix)).toEqual(notes.slice(4))
+  low.velocity = 78
+  expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes)
+  low.velocity = 57
+  low.end = low.start + 0.54
+  notes[5]!.start = low.end
+  expect(excludeBackingJumps(notes, focus, mix)).toEqual(notes)
+  low.end = low.start + 0.25
+  const phrase = notes.map((n, i) => (i >= 2 && i <= 6 ? { ...n, midi: 47 + (i % 3) } : n))
+  expect(excludeBackingJumps(phrase, focus, mix)).toEqual(phrase)
+  expect(excludeBackingJumps(notes, focus.fill(0.055), mix)).toEqual(notes)
+})
 
 function evidence() {
   // 模拟两种模型各自时间轴上的置信度，不依赖真实歌曲或下载模型。

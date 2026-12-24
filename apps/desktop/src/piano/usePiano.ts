@@ -142,11 +142,13 @@ export function usePiano() {
   }, [stopAll, tone, output])
 
   // 整段跟练和演奏使用同一钢琴余量，抢拍、错键或关闭自动力度都不会突然变响。
-  const vocal = useMemo(
-    () => !!score.precise && !!score.demo?.some((n) => vocalExpression(n.expression)),
+  const lead = useMemo(
+    () =>
+      !!score.precise &&
+      (score.instrumental || !!score.demo?.some((n) => vocalExpression(n.expression))),
     [score],
   )
-  const playingVocal = vocal && (session.mode === 'practice' || session.mode === 'perform')
+  const playingLead = lead && (session.mode === 'practice' || session.mode === 'perform')
   const input = useCallback(
     (source: string, midi?: number) => {
       const previous = playing.current.get(source)
@@ -165,7 +167,7 @@ export function usePiano() {
             autoDynamics ? target?.velocity : undefined,
             autoDynamics ? target?.expression : undefined,
             speed,
-            playingVocal,
+            playingLead,
             autoDynamics && target?.pedal ? target.pedal / speed : undefined,
           )
           playing.current.set(source, { midi, release })
@@ -173,7 +175,7 @@ export function usePiano() {
       }
       setKeys(Array.from(playing.current.values(), (voice) => voice.midi))
     },
-    [autoDynamics, enable, press, speed, playingVocal],
+    [autoDynamics, enable, press, speed, playingLead],
   )
 
   function toggle(mode: Mode) {

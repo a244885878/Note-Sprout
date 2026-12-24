@@ -76,7 +76,7 @@ export function createSynth(tone: Tone) {
       manual?: boolean
       curve?: Expression
       speed?: number
-      vocal?: boolean
+      lead?: boolean
       pedal?: number
       pianoNote?: {
         seconds: number
@@ -94,8 +94,8 @@ export function createSynth(tone: Tone) {
     const { gain, attack, decay } = timbres[tone]
     const envelope = context.createGain()
     const gate = context.createGain()
-    // 分轨的人声力度来自持续元音。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
-    const pianoLead = tone === 'piano' && (options.vocal || vocalExpression(curve))
+    // 分轨的力度来自持续声部。钢琴的锤击峰值比持续音高，给原伴奏留出余量。
+    const pianoLead = tone === 'piano' && (options.lead || vocalExpression(curve))
     const withPedal = tone === 'piano' && !!options.pedal
     const phrased = pianoLead || withPedal
     // 在连唱的元音中换键宜贴键，收声后重新开口则保留清楚的槌音。
@@ -378,19 +378,28 @@ export function createSynth(tone: Tone) {
     })
   }
 
-  function playDemo(track: DemoTrack, index: number, start: number, offset = 0, speed = 1) {
+  function playDemo(
+    track: DemoTrack,
+    index: number,
+    start: number,
+    offset = 0,
+    speed = 1,
+    instrumental = false,
+  ) {
     return schedule(start, () => {
       if (!timbres[tone].decay) return legato(tone, track, index, start, offset, speed)
       const note = track[index]!
       const held = (note.seconds - offset) / speed
-      if (tone === 'piano' && !vocalTracks.has(track))
+      if (tone === 'piano' && !instrumental && !vocalTracks.has(track))
         vocalTracks.set(
           track,
           track.some((n) => vocalExpression(n.expression)),
         )
-      if (tone === 'piano' && vocalTracks.get(track)) {
+      if (tone === 'piano' && (instrumental || vocalTracks.get(track))) {
         const next = track[index + 1]
-        const gap = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
+        const silence = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
+        // 器乐没有清辅音。只衔接数帧内的换指，明确的短休止及时收弦。
+        const gap = instrumental && silence >= 0.055 ? Infinity : silence
         // 句内保持琴弦共鸣。同键不重复叠加全音量的尾音，级进只短接，
         // 协和音程可以多留半拍，遇到下一次换键或换气提前收尾。
         const interval = next ? Math.abs(next.midi - note.midi) : 0
@@ -415,7 +424,7 @@ export function createSynth(tone: Tone) {
           Math.max(0.01, held + start - attack - hammerAhead),
           note.velocity,
           {
-            vocal: true,
+            lead: true,
             curve: note.expression,
             speed,
             pianoNote: {
@@ -440,14 +449,14 @@ export function createSynth(tone: Tone) {
     velocity = 80,
     curve?: Expression,
     speed = 1,
-    vocal = false,
+    lead = false,
     pedal?: number,
   ) {
     return voice(midi, context.currentTime, 60, velocity, {
       manual: true,
       curve,
       speed,
-      vocal,
+      lead,
       pedal,
     })
   }

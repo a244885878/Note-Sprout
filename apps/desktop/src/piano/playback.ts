@@ -35,7 +35,8 @@ export function createPlayback(
   const { notes, eighth, demo } = score
   // 分轨示范的录音和 Web Audio 都独立于画面播放。渲染卡住时，
   // 给音频线程留出约三秒的短音。只预排声音，谱面、歌词仍读当前时间。
-  const recorded = score.pianoPedal || demo?.some((note) => vocalExpression(note.expression))
+  const recorded =
+    score.pianoPedal || score.instrumental || demo?.some((note) => vocalExpression(note.expression))
   const lookAhead = recorded ? 3 : demo ? 0.8 : 0.5
   const firstSlot = notes[from]!.start
   const voices = new Map<number, Voice>()
@@ -88,7 +89,7 @@ export function createPlayback(
         const velocity = note.velocity * (remaining / duration)
         const release =
           demo && audio.playDemo
-            ? audio.playDemo(demo, pending, attack, offset * speed, speed)
+            ? audio.playDemo(demo, pending, attack, offset * speed, speed, score.instrumental)
             : audio.play(
                 'midi' in note ? note.midi : note.key.midi,
                 attack,

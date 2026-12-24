@@ -1,5 +1,11 @@
 import { draft, vocalScore, instrumentalScore, type Stems } from './vocalScore'
-import { principal, isolatedInstrument, instrumentalTempo, type Played } from './principal'
+import {
+  principal,
+  isolatedInstrument,
+  instrumentalTempo,
+  excludeBackingJumps,
+  type Played,
+} from './principal'
 import { analysisRate } from './pitch'
 import { estimateTempo } from './tempo'
 import { preludeBars } from './intro'
@@ -59,9 +65,10 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
     return
   }
   globalThis.postMessage({ progress: 99 })
-  const bpm = instrumentalTempo(pcm, rhythm, notes)
-  const audio = isolation.subtractLead(wav, bed, notes, flexible, backing.center)
-  const sheet = instrumentalScore(data, bpm, notes)
+  const lead = excludeBackingJumps(notes, focus, pcm)
+  const bpm = instrumentalTempo(pcm, rhythm, lead)
+  const audio = isolation.subtractLead(wav, bed, lead, flexible, backing.center)
+  const sheet = instrumentalScore(data, bpm, lead)
   globalThis.postMessage({ sheet, wav: audio }, { transfer: [audio] })
 }
 
