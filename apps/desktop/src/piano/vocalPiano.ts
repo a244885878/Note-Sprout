@@ -1,3 +1,4 @@
+import type { DemoEvent } from '../library/phrasing'
 import type { Expression } from '../library/expression'
 
 // 同键连唱时，比较收尾 40 ms 和前面 60 ms 的相对响度。轻声唱稳也能
@@ -18,6 +19,29 @@ export function pianoLink(current: Expression, next: Expression, repeat: boolean
   for (let i = end - near; i < end; i++) low = Math.min(low, levels[i]!)
   for (let i = end - span; i < end - near; i++) high = Math.max(high, levels[i]!)
   return unit((tail - 0.1) / 0.16) * unit((entry - 0.15) / 0.47) * unit((low / high - 0.14) / 0.56)
+}
+
+export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = false) {
+  const silence = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
+  // 器乐没有清辅音。只衔接数帧内的换指，明确的短休止及时收弦。
+  const gap = instrumental && silence >= 0.055 ? Infinity : silence
+  // 句内保持琴弦共鸣。同键不重复叠加全音量的尾音，级进只短接，
+  // 协和音程可以多留半拍，遇到下一次换键或换气提前收尾。
+  const interval = next ? Math.abs(next.midi - note.midi) : 0
+  // 四五度两根弦同时全响会听成更低的虚拟基音。单声部跳进
+  // 在换指前先放掉旧弦的主音，只让短余响衔接，保留真实起拍。
+  const leap = interval >= 5
+  const resonance = leap ? 0.046 : interval >= 3 ? 0.21 : interval === 2 ? 0.078 : 0.035
+  const overlap = !next || next.midi === note.midi ? 0 : Math.min(next.seconds * 0.76, resonance)
+  // 同键、大跳和级进都跟着原唱收放。有连续的声音才贴键换指，
+  // 换气和清辅音处提前收弦。音量包络比单看音程更能区分两种奏法。
+  const repeat = next?.midi === note.midi
+  const link =
+    note.expression && next?.expression && gap < 0.05
+      ? pianoLink(note.expression, next.expression, repeat)
+      : 0
+
+  return { seconds: note.seconds, gap, overlap, leap, repeat, link }
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，

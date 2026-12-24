@@ -743,6 +743,95 @@ test.each([
   expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
 })
 
+test.each([
+  [1, 0.12, 0.278],
+  [0.5, 0.24, 0.556],
+  [1, 0.25, 0.278],
+  [1, 0.35, 0.35],
+])('人声谱短按延续到换指，晚松手扣掉已经弹过的余音，速度 %s，持键 %s 秒', (speed, held, end) => {
+  const { synth, context, nodes } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [200, 400, 62, 80],
+    ],
+    [pianoCurve, pianoCurve],
+  )
+  const release = synth.playKey(60, 80, pianoCurve, speed, true, {
+    note: track[0]!,
+    next: track[1],
+  })
+  context.currentTime = held
+  release()
+  expect(nodes).toHaveLength(1)
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(end + 0.38, 5))
+})
+
+test('人声谱轻点长音不替用户按完，真正的换气不补音，停止时收回踏板', () => {
+  const { synth, context, nodes, gains } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 900, 60, 80],
+      [900, 1100, 62, 80],
+      [1500, 1700, 64, 80],
+    ],
+    [pianoCurve, pianoCurve, pianoCurve],
+  )
+  const tap = synth.playKey(60, 80, pianoCurve, 1, true, { note: track[0]!, next: track[1] })
+  context.currentTime = 0.05
+  tap()
+  expect(nodes[0]!.stop).toHaveBeenLastCalledWith(expect.closeTo(0.05 + 0.065 + 0.38, 5))
+  context.currentTime = 0.9
+  const pause = synth.playKey(62, 80, pianoCurve, 1, true, { note: track[1]!, next: track[2] })
+  context.currentTime = 1.02
+  pause()
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(expect.closeTo(1.1 + 0.38, 5))
+  context.currentTime = 1.08
+  synth.releasePedal()
+  expect(gains[5]!.setTargetAtTime).toHaveBeenLastCalledWith(0, 1.08, 0.006)
+})
+
+test.each([
+  [60, 0.004],
+  [62, 0.027],
+])('提前弹到 MIDI %i 及时收掉已经松开的弦', (midi, time) => {
+  const { synth, context, gains } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [200, 400, midi, 80],
+    ],
+    [pianoCurve, pianoCurve],
+  )
+  const release = synth.playKey(60, 80, pianoCurve, 1, true, { note: track[0]!, next: track[1] })
+  context.currentTime = 0.13
+  release()
+  context.currentTime = 0.16
+  synth.playKey(midi, 80, pianoCurve, 1, true, { note: track[1]!, next: undefined })
+  expect(gains[3]!.setTargetAtTime).toHaveBeenLastCalledWith(0, 0.16, time)
+})
+
+test('人声谱叠指松开旧键不再补延音，错键也不借用目标谱音的踏板', () => {
+  const { synth, context, gains } = instrument('piano')
+  const track = demoTrack(
+    [
+      [0, 200, 60, 80],
+      [200, 400, 62, 80],
+    ],
+    [pianoCurve, pianoCurve],
+  )
+  const first = synth.playKey(60, 80, pianoCurve, 1, true, { note: track[0]!, next: track[1] })
+  context.currentTime = 0.13
+  const second = synth.playKey(64, 80, pianoCurve, 1, true, { note: track[1]!, next: undefined })
+  expect(gains[3]!.setTargetAtTime).not.toHaveBeenCalled()
+  context.currentTime = 0.15
+  first()
+  expect(gains[3]!.setTargetAtTime).toHaveBeenLastCalledWith(0, 0.15, 0.38 / 6)
+  context.currentTime = 0.26
+  second()
+  expect(gains[5]!.setTargetAtTime).toHaveBeenLastCalledWith(0, 0.26, 0.38 / 6)
+})
+
 test('人声钢琴变速仅调整制音时刻，续播从音身淡入，不再敲击琴槌', () => {
   const { synth, context, nodes, gains } = instrument('piano')
   const score = compileScore(

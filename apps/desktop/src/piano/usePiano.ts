@@ -173,7 +173,7 @@ export function usePiano() {
             autoDynamics ? target?.expression : undefined,
             speed,
             playingLead,
-            autoDynamics ? target?.pedal : undefined,
+            autoDynamics ? target?.guide : undefined,
           )
           playing.current.set(source, { midi, release })
         }
