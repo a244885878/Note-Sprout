@@ -98,7 +98,7 @@ export function reviewVoice(
     return rising >= 4 && join.dip > 0.48 && join.change < 0.48
   }
 
-  // 同一字的短滑入。低音若已唱稳、元音发生变化或音高阶跃，
+  // 同一字的短滑入。前音若已唱稳、元音发生变化或音高阶跃，
   // 保留两键。确认滑入后仍由原始连续曲线驱动弓弦与管乐。
   function glide(n: Onset, next: Onset, pcm: Float32Array) {
     if (!possibleGlide(n, next, step)) return false
@@ -112,10 +112,12 @@ export function reviewVoice(
       Math.min(next.end, next.start + 0.24),
     )
     if (!initial || !landing || landing.mean < Math.max(0.52, initial.mean + 0.09)) return false
-    let run = 0,
+    let stable = 0,
+      run = 0,
       longest = 0
     for (let i = start; i < at; i++) {
       if (q(i) > 0.6 && Math.abs(pitch(i) - n.midi) < 0.39) {
+        stable++
         longest = Math.max(longest, ++run)
         if (longest >= 10) return false
       } else run = 0
@@ -130,21 +132,44 @@ export function reviewVoice(
       landing.mean > initial.mean * 1.8 && next.end - next.start > 2 * (n.end - n.start)
     if (held < 12) return false
     const join = edge(at, next.midi)
+    // 同一元音上滑或下滑，检测器会把沿途的琴键也报成起音。前音
+    // 短暂停留、主音稳定且音高连续时，用一次落键接住整个字。
+    const span = next.start - n.start
+    const duration = next.end - next.start
+    const direction = Math.sign(next.midi - n.midi)
+    let passing =
+      Math.abs(next.midi - n.midi) === 2 &&
+      longest <= 5 &&
+      stable <= 0.4 * (at - start) &&
+      held >= 14 &&
+      landing.mean >= initial.mean + 0.2 &&
+      join.dip > 0.6 &&
+      q(at - 5) >= 0.7
     // 快速滑过下方键时，检测器相邻帧可能跨过一个半音。只有短音
     // 没有唱稳、落点明显更强且元音保持不变，才允许这种快滑入。
     const weak =
       longest <= 6 && initial.mean < 0.4 && landing.mean - initial.mean > 0.2 && join.change < 0.4
-    if (!weak && next.end - next.start < 1.5 * (next.start - n.start)) return false
-    if (join.dip < (weak ? 0.54 : pickup ? 0.6 : 0.62)) return false
     let moving = 0
     for (let j = at - 4; j <= at + 4; j++) {
-      const delta = pitch(j) - pitch(j - 1)
+      const delta = (pitch(j) - pitch(j - 1)) * direction
       if (q(j) < 0.6 || delta > (weak ? 1.35 : 0.86) || delta < -0.28) return false
+      if (q(j) < 0.7 || delta > 0.85 || delta < -0.2) passing = false
       if (delta > 0.14) moving++
     }
+    if (moving < 3) return false
+    const color = glideColor(pcm, at, pitch)
+    if (passing && moving >= 4) {
+      const sustained = duration >= 2 * span && held >= 18 && landing.mean > 0.6 && join.dip > 0.7
+      if (color < (sustained ? 0.39 : 0.31)) return true
+    }
+    // 其余滑入仍只处理不足一格的上行弱起。落在节拍边缘而已经唱稳
+    // 的前音，不能仅凭后一个元音更响就省去。
+    if (direction < 0 || span > step || duration < Math.max(0.2, span * (weak ? 1.2 : 1.5)))
+      return false
+    if (join.dip < (weak ? 0.54 : pickup ? 0.6 : 0.62)) return false
     const short = at - start <= 13 && longest <= 7 && join.dip > 0.8
     const limit = join.dip < 0.6 ? 0.23 : pickup || short || weak ? 0.35 : 0.3
-    return moving >= 3 && glideColor(pcm, at, pitch) < limit
+    return color < limit
   }
 
   // 收声时音高会向下漂，基频跟踪器又把最后一口气拉回原键。
@@ -209,7 +234,17 @@ export function reviewVoice(
     }
     if (right / (b - a) > (0.38 * left) / (a - from)) return false
     const e = edge(a, n.midi)
-    return e.change < 0.5 && e.dip > 0.4 && (e.dip > 0.78 || head < peak * 0.44)
+    if (e.change >= 0.5 || e.dip <= 0.4) return false
+    if (e.dip > 0.78 || head < peak * 0.44) return true
+
+    // 长元音的衰减会有起伏，末几帧也可能已混入下一字的辅音。
+    // 只在分界前后基音连续、没有独立起音且尾音始终弱于前音时合并。
+    if (a - from < 35 || b - a < 16 || n.start - prev.end > 0.02 || key.onset > 0.3) return false
+    for (let i = a - 5; i < a + 10; i++) {
+      if (q(i) < 0.5 || Math.abs(pitch(i) - n.midi) > 0.55) return false
+    }
+    for (let i = a + 3; i < b - 3; i++) if (level(i) >= peak * 0.5) return false
+    return true
   }
   // 气口两边常有一条跨过好几个键的滑线。检查原始基频走过的路程，
   // 排除颤音、回转和真正停稳的短音。连续音高仍由原曲的表情曲线保存。

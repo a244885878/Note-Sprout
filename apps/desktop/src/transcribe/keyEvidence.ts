@@ -28,14 +28,15 @@ export function possibleScoop(prev: Onset, n: Onset, next: Onset, step: number) 
 
 export function possibleGlide(n: Onset, next: Onset, step: number) {
   const span = next.start - n.start
-  return (
-    next.start - n.end < 0.025 &&
-    next.midi > n.midi &&
-    next.midi - n.midi <= 2 &&
-    span >= 0.075 &&
-    span <= Math.min(0.205, step) &&
-    next.end - next.start >= Math.max(0.2, span * 1.2)
-  )
+  // 起止按 10 ms 采样，节拍边缘保留半帧的取整量。
+  if (next.start - n.end >= 0.025 || span < 0.075 || span > Math.min(0.205, step + 0.005))
+    return false
+  const interval = next.midi - n.midi
+  const landing = next.end - next.start
+  if (interval === 1) return landing >= Math.max(0.2, span * 1.2)
+  if (interval === 2) return landing >= Math.max(0.16, span * 0.9)
+  // 下行经过音常常是真正的旋律。只复核很短、直接落在长音上的字头。
+  return interval === -2 && span <= 0.13 && landing >= Math.max(0.25, span * 2)
 }
 
 // 短音跳进长音时，两个声部可能同时开口，也可能是字头先滑过了低音。

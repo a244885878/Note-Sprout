@@ -74,6 +74,34 @@ test('弱音快速滑向稍长的落点时合为一键，独立发声或音高�
   expect(glide(rise)).toBe(false)
 })
 
+test.each([1, -1])('一字内连续滑向主音时省去经过键，方向 %i', (direction) => {
+  const { map, mark } = observations()
+  const key = 60 + direction * 2
+  // 上行的两个音几乎等长，下行只复核很短的滑入。
+  const start = direction > 0 ? 0.2 : 0.29
+  const end = direction > 0 ? 0.62 : 0.92
+  const first = note(60, start, 0.4)
+  const second = note(key, 0.4, end)
+  mark(60, start, 0.4, 86, 154)
+  mark(key, 0.4, end, 190, 181)
+  const color = vi.spyOn(vowel, 'glideColor').mockReturnValue(0.23)
+  const slide = (i: number) => 60 + direction * Math.max(0, Math.min(2, 0.4 * (i - 37)))
+  const pitch = (i: number) => (i < 35 ? 60 - direction : slide(i))
+  const testGlide = (f = pitch, confidence: (i: number) => number = stable) =>
+    reviewVoice(map, f, confidence, stable, boundary, 30 / 152).glide(
+      first,
+      second,
+      new Float32Array(0),
+    )
+  expect(verificationRanges([first, second], 152, 0).singing.some(([, t]) => t > 0.4)).toBe(true)
+  expect(testGlide()).toBe(true)
+  expect(testGlide(slide)).toBe(false)
+  expect(testGlide(pitch, (i: number) => (i === 40 ? 0.3 : 1))).toBe(false)
+  expect(testGlide((i) => (i < 40 ? 60 - direction : key))).toBe(false)
+  color.mockReturnValue(0.55)
+  expect(testGlide()).toBe(false)
+})
+
 test('同音的新起音和换字错开时，还要核对最终落键位置的元音变化', () => {
   const { map, mark } = observations()
   const n = note(60, 0.2, 0.68)
@@ -481,6 +509,26 @@ test('同键弱尾声只合并回声，清晰起音和静音后的再入保留',
   expect(review.echo({ ...prev, end: 0.3 }, next, 50, 80)).toBe(false)
   mark(60, 0.5, 0.8, 58, 214)
   expect(review.echo(prev, next, 50, 80)).toBe(false)
+})
+
+test('同音长尾末端混入下一字时保留延音，独立开口与换气仍分键', () => {
+  const { map, mark } = observations()
+  mark(60, 0.7, 1, 60, 62)
+  const fading = (i: number): number => (i < 70 || i >= 98 ? 0.6 : 0.18)
+  const echo = (level = fading, confidence: (i: number) => number = stable) =>
+    reviewVoice(
+      map,
+      () => 60,
+      confidence,
+      level,
+      () => ({ ...smooth, dip: 0.6 }),
+      0.22,
+    ).echo(note(60, 0, 0.7), note(60, 0.7, 1), 70, 100)
+  expect(echo()).toBe(true)
+  expect(echo((i) => (i === 90 ? 0.37 : fading(i)))).toBe(false)
+  expect(echo(fading, (i) => (i === 70 ? 0.25 : 1))).toBe(false)
+  mark(60, 0.7, 1, 60, 100)
+  expect(echo()).toBe(false)
 })
 
 test('回声上的错位按键仅能移到原声确实离开又回到主音的两处起音', () => {
