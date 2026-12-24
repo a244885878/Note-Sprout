@@ -191,6 +191,7 @@ export function pack(draft: Draft) {
         ? {
             backingDb: n.backingDb,
             pianoJoinDb: n.pianoJoinDb,
+            pianoAccentDb: n.pianoAccentDb,
             step: n.step * 2,
             cents: n.cents.filter((_, i) => i % 2 === 0),
             brightness: n.brightness?.filter((_, i) => i % 2 === 0),

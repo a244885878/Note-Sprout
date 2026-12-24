@@ -7,6 +7,8 @@ export type Expression = {
   backingDb?: number
   // 长音连续滑到本键时分给前后两根弦的力度补偿，单位 dB。
   pianoJoinDb?: number
+  // 本键相对相邻字头的轻重，只影响钢琴，不改写手弹力度或音高。
+  pianoAccentDb?: number
 }
 
 // 单文件转谱工具会将长录音的曲线降采样到 20、40 或 80 ms。
@@ -15,7 +17,8 @@ export const vocalExpression = (curve?: Expression) => curve?.step === 0.01 || !
 
 export function readExpression(input: unknown, milliseconds: number): Expression | undefined {
   if (!input || typeof input !== 'object') return
-  const { step, cents, levels, brightness, backingDb, pianoJoinDb } = input as Partial<Expression>
+  const { step, cents, levels, brightness, backingDb, pianoJoinDb, pianoAccentDb } =
+    input as Partial<Expression>
   if (step !== 0.01 && step !== 0.02 && step !== 0.04 && step !== 0.08) return
   const length = Math.ceil(milliseconds / (step * 1000))
   if (
@@ -43,6 +46,8 @@ export function readExpression(input: unknown, milliseconds: number): Expression
       curve.backingDb = backingDb
     if (typeof pianoJoinDb === 'number' && pianoJoinDb > 0 && pianoJoinDb <= 4)
       curve.pianoJoinDb = pianoJoinDb
+    if (typeof pianoAccentDb === 'number' && Math.abs(pianoAccentDb) <= 1.8)
+      curve.pianoAccentDb = pianoAccentDb
   }
   return curve
 }

@@ -6,6 +6,7 @@ import { sustain } from '../../src/transcribe/sustain'
 import { syllables } from '../../src/transcribe/syllables'
 import { leadGain } from '../../src/piano/instrument'
 import { alignAttacks, alignVowelOnsets } from '../../src/transcribe/rhythm'
+import { pianoAccents } from '../../src/transcribe/pianoAccents'
 import { backingLevel, dynamics, shapeGlides } from '../../src/transcribe/dynamics'
 import { settleVowels } from '../../src/transcribe/nuclei'
 import type { Onset } from '../../src/transcribe/pitch'
@@ -13,6 +14,40 @@ import { upperLine } from '../../src/transcribe/upperLine'
 import { followPicking } from '../../src/transcribe/picking'
 
 afterEach(() => vi.restoreAllMocks())
+
+test('钢琴重音按相邻字头微调，连续同音不硬加重拍，换气后独立处理', () => {
+  const run = (levels: number[], delay = 0, velocity = 70) => {
+    const notes = levels.map((_, i) => {
+      const start = i * 0.2 + (i > 0 ? delay : 0)
+      return { start, end: start + 0.2, velocity, midi: 60 }
+    })
+    const before = structuredClone(notes)
+    const voice = new Float32Array(8000)
+    const curves: Expression[] = notes.map((n, i) => {
+      // 以短脉冲测强弱，恒定的直流电平会被起音分析的高通滤掉。
+      for (let j = Math.round(n.start * 8000); j < Math.round(n.end * 8000); j += 32)
+        voice[j] = levels[i]!
+      return {
+        step: 0.01,
+        levels: Array<number>(20).fill(1),
+        cents: Array<number>(20).fill(0),
+        brightness: Array<number>(20).fill(45),
+      }
+    })
+    pianoAccents(notes, curves, voice)
+    expect(notes).toEqual(before)
+    return curves.map((c) => c.pianoAccentDb ?? 0)
+  }
+  expect(run([0.4, 0.4, 0.4])).toEqual([0, 0, 0])
+  const [left, middle, right] = run([0.2, 0.8, 0.2])
+  expect(middle).toBe(1.8)
+  expect(left).toBe(right)
+  expect(left).toBeLessThan(0)
+  expect(left).toBeGreaterThanOrEqual(-1.8)
+  expect(run([0.2, 0.8], 0.18)).toEqual([0, 0])
+  expect(run([0, 0.8])).toEqual([0, 0])
+  expect(run([0.2, 0.8], 0, 44)[0]).toBeGreaterThan(-0.5)
+})
 
 test('元音起点只收回辅音里的预留时间，不切掉弱起、短音或把换气补满', () => {
   const levels = new Float32Array(60).fill(0.04).fill(0.14, 23)

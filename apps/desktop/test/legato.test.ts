@@ -562,6 +562,10 @@ test('长音滑到邻键的支撑随速度变化，暂停续播不叠加新音�
 test('读取转谱文件时限制钢琴衔接增益，忽略异常数值并保留人声曲线', () => {
   const sample = { ...pianoCurve, brightness: Array<number>(20).fill(44), backingDb: -20 }
   expect(readExpression({ ...sample, pianoJoinDb: 3.2 }, 200)?.pianoJoinDb).toBe(3.2)
+  expect(readExpression({ ...sample, pianoAccentDb: -1.8 }, 200)?.pianoAccentDb).toBe(-1.8)
+  for (const pianoAccentDb of [Infinity, NaN, 1.9, -2, '1.5', null]) {
+    expect(readExpression({ ...sample, pianoAccentDb }, 200)).toEqual(sample)
+  }
   for (const pianoJoinDb of [Infinity, NaN, 5, -1, '1.5', null]) {
     expect(readExpression({ ...sample, pianoJoinDb }, 200)).toEqual(sample)
   }

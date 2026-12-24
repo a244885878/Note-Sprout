@@ -1,4 +1,5 @@
 import { backingLevel, dynamics, shapeGlides } from './dynamics'
+import { pianoAccents } from './pianoAccents'
 import { settleVowels } from './nuclei'
 import { layeredEntries } from './articulation'
 import { analysisVersion, instrumentalVersion } from './version'
@@ -109,6 +110,7 @@ export function vocalScore(stems: Stems, take = draft(stems)) {
     notes.forEach((n, i) => {
       expression[i]!.backingDb = level(n.start)
     })
+    pianoAccents(notes, expression, voice)
   }
   return {
     bpm,

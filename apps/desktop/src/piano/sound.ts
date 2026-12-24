@@ -1,7 +1,7 @@
 import type { DemoEvent } from '../library/phrasing'
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { pianoEnding, pianoJoin, vocalTouch } from './vocalPiano'
+import { pianoEnding, pianoJoin, pianoPresence, vocalTouch } from './vocalPiano'
 import { connectOutput } from './volume'
 import {
   hammerEnd,
@@ -86,23 +86,11 @@ export function createSynth(tone: Tone) {
     const soft = Math.min(1, Math.max(0, (86 - velocity) / 42))
     const touch = 0.55 * soft + 0.45 * entry
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
-    const backingDb = pianoLead ? curve?.backingDb : undefined
-    // 录音的疏密只作缓和补偿，避免鼓点进来时琴声也突然变重。
-    // 主旋律示范和跟弹读取同一个测量值，原伴奏增益保持不变。
-    const presence =
-      backingDb !== undefined ? Math.min(2.5, Math.max(-0.45, (backingDb + 30) * 0.3)) : 0
-    // 伴奏中的轻音不能连音头和音身一起被盖住。在琴槌之后提高一点
-    // 音身的下限，保留强拍的冲击和原来轻触的明暗差异。
-    const bodyLift =
-      backingDb !== undefined
-        ? 1.7 *
-          Math.max(0, Math.min(1, (76 - velocity) / 24)) *
-          Math.max(0, Math.min(1, (backingDb + 31) / 5))
-        : 0
+    const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
+    const gainDb = presence + bodyLift + (vocal?.gainDb ?? 0) + (curve?.pianoAccentDb ?? 0)
     const trim = pianoLead
-      ? (0.66 * balance * 10 ** ((presence + bodyLift + (vocal?.gainDb ?? 0)) / 20)) /
-        Math.max(1, (velocity / 84) ** 0.85)
+      ? (0.66 * balance * 10 ** (gainDb / 20)) / Math.max(1, (velocity / 84) ** 0.85)
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1

@@ -1,6 +1,18 @@
 import type { DemoEvent } from '../library/phrasing'
 import type { Expression } from '../library/expression'
 
+// 录音的疏密只作缓和补偿。伴奏变响时托住轻声的音身，保留槌击的明暗差。
+// 分析与实际演奏共用同一组数值，原伴奏增益保持不变。
+export function pianoPresence(velocity: number, backingDb?: number) {
+  if (backingDb === undefined) return { presence: 0, bodyLift: 0 }
+  const presence = Math.min(2.5, Math.max(-0.45, (backingDb + 30) * 0.3))
+  const bodyLift =
+    1.7 *
+    Math.max(0, Math.min(1, (76 - velocity) / 24)) *
+    Math.max(0, Math.min(1, (backingDb + 31) / 5))
+  return { presence, bodyLift }
+}
+
 // 同键连唱时，比较收尾 40 ms 和前面 60 ms 的相对响度。轻声唱稳也能
 // 连起来。中间明显收声、只在最后一帧重新变响时给下一字留出抬指时间。
 export function pianoLink(current: Expression, next: Expression, repeat: boolean) {
