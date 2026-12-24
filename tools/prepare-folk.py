@@ -51,7 +51,7 @@ def store(tone, key, samples, start, end):
     x *= min(limit/max(abs(x)), .135/level)
     if tone == 'guzheng' and key == 67:
         x = clean_guzheng_g4(np.rint(x*32767)/32767)
-    add_sample(index.setdefault(tone, []), payload, key, hz, x, point, drift)
+    add_sample(index.setdefault(tone, []), payload, tone, key, hz, x, point, drift)
 
 
 # 文件名沿用上游，实际音高按录音测量。先去掉各音不同长度的空白与弱擦弦。

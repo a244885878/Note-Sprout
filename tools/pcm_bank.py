@@ -7,6 +7,8 @@ import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, correlate, sosfiltfilt
 
+from intonation import tuning_curve
+
 rate = 24000
 
 
@@ -88,9 +90,11 @@ def loop(x, hz):
     return start+size
 
 
-def add_sample(rows, payload, key, hz, x, point, drift):
-    rows.append([key, hz, len(payload), len(x), point, drift])
-    payload.extend(np.rint(x*32767).astype('<i2').tobytes())
+def add_sample(rows, payload, tone, key, hz, x, point, drift):
+    pcm = np.rint(x*32767).astype('<i2')
+    tuning = tuning_curve(tone, key, hz, pcm/32768, point, drift, rate)
+    rows.append([key, hz, len(payload), len(x), point, tuning])
+    payload.extend(pcm.tobytes())
     payload.extend(bytes(-len(payload) % 3))
 
 

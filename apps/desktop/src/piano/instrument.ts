@@ -1,10 +1,12 @@
 import fluidBank from '../assets/FluidR3.bin?url&inline'
 import folkBank from '../assets/Folk.bin?url&inline'
-import type { Tone } from './timbres'
+import { timbres, type Tone } from './timbres'
+import { frequency } from '@notesprout/music-theory'
 
 // FluidR3 GM 3.1 (MIT) 和民乐实录 (CC0)。静态站点与离线转谱工具共用 PCM16，
 // 每个采样按 3 字节对齐，避免在首次按键时解码整个音色库。
-type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, drift: number]
+type Tuning = [seconds: number, cents: number][]
+type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, tuning: Tuning]
 const rate = 24000
 const zones = {} as Record<Tone, Zone[]>
 function openBank(bank: string, base = 0) {
@@ -120,7 +122,8 @@ function decode(context: BaseAudioContext, zone: Zone) {
 
 export function instrument(context: BaseAudioContext, tone: Tone, midi: number, velocity: number) {
   const zone = zoneFor(tone, midi)
-  const [key, unit, , frames, loop, drift] = zone
+  const [key, unit, , frames, loop, tuning] = zone
+  const target = frequency(midi)
   const source = context.createBufferSource()
   source.buffer = decode(context, zone)
   if (loop) {
@@ -134,18 +137,37 @@ export function instrument(context: BaseAudioContext, tone: Tone, midi: number, 
   // 保留录音的瞬态，轻触键更暗。高音区保护基音，避免低通把高音整个削掉。
   const cutoff =
     tone === 'acoustic' ? 950 + 5400 * (velocity / 110) ** 2 : 1000 + 8500 * (velocity / 110) ** 2
-  body.frequency.value = Math.min(context.sampleRate * 0.46, Math.max(unit * 2, cutoff))
+  // 八音盒低音簧片的非整数泛音（约 21.7 倍频）比本音更响。保留金属触点和
+  // 四次谐波，随琴键而非采样分区移动截止频率。
+  const ceiling = tone === 'box' ? target * (7.5 + velocity / 28) : Infinity
+  body.frequency.value = Math.min(
+    ceiling,
+    context.sampleRate * 0.46,
+    Math.max(target * 1.5, unit * 2, cutoff),
+  )
   source.connect(body)
   function start(at: number, skip = 0) {
-    if (drift) {
-      const ratio = unit / (440 * 2 ** ((midi - 69) / 12))
-      // 钢琴只在接近循环时微调。拖动或续播到长音内部时，沿用对应位置的
-      // 校正值，避免重新滑音或把自动化事件排在播放起点之前。
-      const end = tone === 'piano' ? source.loopStart : 0.91
-      const from = tone === 'piano' ? end - 0.16 : 0.36
-      const progress = Math.min(1, Math.max(0, (skip - from) / (end - from)))
-      source.detune.setValueAtTime(drift * progress, at + Math.max(0, from - skip) * ratio)
-      if (skip < end) source.detune.linearRampToValueAtTime(drift, at + (end - skip) * ratio)
+    // 持续乐器向下移调数个八度时，原来的弓头或气头会被拉长数倍。
+    // 只缩短超出真实音域的前导，不截断拨弦或正常演奏范围内的起音。
+    if (!timbres[tone].decay && key - midi > 10) {
+      skip = Math.max(skip, Math.min(0.064, (key - midi - 10) * 0.0025))
+    }
+    // 定音数据用原采样时间。detune 只校正录音，主旋律滑音仍由 playbackRate
+    // 表达。续播或连奏跳过音头时，从当前采样位置插值，不能重放起音的校正。
+    if (tuning.length) {
+      const ratio = unit / target
+      let i = 0
+      while (i + 1 < tuning.length && tuning[i + 1]![0] <= skip) i++
+      const [time, cents] = tuning[i]!
+      const next = tuning[i + 1]
+      const initial =
+        next && time < skip ? cents + ((skip - time) / (next[0] - time)) * (next[1] - cents) : cents
+      source.detune.setValueAtTime(initial, at)
+      if (time > skip) source.detune.setValueAtTime(initial, at + (time - skip) * ratio)
+      while (++i < tuning.length) {
+        const [second, offset] = tuning[i]!
+        source.detune.linearRampToValueAtTime(offset, at + (second - skip) * ratio)
+      }
     }
     source.start(at, skip)
   }

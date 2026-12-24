@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { frequency } from '@notesprout/music-theory'
 import { createSynth, toneLabels, type Tone } from '../src/piano/sound'
-import { zoneFor } from '../src/piano/instrument'
+import { instrument as makeVoice, zoneFor } from '../src/piano/instrument'
 import { toneFamilies } from '../src/piano/timbres'
 
 const param = () => ({
@@ -87,7 +88,7 @@ test.each([52, 53])('钢琴 %i 分区的音身和长按循环都与标称基音�
   const { synth, nodes } = instrument('piano')
   synth.playKey(midi)
   const sample = nodes[0]!.buffer!
-  const [, hz, , frames, loop, drift] = zoneFor('piano', midi)
+  const [, hz, , frames, loop, tuning] = zoneFor('piano', midi)
   for (const [start, end] of [
     [0.12, 0.45],
     [0.4, 0.88],
@@ -103,6 +104,7 @@ test.each([52, 53])('钢琴 %i 分区的音身和长按循环都与标称基音�
   }
   const period = (frames - loop) / sample.sampleRate
   const loopHz = Math.round(hz * period) / period
+  const drift = tuning.at(-1)?.[1] ?? 0
   expect(Math.abs(1200 * Math.log2(loopHz / hz) + drift)).toBeLessThan(0.5)
 })
 
@@ -115,6 +117,44 @@ test('古筝 G4 单次触键的余音没有二次拨弦和异音', () => {
   expect(level(1321) - level(392)).toBeLessThan(-30)
   expect(level(4470) - level(392)).toBeLessThan(-35)
   expect(spectrum(sample, 0.25, 0.29).rms).toBeLessThan(spectrum(sample, 0.18, 0.22).rms * 1.1)
+})
+
+test('全音域定音点按采样时间递增，只校正录音本身的偏移', () => {
+  for (const tone of toneFamilies.flatMap((group) => group.tones)) {
+    for (let midi = 21; midi <= 108; midi++) {
+      const [, , , frames, loop, tuning] = zoneFor(tone, midi)
+      let previous = -1
+      for (const [time, cents] of tuning) {
+        expect(time).toBeGreaterThan(previous)
+        expect(time).toBeLessThanOrEqual((loop || frames) / 24000 + 0.0001)
+        expect(Math.abs(cents)).toBeLessThan(60)
+        previous = time
+      }
+    }
+  }
+})
+
+test.each([
+  ['violin', 90],
+  ['cello', 82],
+] as const)('%s 校正长音循环，换键和续播从当前采样位置开始', (tone, midi) => {
+  const { nodes, context } = instrument(tone)
+  const [, hz, , , loop, tuning] = zoneFor(tone, midi)
+  const [a, b] = tuning
+  const [end, drift] = tuning.at(-1)!
+  expect(drift).toBeGreaterThan(18)
+  const midway = (a![0] + b![0]) / 2
+  const voice = () => makeVoice(context as unknown as AudioContext, tone, midi, 75)
+  voice().start(1, midway)
+  const adjust = nodes[0]!.detune
+  expect(adjust.setValueAtTime).toHaveBeenCalledWith(expect.closeTo((a![1] + b![1]) / 2), 1)
+  expect(adjust.linearRampToValueAtTime).toHaveBeenLastCalledWith(
+    drift,
+    expect.closeTo(1 + ((end - midway) * hz) / frequency(midi)),
+  )
+  voice().start(0, loop / 24000 + 0.1)
+  expect(nodes[1]!.detune.setValueAtTime).toHaveBeenCalledExactlyOnceWith(drift, 0)
+  expect(nodes[1]!.detune.linearRampToValueAtTime).not.toHaveBeenCalled()
 })
 
 test('分类菜单覆盖每个音色且不重复', () => {

@@ -92,7 +92,7 @@ for tone, i in instruments.items():
         if tone == 'saxophone':
             body = np.tile(x[point:], int(np.ceil(rate/(len(x)-point))))
             drift = round(float(1200*np.log2(hz/tune(body, key))), 2)
-        add_sample(rows, payload, key, hz, x, point, drift)
+        add_sample(rows, payload, tone, key, hz, x, point, drift)
     rows.sort()
 
 save_bank('FluidR3.bin', index, payload)
