@@ -416,6 +416,61 @@ const pianoCurve = {
 
 const instrumentalAhead = 0.013
 
+test('快句以实际间隔、换气和原唱轻重分组，不影响慢音、器乐和手动改写的键', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(40), backingDb: -26 }
+  const keys = [70, 72, 58, 80, 69, 68].map((v, i): [number, number, number, number] => [
+    i * 200,
+    i * 200 + 200,
+    60,
+    v,
+  ])
+  const line = demoTrack(
+    keys,
+    keys.map(() => curve),
+  )
+  expect(line.map((n) => n.velocity)).toEqual(keys.map((n) => n[3]))
+  expect(line[2]!.run!.weight).toBeLessThan(line[3]!.run!.weight)
+  expect(line[2]!.run!.linked).toBeCloseTo(1)
+  expect(line[0]!.run!.linked).toBe(0)
+  expect(pianoJoin(line[2]!, line[3], true).run).toBeUndefined()
+  expect(demoTrack(keys).some((n) => n.run)).toBe(false)
+  const edited = demoTrack(
+    keys,
+    keys.map((_, i) => (i === 2 ? undefined : curve)),
+  )
+  expect(edited[1]!.run).toBeUndefined()
+  expect(edited[3]!.run?.linked).toBe(0)
+  const spaced = demoTrack(
+    keys.map(([s, t, k, v]) => [s * 2, t + s, k, v]),
+    keys.map(() => curve),
+  )
+  expect(spaced.some((n) => n.run)).toBe(false)
+})
+
+test('不足 110 毫秒的弱字跟随元音收尾，重新开口时不额外制音', () => {
+  const curve = {
+    step: 0.01,
+    cents: Array<number>(10).fill(0),
+    brightness: Array<number>(10).fill(35),
+    levels: [1, 1, 1, 1, 1, 1, 0.81, 0.57, 0.32, 0.22],
+    backingDb: -26,
+  }
+  const notes = demoTrack(
+    Array.from({ length: 6 }, (_, i) => [i * 100, i * 100 + 100, 60, 68]),
+    Array(6).fill(curve),
+  )
+  const join = pianoJoin(notes[2]!, notes[3])
+  const ending = pianoEnding(curve, join)!
+  expect(ending.from).toBeGreaterThan(0)
+  expect(ending.end).toBeGreaterThan(ending.from)
+  expect(ending.end).toBeLessThan(0.1)
+  expect(ending.gain).toBeLessThan(1)
+  expect(
+    pianoEnding({ ...curve, levels: [1, 1, 1, 1, 1, 1, 0.5, 0.2, 0.3, 0.94] }, join),
+  ).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(notes[2]!, notes[3], true))).toBeUndefined()
+})
+
 test('同键弱声连唱保留共鸣，先换气再发声仍抬指，低精度曲线按两端衔接', () => {
   const quiet = {
     ...pianoCurve,

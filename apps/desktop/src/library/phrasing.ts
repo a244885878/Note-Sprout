@@ -33,16 +33,61 @@ export type DemoEvent = {
   midi: number
   velocity: number
   expression?: Expression
+  // 只在生成演奏轨时推算，示范、跟练和演奏共用，不写入曲谱。
+  run?: { density: number; weight: number; linked: number }
+}
+
+const unit = (v: number) => Math.min(1, Math.max(0, v))
+
+// 从同一口气内的落键间隔判断快句。长音、换气和手动改过的音都会
+// 切断相邻关系。用局部力度找重心，避免在切分音上另加固定拍头。
+function fastPassage(track: DemoEvent[], index: number) {
+  const current = track[index]!
+  if (current.expression?.backingDb === undefined) return
+  let mass = 0,
+    strength = 0,
+    linked = 0
+  for (const direction of [-1, 1]) {
+    let prior = current
+    for (let step = 1; step <= 3; step++) {
+      const other = track[index + step * direction]
+      if (other?.expression?.backingDb === undefined) break
+      const left = direction < 0 ? other : prior
+      const right = direction < 0 ? prior : other
+      const interval = right.start - left.start
+      const gap = interval - left.seconds
+      if (interval > 0.34 || gap > 0.075) break
+      const amount = unit((0.34 - interval) / 0.12) * unit((0.075 - gap) / 0.045)
+      mass += amount
+      strength += amount * other.velocity
+      if (direction < 0 && step === 1) {
+        const dip = other.expression.pianoDipDb
+        const continuity = Math.min(other.expression.levels.at(-1)!, current.expression.levels[0]!)
+        linked = amount * (dip === undefined ? unit((continuity - 0.4) / 0.5) : unit(1 - dip / 5))
+      }
+      prior = other
+    }
+  }
+  const density = unit((mass - 1.4) / 2.1)
+  if (!density) return
+  const weight = unit(0.5 + (current.velocity - strength / mass) / 24)
+  return { density, weight, linked }
 }
 
 export function demoTrack(events: Phrasing, expression?: unknown): DemoEvent[] {
   const curves =
     Array.isArray(expression) && expression.length === events.length ? expression : undefined
-  return events.map(([start, end, midi, velocity], index) => ({
+  const track: DemoEvent[] = events.map(([start, end, midi, velocity], index) => ({
     start: start / 1000,
     seconds: (end - start) / 1000,
     midi,
     velocity,
     expression: readExpression(curves?.[index], end - start),
   }))
+  if (curves)
+    track.forEach((note, i) => {
+      const run = fastPassage(track, i)
+      if (run) note.run = run
+    })
+  return track
 }

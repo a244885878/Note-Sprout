@@ -88,7 +88,15 @@ export function createSynth(tone: Tone) {
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
-    const gainDb = presence + bodyLift + (vocal?.gainDb ?? 0) + (curve?.pianoAccentDb ?? 0)
+    // 密集连唱时放轻弱字，连续元音间少一点槌声，重新咬字时保留起音。
+    const run = vocal && pianoNote?.run
+    // 乐队较响时琴身已有额外增益，弱字和重音容易一同被压平。
+    // 清淡段落保留原有动态，避免把本就很轻的经过音再压低一遍。
+    const pressure = Math.min(1, Math.max(0, ((curve?.backingDb ?? -28) + 28) / 7))
+    const ease = run ? run.density * (1 - run.weight) * pressure : 0
+    const feather = run ? run.linked * run.density * (0.3 + 0.7 * pressure) : 0
+    const gainDb =
+      presence + bodyLift + (vocal?.gainDb ?? 0) + (curve?.pianoAccentDb ?? 0) - 3.4 * ease ** 1.6
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (gainDb / 20)) / Math.max(1, (velocity / 84) ** 0.85)
       : withPedal && source.buffer
@@ -302,7 +310,8 @@ export function createSynth(tone: Tone) {
         ? hammerGain(source.buffer) *
           10 ** (-(bodyLift + join + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
-    const strike = !elapsed && vocal ? hammerLevel * 10 ** (vocal.hammerDb / 20) : hammerLevel
+    const strike =
+      !elapsed && vocal ? hammerLevel * 10 ** ((vocal.hammerDb - 1.6 * feather) / 20) : hammerLevel
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
     if (tone === 'vibraphone') {

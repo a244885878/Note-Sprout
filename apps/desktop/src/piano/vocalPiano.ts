@@ -72,7 +72,8 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
     !instrumental && gap <= 0.025 && interval > 0 && interval <= 4 && note.seconds >= 0.26
       ? next?.expression?.pianoJoinDb
       : undefined
-  return { seconds: note.seconds, gap, overlap, leap, repeat, link, support, dip, leapLift }
+  const run = instrumental ? undefined : note.run
+  return { seconds: note.seconds, gap, overlap, leap, repeat, link, support, dip, leapLift, run }
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
@@ -135,6 +136,31 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。
 export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
+  const original = measuredEnding(curve, join)
+  if (!join?.run || join.support || join.leap || join.seconds > 0.46 || curve.step > 0.02)
+    return original
+  // 快句的元音可能在按键结束前就开始收束。按本键长度观察尾部，
+  // 只做一次下行渐弱，避开换字中间的短凹口和重新张开的元音。
+  const { levels, step } = curve
+  if (levels.length < 6) return original
+  const width = Math.min(Math.round(0.04 / step), Math.floor(levels.length / 4))
+  const last = levels.length - width
+  let tail = 0
+  for (let i = last; i < levels.length; i++) tail += levels[i]!
+  tail /= width
+  if (tail >= 0.76 || levels.at(-1)! > 0.82) return original
+  let high = last - 1
+  while (high >= 0 && levels[high]! < 0.88) high--
+  if (high < 1) return original
+  const { density } = join.run
+  const drop = Math.min(8, 11 * (0.76 - tail)) * density
+  const gain = 10 ** (-drop / 20)
+  if (gain >= (original?.gain ?? 1) || drop < 0.5) return original
+  const from = Math.max(join.seconds * 0.38, high * step - 0.022)
+  return { from, end: join.seconds - width * step * 0.45, gain }
+}
+
+function measuredEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
   const ending = naturalEnding(curve, join)
   if (
     join?.dip === undefined ||
