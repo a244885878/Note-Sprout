@@ -3,7 +3,7 @@ import { analysisRate, type Onset } from './pitch'
 
 // 同一次录音叠上另一声部，响度和基频都可能变了。比较原波形和
 // 一阶差分，要求字头、音身在同一个采样偏移上都能对齐。
-function matches(pcm: Float32Array, n: Onset, shift: number, minimum: number) {
+function matches(pcm: Float32Array, n: Onset, shift: number, minimum: number, fading = false) {
   const a = Math.round(n.start * analysisRate)
   const b = Math.round(n.end * analysisRate)
   if (a < 1 || a + shift < 1 || b > pcm.length || b + shift > pcm.length) return false
@@ -25,6 +25,7 @@ function matches(pcm: Float32Array, n: Onset, shift: number, minimum: number) {
     dy += dv * dv
     dxy += du * dv
   }
+  if (fading && x >= 0.81 * y) return false
   return xy > minimum * Math.sqrt(x * y) && dxy > (minimum - 0.16) * Math.sqrt(dx * dy)
 }
 
@@ -78,12 +79,40 @@ export function joinRepeatedTakes(
     }
     return keyEvidence(model, n.midi, n.start, n.end)
   }
+  // 录音中的节拍延迟会让句尾最后两个音又响一遍。两个键都必须和
+  // 一拍前的波形及其差分对齐、逐个衰减，且没有独立起音，才认作回声。
+  function delayedPair(i: number, left: Onset, right: Onset) {
+    const before = input[i - 2]
+    const previous = input[i - 1]
+    const beat = 2 * step
+    if (
+      !before ||
+      !previous ||
+      left.midi === right.midi ||
+      before.midi !== left.midi ||
+      previous.midi !== right.midi ||
+      Math.abs(left.start - before.start - beat) > step * 0.35 ||
+      Math.abs(right.start - previous.start - beat) > step * 0.35 ||
+      Math.abs(right.end - left.start - beat) > step * 0.4 ||
+      (input[i + 2]?.start ?? Infinity) - right.end < beat
+    )
+      return false
+    const shift = -Math.round(beat * analysisRate)
+    return [left, right].every((note) => {
+      const key = keyEvidence(model, note.midi, note.start, note.end)
+      return key && key.onset < 0.3 && key.mean < 0.26 && matches(pcm, note, shift, 0.52, true)
+    })
+  }
   const output: Onset[] = []
   for (let i = 0; i < input.length; i++) {
     const left = input[i]!,
       right = input[i + 1]
     if (!right || right.start - left.end > 0.025) {
       output.push(left)
+      continue
+    }
+    if (delayedPair(i, left, right)) {
+      i++
       continue
     }
     const first = weak(left)

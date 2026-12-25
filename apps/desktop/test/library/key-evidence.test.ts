@@ -27,6 +27,83 @@ const boundary = () => smooth
 
 afterEach(() => vi.restoreAllMocks())
 
+test('连着滑向长音时等两个模型都确认换键，保留休止和有独立起音的字头', () => {
+  function resolve(gap = 0, earlyAttack = 0, held = true) {
+    const { mark, map } = observations()
+    mark(60, 0.1, 0.52, 181)
+    mark(62, 0.4, 0.52, 25, earlyAttack)
+    mark(62, 0.52, 1, 201, 190)
+    const input = [note(60, 0.1, 0.4 - gap), note(62, 0.4, 1)]
+    return alignEntries(
+      input,
+      0.2,
+      map,
+      (i) => (i < (held ? 54 : 40) ? 60 : 62),
+      stable,
+      new Float32Array(120),
+      new Float32Array(9600),
+      stable,
+    )
+  }
+  expect(resolve()).toEqual([note(60, 0.1, 0.52), note(62, 0.52, 1)])
+  expect(resolve(0.04)[1]!.start).toBe(0.4)
+  expect(resolve(0, 180)[1]!.start).toBe(0.4)
+  expect(resolve(0, 0, false)[1]!.start).toBe(0.4)
+})
+
+test('短字下行需同时听到低音的基频、倍频及独立起音，保留落点的再击', () => {
+  function resolve(root: boolean, harmonic: boolean, onset: number) {
+    const { map, mark } = observations()
+    mark(67, 0.1, 0.7, 191)
+    mark(67, 0.7, 0.9, 50, 52)
+    mark(60, 0.7, 0.9, 42, onset)
+    mark(60, 0.9, 1.24, 181, 212)
+    const input = [note(67, 0.1, 0.7), note(67, 0.7, 0.9), note(60, 0.9, 1.24)]
+    const pcm = new Float32Array(11200)
+    for (let i = 5600; i < 6300; i++) {
+      const phase = (2 * Math.PI * 261.63 * i) / 8000
+      pcm[i] = (root ? 0.1 * Math.sin(phase) : 0) + (harmonic ? 0.06 * Math.cos(phase * 2) : 0)
+    }
+    return alignEntries(
+      input,
+      0.2,
+      map,
+      (i) => (i < 90 ? 67 : 60),
+      stable,
+      new Float32Array(140),
+      pcm,
+      stable,
+    )
+  }
+  expect(resolve(true, true, 150)).toEqual([
+    note(67, 0.1, 0.7),
+    note(60, 0.7, 0.9),
+    note(60, 0.9, 1.24),
+  ])
+  expect(resolve(false, true, 150)[1]!.midi).toBe(67)
+  expect(resolve(true, false, 150)[1]!.midi).toBe(67)
+  expect(resolve(true, true, 36)[1]!.midi).toBe(67)
+})
+
+test('成对的衰减回声才省去，重新发声、未衰减或错开的短音照常保留', () => {
+  const line = [note(58, 0.2, 0.4), note(60, 0.4, 0.6), note(58, 0.6, 0.8), note(60, 0.8, 1)]
+  const resolve = (amount: number, onset: number, move = 0) => {
+    const { map, mark } = observations()
+    mark(58, 0.6, 0.8, 40, onset)
+    mark(60, 0.8, 1, 40, 50)
+    const pcm = new Float32Array(8000)
+    for (let i = 1600; i < 4800; i++) {
+      pcm[i] = ((i * 19) % 127) / 127 - 0.5
+      if (i + move < 4800) pcm[i + 3200 + move] = pcm[i]! * amount
+    }
+    return joinRepeatedTakes(line, 0.2, pcm, map, () => 60, stable)
+  }
+  expect(resolve(0.62, 50)).toEqual(line.slice(0, 2))
+  expect(resolve(1, 50)).toEqual(line)
+  expect(resolve(0.62, 193)).toEqual(line)
+  expect(resolve(0.62, 50, 2)).toEqual(line)
+})
+
 test('齐唱中的两次独立换字保留在原键，孤立峰、倍频和渐强不重击', () => {
   const edge = vi.spyOn(vowel, 'vowelBoundary').mockImplementation((_pcm, _key, at) => ({
     at,

@@ -1,6 +1,7 @@
 import { innerAttacks, keyEvidence, linkedSpan, possibleDisplacement } from './keyEvidence'
 import type { Onset } from './pitch'
 import { glideColor, nasalOpening, vowelBoundary } from './vowel'
+import { lowerEntry } from './unison'
 
 const tick = (seconds: number) => Math.round(seconds * 100)
 
@@ -273,6 +274,63 @@ export function alignEntries(
     if (other && current && other.mean > Math.max(0.35, current.mean + 0.025)) n.midi = key
   }
 
+  // 前一个字仍在原键上唱，后一个长元音的落点却被提前写在滑音起点。
+  // 只有持续音、起音和实测基频都支持同一次移动才改时值，不增加按键。
+  function delayedStep(prev: Onset, n: Onset) {
+    if (n.start !== prev.end || Math.abs(n.midi - prev.midi) !== 2 || n.end - n.start < 0.32) return
+    const start = tick(n.start)
+    const early = keyEvidence(map, prev.midi, n.start, n.start + 0.09)
+    const target = keyEvidence(map, n.midi, n.start, n.start + 0.09)
+    if (!early || !target || early.mean < 0.4 || target.peak > 0.32 || target.onset > 0.42) return
+    const end = Math.min(start + 20, tick(n.end) - 15)
+    for (let at = start + 9; at <= end; at++) {
+      if (!near(at, n.midi) || count(at, at + 12, n.midi) < 9) continue
+      if (count(start, at, prev.midi) < (at - start) * 0.55) return
+      const time = (at - 2) / 100
+      const landing = keyEvidence(map, n.midi, time, time + 0.12)
+      const prior = keyEvidence(map, prev.midi, time, time + 0.12)
+      if (landing && landing.onset > 0.6 && landing.mean > 0.54 && (prior?.mean ?? 0) < 0.32) {
+        prev.end = time
+        n.start = time
+      }
+      return
+    }
+  }
+
+  // 长音后的下行短字容易被旧声部的尾音拉回原键。下一字仅提供
+  // 待核对的音高，本字必须有独立起音和两个实测谱峰。保留真正的再击。
+  function fallingEntry(prev: Onset, n: Onset, next: Onset) {
+    const span = n.end - n.start
+    const jump = n.midi - next.midi
+    if (
+      prev.midi !== n.midi ||
+      jump < 4 ||
+      jump > 9 ||
+      n.start - prev.end > 0.025 ||
+      next.start - n.end > 0.025 ||
+      span < 0.15 ||
+      span > 1.35 * step ||
+      prev.end - prev.start < 2 * span
+    )
+      return
+    const echo = keyEvidence(map, n.midi, n.start, n.start + 0.08)
+    const attack = keyEvidence(map, next.midi, n.start, n.start + 0.08)
+    const landing = keyEvidence(map, next.midi, next.start, Math.min(next.end, next.start + 0.13))
+    if (
+      !echo ||
+      echo.mean > 0.32 ||
+      echo.onset > 0.42 ||
+      !attack ||
+      attack.onset < Math.max(0.45, echo.onset + 0.1) ||
+      !landing ||
+      landing.onset < 0.64 ||
+      landing.mean < 0.48 ||
+      count(tick(next.start), tick(next.end), next.midi) < 8
+    )
+      return
+    if (lowerEntry(pcm, tick(n.start), n.midi, next.midi)) n.midi = next.midi
+  }
+
   const output: Onset[] = []
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i]!,
@@ -292,6 +350,13 @@ export function alignEntries(
       }
     }
   }
-  for (let i = 1; i < output.length; i++) resolveLeap(output[i - 1]!, output[i]!, output[i + 1])
+  for (let i = 1; i < output.length; i++) {
+    const prev = output[i - 1]!,
+      n = output[i]!,
+      next = output[i + 1]
+    resolveLeap(prev, n, next)
+    delayedStep(prev, n)
+    if (next) fallingEntry(prev, n, next)
+  }
   return output
 }

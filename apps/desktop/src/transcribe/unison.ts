@@ -18,6 +18,25 @@ function amplitude(pcm: Float32Array, start: number, key: number) {
   return Math.sqrt(Math.max(0, a * a + b * b - w * a * b))
 }
 
+// 旧音的混响可能在短元音收声后重新成为最清楚的周期。比较字头的
+// 基频和二次谐波，要求两者在相同窗口内都比旧声强，避免只跟到泛音。
+export function lowerEntry(pcm: Float32Array, tick: number, high: number, low: number) {
+  if (low < 21 || high + 12 >= coefficients.length) return false
+  let support = 0
+  for (let j = 1; j <= 7; j++) {
+    const start = (tick + j) * 80 - 280
+    if (start < 0 || start + hann.length > pcm.length) return false
+    const fundamental = amplitude(pcm, start, low)
+    const overtone = amplitude(pcm, start, low + 12)
+    if (
+      fundamental > Math.max(hann.length * 0.006, amplitude(pcm, start, high) * 1.6) &&
+      overtone > Math.max(hann.length * 0.004, amplitude(pcm, start, high + 12) * 1.15)
+    )
+      support++
+  }
+  return support >= 3
+}
+
 // 短暂掉到下方声部时，在两端之间寻找实际仍在唱的音。
 // 候选键必须同时有基频和倍频，不能只凭旋律距离或调内音纠正。
 export function upperVoice(pcm: Float32Array, from: number, to: number, low: number, high: number) {

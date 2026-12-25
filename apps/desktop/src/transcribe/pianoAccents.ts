@@ -5,10 +5,11 @@ import { analysisRate, type Onset } from './pitch'
 type Played = Onset & { velocity: number }
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 
-// 用字头至元音的前 140 ms 比较重音。高通削弱低频串音，再用差分保留
-// 辅音与明亮元音的区别。拖腔长度和最后的换气不参与这一击。
+// 前 10 ms 只预热高通，不把窗口切口或瞬态齿音算成重音。
+// 比较接下来至 140 ms 的元音能量，少量保留亮度差异。
 function vocalAttack(voice: Float32Array, note: Onset) {
   const from = Math.round(note.start * analysisRate)
+  const attack = from + Math.round(0.01 * analysisRate)
   const end = Math.min(
     voice.length,
     Math.round(Math.min(note.end, note.start + 0.14) * analysisRate),
@@ -21,9 +22,9 @@ function vocalAttack(voice: Float32Array, note: Onset) {
     const change = sample - previous
     high = 0.89 * (high + change)
     previous = sample
-    energy += high * high + 1.5 * change * change
+    if (i >= attack) energy += high * high + 0.3 * change * change
   }
-  return 10 * Math.log10(Math.max(1e-10, energy / Math.max(1, end - from)))
+  return 10 * Math.log10(Math.max(1e-10, energy / Math.max(1, end - attack)))
 }
 
 // 音符的力度曲线按各自的元音归一化过，无法直接比较交界处的响度。
@@ -102,7 +103,7 @@ export function pianoAccents(notes: Played[], curves: Expression[], voice: Float
         const neighbor = local[j]!
         const clarity = clamp((Math.min(current.sung, neighbor.sung) + 37) / 9, 0, 1)
         const weight = clarity * (Math.abs(j - i) === 1 ? 1 : 0.45)
-        const change = 0.89 * clamp(current.sung - neighbor.sung, -8, 8)
+        const change = clamp(current.sung - neighbor.sung, -8, 8)
         sum += weight * clamp(change - (current.played - neighbor.played), -4, 4)
         total += weight
         prior = other
