@@ -17,21 +17,21 @@ import {
   lyricFiles,
   isLyric,
   importWords,
-  readAudio,
-  readMusic,
   readWords,
   sample,
 } from '../importer/read'
-import { buildSong, copyTitle, type Definition } from '../importer/definition'
+import { buildSong, type Definition } from '../importer/definition'
 import type { Song } from '../library/catalog'
 import { useCollection, type Entry } from './context'
 import { originalFile } from './cache'
+import { byTitle, inspectImport } from './duplicate'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
 import AlignLyrics, { type Alignment } from '../lyrics/alignment/AlignLyrics'
 import ImportLyrics from '../lyrics/ImportLyrics'
 import { savedText } from '../lyrics/source'
+import sprout from '@/assets/sprout.svg'
 import './import.css'
 
 type Props = {
@@ -44,10 +44,12 @@ type Props = {
 export default function ImportForm({ back, select, busy, setBusy, source }: Props) {
   const { add, ready, entries } = useCollection()
   const attempt = useRef<AbortController | null>(null)
+  const saving = useRef(false)
   const alignment = useRef<Alignment>(null)
   const [item, setItem] = useState<{
     data: Definition
     file: File
+    fileKey?: string
     preview: Song
     backing?: Blob
     original: boolean
@@ -60,10 +62,15 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const [raw, setRaw] = useState<string | undefined>(source?.raw)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<File[]>()
+  const [duplicate, setDuplicate] = useState<{ id: string; otherVersion?: File[] }>()
   const [reading, setReading] = useState<Pick<File, 'name'>>()
   const loading = !!reading
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
+  const existing = duplicate && entries.find((row) => row.id === duplicate.id)
+  const otherVersion = duplicate?.otherVersion
+  const sameFile = !source && item?.fileKey && entries.find((row) => row.fileKey === item.fileKey)
+  const conflict = sameFile || (item && byTitle(entries, title))
   const recommendation = preview && recommendScore(preview.solo)
   const words = useMemo(
     () => (item ? importWords(item.preview, item.audioLyrics, raw) : (raw ?? '')),
@@ -77,9 +84,14 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     setAuthor('')
     setError('')
   }
-  async function read(files: File[], original = false) {
+  async function read(files: File[], original = false, version = false) {
     if ((!files.length && !original) || busy || loading) return
     setRetry(undefined)
+    setDuplicate(undefined)
+    if (!ready) {
+      setError('请等待曲库载入后再添加。')
+      return
+    }
     const tunes = files.filter((file) => !isLyric(file))
     const words = files.filter(isLyric)
     if (tunes.length > 1 || words.length > 1) {
@@ -116,18 +128,18 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
             backing = blob
           },
         }
-        const { audioLyrics, ...data } = source
-          ? await readAudio(file, request.signal, options, {
-              title: copyTitle(
-                source.song.title,
-                entries.map((row) => row.song.title),
-              ),
-              author: source.song.author,
-            })
-          : await readMusic(file, request.signal, options)
+        const result = await inspectImport(file, request.signal, options, entries, source, version)
         if (request.signal.aborted) return
+        if (result.duplicate) {
+          setDuplicate({
+            id: result.duplicate.id,
+            otherVersion: result.identical ? undefined : files,
+          })
+          return
+        }
+        const { audioLyrics, ...data } = result.music
         const preview = buildSong({ ...data, author: data.author || '作者未知' })
-        setItem({ data, file, preview, backing, audioLyrics, original })
+        setItem({ data, file, fileKey: result.key, preview, backing, audioLyrics, original })
         setTitle(data.title)
         setAuthor(data.author)
       }
@@ -149,7 +161,8 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     }
   }
   async function submit() {
-    if (!ready || !item || loading || busy || !title.trim()) return
+    if (!ready || !item || loading || busy || saving.current || !title.trim() || conflict) return
+    saving.current = true
     setBusy(true)
     setError('')
     try {
@@ -161,15 +174,16 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           : undefined
       const aligned = text ? (prior ?? (await alignment.current?.forSave())) : undefined
       select(
-        await add(
-          data,
-          text,
-          data.format === '音频' || item.backing ? item.file : undefined,
-          item.backing,
+        await add(data, text, {
+          audio: data.format === '音频' || item.backing ? item.file : undefined,
+          fileKey: item.fileKey,
+          reanalyze: !!source,
+          backing: item.backing,
           aligned,
-        ),
+        }),
       )
     } catch (e) {
+      saving.current = false
       setError(e instanceof Error ? e.message : '未能保存，请重试。')
       setBusy(false)
     }
@@ -180,6 +194,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       <div
         className="file-block"
         data-drag={drag}
+        data-matched={!!existing}
         onDragOver={(e) => {
           e.preventDefault()
           if (!disabled) setDrag(true)
@@ -203,6 +218,41 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
               attempt.current?.abort()
               setReading(undefined)
             }}
+          />
+        ) : existing ? (
+          <Alert
+            role="status"
+            showIcon
+            icon={<img src={sprout} alt="" />}
+            classNames={{
+              root: 'import-match',
+              icon: 'match-sprout',
+              section: 'match-details',
+              title: 'match-title',
+              description: 'match-hint',
+              actions: 'match-actions',
+            }}
+            title={'曲库里已有《' + existing.song.title + '》'}
+            description={
+              !otherVersion
+                ? '不用重新识别，选用后就能弹。'
+                : existing.song.preset === 'fingerstyle'
+                  ? '已有吉他指弹谱，新版本会单独保存。'
+                  : '曲名相同，新版本会单独保存。'
+            }
+            action={
+              <>
+                <LocalUpload multiple accept={musicFiles + ',' + lyricFiles} onFiles={read}>
+                  <Button type="text">换个文件</Button>
+                </LocalUpload>
+                {otherVersion && (
+                  <Button onClick={() => void read(otherVersion, false, true)}>导入新版本</Button>
+                )}
+                <Button autoFocus type="primary" onClick={() => select(existing.song)}>
+                  {otherVersion ? '选用原谱' : '直接选用'}
+                </Button>
+              </>
+            }
           />
         ) : item && preview ? (
           <div className="parsed-file">
@@ -427,6 +477,18 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         rows={item ? 8 : 5}
         placeholder="每行一句，或粘贴带时间标记的 LRC 歌词"
       />
+      {conflict && (
+        <Alert
+          type="warning"
+          showIcon
+          title={sameFile ? '这个文件已在曲库中。' : '曲库里已有同名曲目，请修改曲名。'}
+          action={
+            <Button size="small" disabled={disabled} onClick={() => select(conflict.song)}>
+              选用已有曲目
+            </Button>
+          }
+        />
+      )}
       {error && !retry && <Alert type="error" title={error} showIcon />}
       <div className="import-actions">
         <small>文件仅保存在本机，请使用有权用于学习的曲目。</small>
@@ -436,7 +498,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         <Button
           type="primary"
           loading={busy}
-          disabled={!ready || !item || loading || !title.trim()}
+          disabled={!ready || !item || loading || !title.trim() || !!conflict}
           htmlType="submit"
         >
           {source ? '另存并选用' : '添加并选用'}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import {
   ReadOutlined,
   ArrowLeftOutlined,
@@ -29,10 +29,16 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [source, setSource] = useState<Entry>()
   const [view, setView] = useState(initial)
   const list = useRef<HTMLDivElement>(null)
+  const addButton = useRef<ComponentRef<typeof Button>>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部')
   const [busy, setBusy] = useState(false)
   const adding = view === 'add'
+  useLayoutEffect(() => {
+    // 取消添加后原按钮随表单卸载，焦点留在弹窗内，Esc 才能继续关闭曲库。
+    if (!adding && document.activeElement === document.body)
+      addButton.current?.focus({ preventScroll: true })
+  }, [adding])
   const rows = entries.filter(
     (row) =>
       matches(row.song, query) && (filter === '全部' || hasWords(row) === (filter === '有歌词')),
@@ -115,6 +121,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                 onChange={(value) => search(query, value)}
               />
               <Button
+                ref={addButton}
                 type="primary"
                 icon={<PlusOutlined aria-hidden="true" />}
                 disabled={!ready}

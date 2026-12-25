@@ -3,7 +3,15 @@ import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { buildSong, prepare, type Definition } from '../importer/definition'
 import { checkedAlignment, parseLines } from '../lyrics/timeline'
 import { commit, listSaved, storageError } from './cache'
-import { Collection, canRemove, defaults, restoreEntries, unavailable, type Entry } from './context'
+import {
+  Collection,
+  canRemove,
+  defaults,
+  restoreEntries,
+  unavailable,
+  type Entry,
+  type ImportDetails,
+} from './context'
 
 const builtIn = defaults.filter((row) => !canRemove(row))
 
@@ -41,12 +49,12 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     }
   }, [])
 
-  async function write(row: Entry, remove = false, audio?: File, backing?: Blob) {
+  async function write(row: Entry, remove = false, details?: ImportDetails) {
     if (!ready) return unavailable()
     const { song, ...saved } = row
     const change = { ...saved, revision: saved.revision + 1 }
     try {
-      await commit(change, audio, remove, backing)
+      await commit(change, details?.audio, remove, details?.backing, details?.reanalyze)
     } catch (error) {
       throw new Error(storageError(error), { cause: error })
     }
@@ -60,7 +68,7 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     })
     channel.current?.postMessage('changed')
   }
-  async function add(data: Definition, raw: string, audio?: File, backing?: Blob, timed?: string) {
+  async function add(data: Definition, raw: string, details: ImportDetails) {
     const name = prepare(
       data,
       raw,
@@ -68,8 +76,12 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     )
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
     const song = buildSong(data, id)
-    const aligned = checkedAlignment(song, raw, timed)
-    await write({ song, data, raw, aligned, id, name, revision: 0 }, false, audio, backing)
+    const aligned = checkedAlignment(song, raw, details.aligned)
+    await write(
+      { song, data, raw, aligned, id, name, revision: 0, fileKey: details.fileKey },
+      false,
+      details,
+    )
     return song
   }
   async function remove(row: Entry) {

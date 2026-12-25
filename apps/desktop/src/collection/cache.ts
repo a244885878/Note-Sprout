@@ -4,6 +4,7 @@ import type { Definition } from '../importer/definition'
 export type Saved = {
   id: string
   name?: string
+  fileKey?: string
   data?: Definition
   raw: string
   aligned?: string
@@ -45,7 +46,15 @@ export async function originalFile(id: string) {
   return stored && new Blob([stored.bytes], { type: stored.type })
 }
 
-export async function commit(change: Saved, file?: File, remove = false, backing?: Blob) {
+const duplicate = '曲库里已有这个文件，请直接选用已有曲目。'
+
+export async function commit(
+  change: Saved,
+  file?: File,
+  remove = false,
+  backing?: Blob,
+  reanalyze = false,
+) {
   // 在事务开始前读取字节，避免浏览器依赖原文件句柄或提前结束事务。
   const stem = backing && { bytes: await backing.arrayBuffer(), type: backing.type }
   const clip = file
@@ -59,9 +68,7 @@ export async function commit(change: Saved, file?: File, remove = false, backing
       const audio = tx.objectStore('audio')
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('曲库已更新，请刷新后重试。'))
-      const previous = scores.get(change.id)
-      previous.onsuccess = () => {
-        const prior = previous.result as Saved | undefined
+      function save(prior?: Saved) {
         if (prior?.deleted || (prior?.revision ?? 0) !== change.revision - 1) {
           tx.abort()
           return
@@ -90,12 +97,30 @@ export async function commit(change: Saved, file?: File, remove = false, backing
           tx.abort()
         }
       }
+      // 两个标签页可能同时通过选文件时的检查。写入前在同一事务里复核，
+      // 仅读取谱面记录，编辑歌词和删除曲目仍只查一条。
+      if (change.fileKey && change.revision === 1 && !reanalyze && !remove) {
+        const query = scores.getAll()
+        query.onsuccess = () => {
+          const rows = query.result as Saved[]
+          if (rows.some((row) => !row.deleted && row.fileKey === change.fileKey)) {
+            reject(new Error(duplicate))
+            tx.abort()
+            return
+          }
+          save(rows.find((row) => row.id === change.id))
+        }
+      } else {
+        const previous = scores.get(change.id)
+        previous.onsuccess = () => save(previous.result as Saved | undefined)
+      }
     })
   } finally {
     db.close()
   }
 }
 export function storageError(error: unknown) {
+  if (error instanceof Error && error.message === duplicate) return duplicate
   if (error instanceof DOMException && error.name === 'ConstraintError')
     return '曲名已存在，请换一个名字。'
   if (error instanceof DOMException && error.name === 'QuotaExceededError')

@@ -66,18 +66,20 @@ export function restoreEntries(catalog: Entry[], records: Saved[]) {
   return { rows: [...fixed, ...songs], invalid }
 }
 
+export type ImportDetails = {
+  audio?: File
+  backing?: Blob
+  aligned?: string
+  fileKey?: string
+  reanalyze?: boolean
+}
+
 type Model = {
   entries: Entry[]
   ready: boolean
   issue: string
   reload: () => void
-  add: (
-    data: Definition,
-    lyrics: string,
-    audio?: File,
-    backing?: Blob,
-    aligned?: string,
-  ) => Promise<Song>
+  add: (data: Definition, lyrics: string, details: ImportDetails) => Promise<Song>
   saveWords: (row: Entry, raw: string, aligned?: string) => Promise<void>
   remove: (row: Entry) => Promise<void>
 }
