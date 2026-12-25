@@ -27,7 +27,7 @@ const instrumentalAhead = 0.013
 export function createSynth(tone: Tone) {
   const context = new AudioContext({ latencyHint: 'interactive' })
   const output = context.createGain()
-  const setRecording = connectOutput(context, output)
+  const mix = connectOutput(context, output)
   const playBand = createRhythmSection(context, output)
   const master = context.createGain()
   master.gain.value = 0.6
@@ -88,6 +88,8 @@ export function createSynth(tone: Tone) {
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
+    const backingDb = vocal ? curve?.backingDb : undefined
+    if (backingDb !== undefined) mix.balance(start, backingDb)
     // 密集连唱时放轻弱字，连续元音间少一点槌声，重新咬字时保留起音。
     const run = vocal && pianoNote?.run
     // 乐队较响时琴身已有额外增益，弱字和重音容易一同被压平。
@@ -358,6 +360,7 @@ export function createSynth(tone: Tone) {
     })
     const lift: Release = () => {
       const now = context.currentTime
+      if (backingDb !== undefined && now < start) mix.cancelBalance(start)
       if (now >= tail) return
       const fade = manual ? Math.max(now, start + Math.max(attack, 0.025)) : now
       let until = tail
@@ -410,6 +413,7 @@ export function createSynth(tone: Tone) {
   }
   function changeTone(next: Tone) {
     if (next === tone) return
+    if (tone === 'piano') mix.resetBalance()
     releasePedal()
     tone = next
     prune()
@@ -529,7 +533,7 @@ export function createSynth(tone: Tone) {
     releasePedal,
     playBand,
     changeTone,
-    setRecording,
+    setRecording: mix.setRecording,
     volume: output.gain,
   }
 }

@@ -24,11 +24,32 @@ const ensemble = softLimit(0.175, 0.03, -5.95)
 
 export function connectOutput(context: AudioContext, output: GainNode) {
   const compressor = context.createDynamicsCompressor()
+  const lead = context.createGain()
   const limiter = context.createWaveShaper()
-  output.connect(compressor).connect(limiter).connect(context.destination)
+  output.connect(compressor)
+  lead.connect(limiter).connect(context.destination)
+  // 录音由媒体元素独立播放。只补偿被乐队盖住的钢琴主线，位置放在
+  // 压缩器后、原限幅器前，避免推高琴槌时把整句的轻重一起压平。
+  function balance(start: number, backingDb: number) {
+    if (!active && start <= context.currentTime) return
+    // 轻伴奏加 1 dB，强伴奏最多 4 dB。让响度跟随乐句缓变，
+    // 相邻的短键仍按原力度区分重音和经过音。
+    const density = Math.min(1, Math.max(0, (backingDb + 33) / 12))
+    const db = 1 + 3 * density
+    lead.gain.setTargetAtTime(10 ** (db / 20), start, 0.2)
+  }
+  function resetBalance() {
+    lead.gain.cancelScheduledValues(context.currentTime)
+    lead.gain.setTargetAtTime(1, context.currentTime, 0.015)
+  }
   let active: boolean | undefined
   function setRecording(recording: boolean) {
     if (active === recording) return
+    // 首批示范音符早于界面切入播放状态就已排好。启用时保留这些
+    // 自动化事件，离开合奏时取消它们，独奏始终直通原限幅器。
+    if (active !== undefined) compressor.disconnect()
+    if (active) resetBalance()
+    compressor.connect(recording ? lead : limiter)
     active = recording
     compressor.threshold.value = recording ? -20 : -12
     compressor.knee.value = recording ? 5 : 10
@@ -38,5 +59,10 @@ export function connectOutput(context: AudioContext, output: GainNode) {
     limiter.curve = recording ? ensemble : solo
   }
   setRecording(false)
-  return setRecording
+  return {
+    setRecording,
+    balance,
+    resetBalance,
+    cancelBalance: (at: number) => lead.gain.cancelScheduledValues(at),
+  }
 }
