@@ -1301,6 +1301,35 @@ test('长气口回看最后的元音，按原速时间收弦，跳到气口中�
   expect(pianoEnding(renewed)).toBeUndefined()
 })
 
+test('独奏指弹示范单独校准钢琴响度，保留时值和其他音色', () => {
+  function render(tone: Tone, picking: boolean) {
+    const { synth, gains, nodes } = instrument(tone)
+    const score: ScoreData = compileScore(
+      [[[60, null, null, null, null, null, null, null], [80]]],
+      120,
+      [[0, 240, 60, 80]],
+    )
+    score.instrumental = true
+    if (picking) score.picking = new Map()
+    const player = createPlayback('demo', 0, 1, synth, vi.fn(), score)
+    const gain = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+    const start = nodes[0]!.start.mock.calls[0]
+    const stop = nodes[0]!.stop.mock.calls[0]
+    player.stop()
+    return { gain, start, stop }
+  }
+  const solo = render('piano', true)
+  const lead = render('piano', false)
+  const difference = 20 * Math.log10(solo.gain / lead.gain)
+  expect(difference).toBeGreaterThan(4.4)
+  expect(difference).toBeLessThan(5)
+  expect(solo.start).toEqual(lead.start)
+  expect(solo.stop).toEqual(lead.stop)
+  for (const tone of ['acoustic', 'epiano'] as const) {
+    expect(render(tone, true)).toEqual(render(tone, false))
+  }
+})
+
 test('器乐分轨的主奏与跟弹共用钢琴余量，短停顿不按歌声的辅音填满', () => {
   const { synth, nodes, gains } = instrument('piano')
   const score: ScoreData = compileScore(

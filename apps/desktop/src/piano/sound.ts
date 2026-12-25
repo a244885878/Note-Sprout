@@ -75,6 +75,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       curve?: Expression
       speed?: number
       lead?: boolean
+      picking?: boolean
       pedal?: number
       written?: number
       pianoNote?: ReturnType<typeof pianoJoin> & { advance: number; offset: number }
@@ -179,8 +180,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         0.36 * bodyShade -
         0.68 * excess
       : gainDb
+    // 指弹独奏没有录音伴奏。保留器乐主线的触键和制音，单独匹配独奏音量。
+    const pianoGain = options.picking ? 1.14 : 0.66
     const trim = pianoLead
-      ? (0.66 * balance * 10 ** (leadDb / 20)) / ceilingGain
+      ? (pianoGain * balance * 10 ** (leadDb / 20)) / ceilingGain
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1
@@ -640,6 +643,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     offset = 0,
     speed = 1,
     instrumental = false,
+    picking = false,
   ) {
     return schedule(start, () => {
       if (!timbres[tone].decay) return legato(tone, track, index, start, offset, speed)
@@ -660,6 +664,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
           note.velocity,
           {
             lead: true,
+            picking,
             curve: note.expression,
             speed,
             pianoNote: {

@@ -98,7 +98,15 @@ export function createPlayback(
         const velocity = note.velocity * (remaining / duration)
         const release =
           demo && audio.playDemo
-            ? audio.playDemo(demo, pending, attack, offset * speed, speed, score.instrumental)
+            ? audio.playDemo(
+                demo,
+                pending,
+                attack,
+                offset * speed,
+                speed,
+                score.instrumental,
+                !!score.picking,
+              )
             : audio.play(
                 'midi' in note ? note.midi : note.key.midi,
                 attack,
