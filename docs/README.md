@@ -11,9 +11,9 @@
 | 决策 | 采用的方案 |
 | --- | --- |
 | 工程组织 | 一个 Monorepo。日常开发在 `dev`。经明确授权合入 `main` 后发布公开网页。 |
-| 1.0 Web · 8 分 | [desktop](../apps/desktop/) 产出静态网页。优先改善钢琴弹人声的音准、连贯性和弹唱前奏，保留原乐队伴奏。 |
-| 2.0 桌面 · 10 分 | [Electron](../apps/desktop/electron/) 在 Windows 和 macOS 复用 React 界面，评估本机高精度识谱和专业音源。 |
-| 2.0 移动 · 10 分 | [mobile](../apps/mobile/) 用一个 Flutter 工程覆盖 iOS、iPadOS 和 Android。手机、平板都以横屏演奏为主，按可用空间安排琴键和谱面。 |
+| 1.0 Web · 8 分 | [desktop](../apps/desktop/) 产出静态网页。保留免安装导入，规划可选的[本机增强工具](技术/音频引擎与录音.md#原生音频工具规划)。 |
+| 2.0 桌面 · 10 分 | [Electron](../apps/desktop/electron/) 在 Windows 和 macOS 复用 React 界面，内置原生识谱与演奏引擎。 |
+| 2.0 移动 · 10 分 | [mobile](../apps/mobile/) 用一个 Flutter 工程覆盖 iOS、iPadOS 和 Android。内置适配设备的原生引擎，横屏优先。 |
 | 曲谱互通 | 先设计离线文件往返，保留两种谱版、逐音表现和时间线。可选携带有权使用的伴奏和歌词，接收端无需重新识谱。 |
 | 数据 | 当前本机处理和保存。私人文件不进 Git 或公开构建。后期再评估用服务器和数据库存储用户曲库。 |
 | 授权 | 自有代码沿用仓库的 [MIT 许可证](../LICENSE)。非商业的开发动机不改变 MIT 条款。 |
