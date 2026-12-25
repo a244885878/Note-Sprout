@@ -1,7 +1,7 @@
 import { audioModes, audioTip, type AudioMode } from '../importer/audioModes'
 import { SeparationError, type ImportOptions } from '../transcribe/separate'
 import { recommendScore } from '../piano/recommendation'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Tag, Segmented, Tooltip } from 'antd'
 import {
   DownloadOutlined,
@@ -44,6 +44,8 @@ type Props = {
 export default function ImportForm({ back, select, busy, setBusy, source }: Props) {
   const { add, ready, entries } = useCollection()
   const attempt = useRef<AbortController | null>(null)
+  const fileBlock = useRef<HTMLDivElement>(null)
+  const previousHeight = useRef(0)
   const saving = useRef(false)
   const alignment = useRef<Alignment>(null)
   const [item, setItem] = useState<{
@@ -64,7 +66,10 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const [retry, setRetry] = useState<File[]>()
   const [duplicate, setDuplicate] = useState<{ id: string; otherVersion?: File[] }>()
   const [reading, setReading] = useState<Pick<File, 'name'>>()
+  const [slow, setSlow] = useState(false)
   const loading = !!reading
+  const checking = loading && !item && !source && progress === undefined
+  const showOptions = !item && (!loading || checking)
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
   const existing = duplicate && entries.find((row) => row.id === duplicate.id)
@@ -77,6 +82,29 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     [item, raw],
   )
   useEffect(() => () => attempt.current?.abort(), [])
+  useLayoutEffect(() => {
+    const block = fileBlock.current
+    const from = previousHeight.current
+    previousHeight.current = 0
+    if (
+      !block ||
+      !from ||
+      !existing ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    // 窄屏长曲名和操作按钮可能换行，只在确实需要更多空间时平滑调整高度。
+    const to = block.getBoundingClientRect().height
+    if (Math.abs(to - from) < 1) return
+    const motion = block.animate(
+      [
+        { height: from + 'px', overflow: 'clip' },
+        { height: to + 'px', overflow: 'clip' },
+      ],
+      { duration: 180, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+    )
+    return () => motion.cancel()
+  }, [existing, duplicate])
   function clearFile() {
     setRaw(source?.raw)
     setItem(undefined)
@@ -87,7 +115,6 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   async function read(files: File[], original = false, version = false) {
     if ((!files.length && !original) || busy || loading) return
     setRetry(undefined)
-    setDuplicate(undefined)
     if (!ready) {
       setError('请等待曲库载入后再添加。')
       return
@@ -107,6 +134,10 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     attempt.current = request
     setError('')
     setReading(original && source ? { name: source.song.title } : (tunes[0] ?? words[0]))
+    setSlow(false)
+    const delay = window.setTimeout(() => {
+      if (!request.signal.aborted) setSlow(true)
+    }, 180)
     setProgress(undefined)
     let file = tunes[0]
     if (file && item) clearFile()
@@ -131,6 +162,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         const result = await inspectImport(file, request.signal, options, entries, source, version)
         if (request.signal.aborted) return
         if (result.duplicate) {
+          previousHeight.current = fileBlock.current?.getBoundingClientRect().height ?? 0
           setDuplicate({
             id: result.duplicate.id,
             otherVersion: result.identical ? undefined : files,
@@ -139,6 +171,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         }
         const { audioLyrics, ...data } = result.music
         const preview = buildSong({ ...data, author: data.author || '作者未知' })
+        setDuplicate(undefined)
         setItem({ data, file, fileKey: result.key, preview, backing, audioLyrics, original })
         setTitle(data.title)
         setAuthor(data.author)
@@ -149,6 +182,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       }
     } catch (reason) {
       if (!request.signal.aborted) {
+        setDuplicate(undefined)
         if (!original && reason instanceof SeparationError) setRetry(files)
         setError(
           reason instanceof Error && !(reason instanceof DOMException)
@@ -157,6 +191,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         )
       }
     } finally {
+      window.clearTimeout(delay)
       if (!request.signal.aborted) setReading(undefined)
     }
   }
@@ -192,9 +227,11 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   return (
     <Form className="import-form" onFinish={submit}>
       <div
+        ref={fileBlock}
         className="file-block"
         data-drag={drag}
         data-matched={!!existing}
+        data-checking={checking}
         onDragOver={(e) => {
           e.preventDefault()
           if (!disabled) setDrag(true)
@@ -210,7 +247,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           void read(Array.from(e.dataTransfer.files))
         }}
       >
-        {reading ? (
+        {reading && (!checking || slow) && (
           <ImportProgress
             file={reading}
             progress={progress}
@@ -219,108 +256,115 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
               setReading(undefined)
             }}
           />
-        ) : existing ? (
-          <Alert
-            role="status"
-            showIcon
-            icon={<img src={sprout} alt="" />}
-            classNames={{
-              root: 'import-match',
-              icon: 'match-sprout',
-              section: 'match-details',
-              title: 'match-title',
-              description: 'match-hint',
-              actions: 'match-actions',
-            }}
-            title={'曲库里已有《' + existing.song.title + '》'}
-            description={
-              !otherVersion
-                ? '不用重新识别，选用后就能弹。'
-                : existing.song.preset === 'fingerstyle'
-                  ? '已有吉他指弹谱，新版本会单独保存。'
-                  : '曲名相同，新版本会单独保存。'
-            }
-            action={
-              <>
-                <LocalUpload multiple accept={musicFiles + ',' + lyricFiles} onFiles={read}>
-                  <Button type="text">换个文件</Button>
+        )}
+        {(!reading || checking) && (
+          <div className="file-choice" inert={checking}>
+            {existing ? (
+              <Alert
+                role="status"
+                showIcon
+                icon={<img src={sprout} alt="" />}
+                classNames={{
+                  root: 'import-match',
+                  icon: 'match-sprout',
+                  section: 'match-details',
+                  title: 'match-title',
+                  description: 'match-hint',
+                  actions: 'match-actions',
+                }}
+                title={'曲库里已有《' + existing.song.title + '》'}
+                description={
+                  !otherVersion
+                    ? '不用重新识别，选用后就能弹。'
+                    : existing.song.preset === 'fingerstyle'
+                      ? '已有吉他指弹谱，新版本会单独保存。'
+                      : '曲名相同，新版本会单独保存。'
+                }
+                action={
+                  <>
+                    <LocalUpload multiple accept={musicFiles + ',' + lyricFiles} onFiles={read}>
+                      <Button type="text">换个文件</Button>
+                    </LocalUpload>
+                    {otherVersion && (
+                      <Button onClick={() => void read(otherVersion, false, true)}>
+                        导入新版本
+                      </Button>
+                    )}
+                    <Button autoFocus type="primary" onClick={() => select(existing.song)}>
+                      {otherVersion ? '选用原谱' : '直接选用'}
+                    </Button>
+                  </>
+                }
+              />
+            ) : item && preview ? (
+              <div className="parsed-file">
+                <SoundOutlined aria-hidden="true" />
+                <div>
+                  <Tooltip title={item.file.name}>
+                    <strong>{item.file.name}</strong>
+                  </Tooltip>
+                  <small>
+                    {preview.format} · {preview.solo.measures.length} 小节 · {preview.solo.bpm} BPM
+                  </small>
+                </div>
+                <Preview song={preview} />
+                <LocalUpload
+                  disabled={busy}
+                  multiple
+                  accept={(source ? audioFiles : musicFiles) + ',' + lyricFiles}
+                  onFiles={read}
+                >
+                  <Button disabled={busy}>更换</Button>
                 </LocalUpload>
-                {otherVersion && (
-                  <Button onClick={() => void read(otherVersion, false, true)}>导入新版本</Button>
-                )}
-                <Button autoFocus type="primary" onClick={() => select(existing.song)}>
-                  {otherVersion ? '选用原谱' : '直接选用'}
+                <Button
+                  type="text"
+                  icon={<CloseOutlined aria-hidden="true" />}
+                  disabled={busy}
+                  aria-label="移除文件"
+                  onClick={clearFile}
+                >
+                  移除
                 </Button>
-              </>
-            }
-          />
-        ) : item && preview ? (
-          <div className="parsed-file">
-            <SoundOutlined aria-hidden="true" />
-            <div>
-              <Tooltip title={item.file.name}>
-                <strong>{item.file.name}</strong>
-              </Tooltip>
-              <small>
-                {preview.format} · {preview.solo.measures.length} 小节 · {preview.solo.bpm} BPM
-              </small>
-            </div>
-            <Preview song={preview} />
-            <LocalUpload
-              disabled={busy}
-              multiple
-              accept={(source ? audioFiles : musicFiles) + ',' + lyricFiles}
-              onFiles={read}
-            >
-              <Button disabled={busy}>更换</Button>
-            </LocalUpload>
-            <Button
-              type="text"
-              icon={<CloseOutlined aria-hidden="true" />}
-              disabled={busy}
-              aria-label="移除文件"
-              onClick={clearFile}
-            >
-              移除
-            </Button>
-          </div>
-        ) : source ? (
-          <div className="parsed-file saved-audio">
-            <SoundOutlined aria-hidden="true" />
-            <div>
-              <Tooltip title={source.song.title}>
-                <strong>{source.song.title}</strong>
-              </Tooltip>
-              <small>用本机原音重新识别，试听后可另存。旧谱和歌词会保留。</small>
-            </div>
-            <span className="recognize-actions">
-              <Button type="primary" disabled={busy} onClick={() => void read([], true)}>
-                开始识别
-              </Button>
-              <LocalUpload disabled={busy} accept={audioFiles} onFiles={read}>
-                <Button disabled={busy}>改选文件</Button>
+              </div>
+            ) : source ? (
+              <div className="parsed-file saved-audio">
+                <SoundOutlined aria-hidden="true" />
+                <div>
+                  <Tooltip title={source.song.title}>
+                    <strong>{source.song.title}</strong>
+                  </Tooltip>
+                  <small>用本机原音重新识别，试听后可另存。旧谱和歌词会保留。</small>
+                </div>
+                <span className="recognize-actions">
+                  <Button type="primary" disabled={busy} onClick={() => void read([], true)}>
+                    开始识别
+                  </Button>
+                  <LocalUpload disabled={busy} accept={audioFiles} onFiles={read}>
+                    <Button disabled={busy}>改选文件</Button>
+                  </LocalUpload>
+                </span>
+              </div>
+            ) : (
+              <LocalUpload
+                disabled={busy}
+                multiple
+                accept={musicFiles + ',' + lyricFiles}
+                onFiles={read}
+              >
+                <Button className="pick-music" type="text" disabled={busy}>
+                  <FolderOpenOutlined aria-hidden="true" />
+                  <span>
+                    <strong>选择曲谱或音频</strong>
+                    <small>也可以把曲子和歌词一起拖到这里</small>
+                  </span>
+                </Button>
               </LocalUpload>
-            </span>
+            )}
           </div>
-        ) : (
-          <LocalUpload
-            disabled={busy}
-            multiple
-            accept={musicFiles + ',' + lyricFiles}
-            onFiles={read}
-          >
-            <Button className="pick-music" type="text" disabled={busy}>
-              <FolderOpenOutlined aria-hidden="true" />
-              <span>
-                <strong>选择曲谱或音频</strong>
-                <small>也可以把曲子和歌词一起拖到这里</small>
-              </span>
-            </Button>
-          </LocalUpload>
         )}
       </div>
-      {!item && !loading && (
-        <div className="audio-mode">
+      {showOptions && (
+        <div className="audio-mode" inert={checking}>
           <span>音频识别</span>
           <Segmented<AudioMode>
             aria-label="音频识别"
@@ -328,7 +372,13 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
             onChange={setMode}
             options={audioModes}
           />
-          <small>{audioTip(mode)}</small>
+          <small className="mode-tips">
+            {audioModes.map(({ value }) => (
+              <span key={value} aria-hidden={value !== mode}>
+                {audioTip(value)}
+              </span>
+            ))}
+          </small>
           {error && retry && (
             <Alert
               type="error"
@@ -343,7 +393,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           )}
         </div>
       )}
-      {!item && !loading && !source && (
+      {showOptions && !source && (
         <div className="instructions" aria-label="格式建议">
           <p>
             <Tag variant="filled">首选</Tag>
