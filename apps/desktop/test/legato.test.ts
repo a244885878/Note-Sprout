@@ -664,6 +664,131 @@ test.each([0.01, 0.02])('同键再击按 %s 秒曲线提前放开已收声的元
   expect(pair(weak, 60, 400, true)[1]!.restrike).toBeUndefined()
 })
 
+test('同键慢句区分提前收声、交界处换气和连续元音，保留换气里的余响', () => {
+  function pair(quiet: number, pianoDipDb?: number) {
+    const levels = Array<number>(40).fill(1)
+    if (quiet) levels.fill(0.18, -quiet)
+    else levels.fill(0.68, 25, 33)
+    const curve = {
+      levels,
+      step: 0.01,
+      brightness: levels.map(() => 40),
+      cents: levels.map(() => 0),
+      backingDb: -25,
+      pianoDipDb,
+    }
+    const [a, b] = demoTrack(
+      [
+        [0, 400, 60, 74],
+        [400, 800, 60, 64],
+      ],
+      [curve, curve],
+    )
+    const join = pianoJoin(a!, b)
+    const end = pianoEnding(curve, join)
+    return { join, end, points: pianoContour(curve, join, end) }
+  }
+  const connected = pair(0, 0)
+  expect(connected.join.repeatCarry).toBe(1)
+  expect(connected.points![2]!.db).toBeLessThan(connected.points![1]!.db)
+  expect(connected.points![3]!.db).toBeGreaterThan(connected.points![1]!.db)
+  expect(pair(0).join.repeatCarry).toBe(0)
+  const late = pair(14, 6)
+  expect(late.end!.end).toBeCloseTo(0.375)
+  for (const early of [pair(14, 0), pair(14)]) {
+    expect(early.join.repeatCarry).toBe(0)
+    expect(early.end!.end).toBeLessThan(late.end!.end)
+    expect(early.end!.from).toBeLessThan(early.end!.end)
+    expect(early.end!.gain).toBeLessThan(pair(10, 0).end!.gain)
+    expect(early.end!.gain).toBeGreaterThanOrEqual(10 ** (-16 / 20))
+    expect(early.points![3]!.db + 20 * Math.log10(early.end!.gain)).toBeLessThan(0)
+  }
+})
+
+test('同样长的辅音接在短元音后，额外制音更轻，保留当前琴音', () => {
+  function damping(vowel: number) {
+    const levels = [...Array<number>(vowel).fill(1), ...Array<number>(16).fill(0.2)]
+    const duration = levels.length * 10
+    const curve = {
+      levels,
+      step: 0.01,
+      cents: levels.map(() => 0),
+      brightness: levels.map(() => 45),
+      backingDb: -25,
+      pianoDipDb: 0,
+    }
+    const [first, second] = demoTrack(
+      [
+        [0, duration, 57, 56],
+        [duration, 2 * duration, 57, 67],
+      ],
+      [curve, curve],
+    )
+    const join = pianoJoin(first!, second)
+    const ending = pianoEnding(curve, join)!
+    expect(ending.early).toBe(true)
+    expect(ending.end).toBeGreaterThan(ending.from)
+    return ending.gain
+  }
+  expect(damping(9)).toBeGreaterThan(damping(18))
+})
+
+test('同键重音后给弱音让位，短促换气保留音身，改谱后不沿用', () => {
+  function pair(dip: number, velocity: number, edited = false) {
+    const curve = {
+      ...pianoCurve,
+      brightness: Array<number>(20).fill(44),
+      backingDb: -25,
+      pianoDipDb: dip,
+    }
+    const [a, b] = demoTrack(
+      [
+        [0, 200, 60, 78],
+        [200, 400, 60, velocity],
+      ],
+      [curve, edited ? undefined : curve],
+    )
+    const join = pianoJoin(a!, b)
+    return { join, end: pianoEnding(curve, join) }
+  }
+  const soft = pair(6, 52)
+  expect(soft.end!.gain).toBeLessThan(pair(6, 78).end!.gain)
+  expect(soft.join.nextStrike!.softer).toBe(1)
+  expect(pair(6, 52, true).join.nextStrike).toBeUndefined()
+  const deep = pair(16, 78)
+  expect(deep.end!.from).toBeGreaterThan(pair(10, 78).end!.from)
+  expect(deep.end!.gain).toBeLessThan(pair(10, 78).end!.gain)
+  expect(deep.end!.gain).toBeGreaterThan(0.14)
+})
+
+test('慢句仅在连续同键中间按力度方向拉开轻重，快句、长音和断开的乐句不加重', () => {
+  function peak(velocity: number, next: number, ms = 400) {
+    const levels = Array<number>(ms / 10).fill(1)
+    const curve = {
+      step: 0.01,
+      levels,
+      cents: levels.map(() => 0),
+      brightness: levels.map(() => 40),
+      backingDb: -26,
+      pianoDipDb: 0,
+    }
+    const track = demoTrack(
+      [
+        [0, ms, 60, 68],
+        [ms, 2 * ms, 60, velocity],
+        [2 * ms, 3 * ms, next, 70],
+      ],
+      [curve, curve, curve],
+    )
+    const { synth, gains } = instrument('piano')
+    synth.playDemo(track, 1, 1)
+    return gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+  }
+  expect(peak(78, 60)).toBeGreaterThan(peak(78, 62))
+  expect(peak(58, 60)).toBeLessThan(peak(58, 62))
+  for (const length of [200, 600]) expect(peak(78, 60, length)).toBeCloseTo(peak(78, 62, length), 6)
+})
+
 test('同键快句的轻重取自谱面，独立起播、变速和按键选择相同触点', () => {
   const curve = {
     ...pianoCurve,
@@ -1557,6 +1682,43 @@ test('同键再击、级进和协和换指的旧弦依次放长，遇到长休�
       calls.every(([gain, time], i) => !i || (time > calls[i - 1]![1] && gain < calls[i - 1]![0])),
     ).toBe(true)
   }
+})
+
+test.each([0.5, 1, 1.25])('%s 倍速同键连唱只多留起音所需的余响，变速不重敲', (speed) => {
+  const curve = {
+    ...pianoCurve,
+    brightness: Array<number>(20).fill(43),
+    backingDb: -27,
+    pianoDipDb: 0,
+  }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 72],
+      [200, 400, 60, 66],
+    ],
+    [curve, curve],
+  )
+  const { synth, gains, nodes, rates } = instrument('piano')
+  const first = synth.playDemo(track, 0, 1, 0, speed)
+  const boundary = 1 + 0.2 / speed
+  const envelope = gains[2]!
+  const damp = envelope.setValueAtTime.mock.lastCall![1]
+  expect(damp).toBeGreaterThan(boundary)
+  expect(damp).toBeLessThanOrEqual(boundary + 0.008)
+  const ramps = envelope.exponentialRampToValueAtTime.mock.calls
+  expect(ramps.at(-3)![1]).toBeLessThan(boundary + 0.05)
+  expect(ramps.at(-1)![1]).toBeCloseTo(boundary + 0.38)
+  first.retime!(1.04, 0.04 * speed, 1)
+  const adjusted = 1.04 + 0.2 - 0.04 * speed
+  expect(envelope.setValueAtTime.mock.lastCall![1] - adjusted).toBeCloseTo(damp - boundary, 6)
+  synth.playDemo(track, 1, adjusted)
+  expect(nodes).toHaveLength(2)
+  expect(nodes[1]!.start.mock.calls[0]![0]).toBe(adjusted)
+  // 两击取自正常和轻力度的不同实录，按各自采样的基频核对实际音高。
+  expect(rates[1]!.value * zoneFor('gentle', 60)[1]).toBeCloseTo(
+    rates[0]!.value * zoneFor('normal', 60)[1],
+    6,
+  )
 })
 
 test.each([0.5, 1, 1.25])('%s 倍速跟练同键再击只制音一次，提前按键仍收弦', (speed) => {

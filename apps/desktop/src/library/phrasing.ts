@@ -37,7 +37,14 @@ export type DemoEvent = {
   run?: { density: number; weight: number; linked: number }
   repeatTouch?: number
   legatoTouch?: number
-  restrike?: { touch: number; quick: number; release?: { duration: number; dropDb: number } }
+  restrike?: {
+    touch: number
+    quick: number
+    softer: number
+    separation: number
+    contrastDb: number
+    release?: { duration: number; dropDb: number }
+  }
 }
 
 const unit = (v: number) => Math.min(1, Math.max(0, v))
@@ -80,7 +87,15 @@ function restrike(prev: DemoEvent, note: DemoEvent): DemoEvent['restrike'] {
   const lighter = unit(0.5 + (prev.velocity - note.velocity) / 28)
   const touch = (0.3 + 0.7 * lighter) * (0.8 + 0.2 * linked)
   const quick = unit((0.3 - prev.seconds) / 0.1) * (1 - linked)
-  return { touch, quick, release }
+  // 同键由重到轻时让前后两次击弦共享力度差。确实收过声的字头
+  // 可以直接落键，不需要再用连唱时较缓的起音。
+  const softer = unit((prev.velocity - note.velocity - 8) / 16)
+  const separation = unit(((prev.expression.pianoDipDb ?? 0) - 3) / 5)
+  // 慢句同键连击的中间音容易被两边的余响压平。按原有的重轻方向
+  // 补一点对比，快句已有分组力度，长音则靠琴弦自身衰减。
+  const amount = unit(Math.min((note.seconds - 0.23) / 0.1, (0.55 - note.seconds) / 0.1))
+  const contrastDb = amount * Math.max(-0.6, Math.min(0.6, (note.velocity - prev.velocity) * 0.09))
+  return { touch, quick, softer, separation, contrastDb, release }
 }
 
 // 从同一口气内的落键间隔判断快句。长音、换气和手动改过的音都会

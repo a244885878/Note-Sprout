@@ -151,7 +151,11 @@ export function createSynth(tone: Tone) {
     // 落键前按合计增益收缓重击，整键使用同一系数，避免追着波形调音量。
     const excess = layer ? Math.max(0, gainDb + 20 * Math.log10(keyGain / ceilingGain) - 2.55) : 0
     // 快速抬指后，第二次槌击本身已经清晰，少加一次字头重音。
-    const repeatDb = 0.51 * depth - 0.82 * quick * Math.min(1, Math.max(0, accent + 0.35))
+    const repeatDb =
+      (pianoNote?.nextStrike && restrike ? restrike.contrastDb : 0) +
+      0.51 * depth -
+      0.55 * (restrike?.softer ?? 0) -
+      0.82 * quick * Math.min(1, Math.max(0, accent + 0.35))
     const leadDb = layer
       ? gainDb + 0.08 + 0.265 * pressure + 0.17 * contact + repeatDb - 0.68 * excess
       : gainDb
@@ -228,7 +232,7 @@ export function createSynth(tone: Tone) {
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = layer
-      ? 0.003 + 0.002 * entry + 0.015 * contact + 0.002 * depth
+      ? 0.003 + 0.002 * entry + 0.015 * contact + 0.002 * depth * (1 - (restrike?.separation ?? 0))
       : pianoLead
         ? 0.002 +
           0.004 * touch +
@@ -289,6 +293,7 @@ export function createSynth(tone: Tone) {
       // 连唱同一音时让旧弦托到下一次触键，再在新槌音内迅速收掉。
       // 两端的元音都清晰时才贴键，保留换气、辅音和旧谱原有的抬指。
       const connected = repeat && vocal ? link ** 2 : 0
+      const repeatCarry = layer && pianoNote ? pianoNote.repeatCarry : 0
       const repeatLift = vocal
         ? 0.022 * (1 - connected) * (recorded ? 1 - 0.1 * link : 1)
         : 0.022 - 0.01 * link
@@ -306,9 +311,15 @@ export function createSynth(tone: Tone) {
       // 再从前一键扣一次。手弹晚松手时也只计算剩下的余音。
       const clipped = layer && pianoNote?.recordedNext ? wanted - resonance : 0
       const overlap = Math.min(ring, Math.max(0, (pianoNote?.overlap ?? 0) / rate - clipped))
+      // 持续的同键元音在新琴槌起音时还需要旧弦支撑。只延后制音器
+      // 落下的时刻，最多 8 ms，不推迟下一键或延长整段释放。
       const damp =
         pianoNote && pianoNote.gap < 0.32
-          ? Math.max(start + rise, at, end - Math.min(ring, overlap + breathTime) - liftTime)
+          ? Math.max(
+              start + rise,
+              at,
+              end - Math.min(ring, overlap + breathTime) - liftTime + 0.008 * repeatCarry,
+            )
           : end
       if (decay) {
         const sustain = Math.min(damp, start + sustainTime - elapsed)
@@ -341,7 +352,7 @@ export function createSynth(tone: Tone) {
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat
-            ? 0.045 - (layer ? 0.027 : 0.032) * connected
+            ? 0.045 - (layer ? 0.027 : 0.032) * connected + 0.007 * repeatCarry
             : 0.052 + shared * 0.061
         envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(

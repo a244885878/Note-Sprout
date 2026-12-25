@@ -93,12 +93,16 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
   const run = instrumental ? undefined : note.run
   const recorded = !instrumental && note.expression?.backingDb !== undefined
   const recordedNext = recorded && next?.expression?.backingDb !== undefined
+  const nextStrike = recordedNext && repeat && gap < 0.025 ? next?.restrike : undefined
   return {
     seconds: note.seconds,
     repeatTouch: recorded ? note.repeatTouch : undefined,
     legatoTouch: recorded ? note.legatoTouch : undefined,
     restrike: recorded ? note.restrike : undefined,
-    repeatRelease: recordedNext && repeat && gap < 0.025 ? next?.restrike?.release : undefined,
+    repeatRelease: nextStrike?.release,
+    nextStrike,
+    // 只有交界和前一字尾都没有收声，才让前一根弦托住下一次槌击。
+    repeatCarry: nextStrike && !nextStrike.release && dip !== undefined ? Math.max(0, 1 - dip) : 0,
     recordedNext,
     gap,
     overlap,
@@ -213,24 +217,36 @@ export function pianoContour(
   const open = gap > 0.12
   // 句末扣掉琴弦自然衰减和已有制音。连唱只在交界前按实测换气
   // 轻托或收弦，不延长音符，也不改动下一次击键的时间。
-  const taper = ending ? clamp(-20 * Math.log10(ending.gain), 0, 5) : 0
+  const drop = ending ? -20 * Math.log10(ending.gain) : 0
+  const taper = clamp(drop, 0, 5)
   const tail = open ? clamp((power(0.68, 0.94) - body + 0.65) * 0.8 + taper * 0.55, -5, 1) : 0
   // 慢句的琴弦在换键前已经自然衰减。只在实测元音仍连续时托住末端，
   // 快句减少托音，避免经过音和下一键叠在一起。
   const support = 1.65 + 2.3 * clamp((seconds - 0.2) / 0.24, 0, 1)
   // 早已收声的音只托住余响，不能在下一击之前又升回原来的强度。
+  const recovery = join.repeatRelease
+    ? 1 + 0.55 * clamp((join.repeatRelease.duration - 0.1) / 0.03, 0, 1)
+    : 0.55
+  const lift = join.repeatRelease
+    ? Math.min(recovery * support, Math.max(0, drop - 0.8))
+    : recovery * support
   const link = ending?.early
-    ? (join.repeatRelease ? 1 : 0.55) * support * clamp(1 - (dip ?? 0) / 2, 0, 1)
+    ? lift * clamp(1 - (dip ?? 0) / 2, 0, 1)
     : dip === undefined
       ? 0
       : support * clamp(1 - dip / 1.8, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
-  if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link)) < 0.05) return
+  // 连着唱的同键慢音有时先放轻再接上重音，避免从音身一路平推到字尾。
+  const slope =
+    join.repeatCarry && !ending?.early && seconds >= 0.26
+      ? clamp((power(0.59, 0.82) - body) * 0.62, -3, 1.8)
+      : 0
+  if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link), Math.abs(slope)) < 0.05) return
   // 用三段的大致时长做功率补偿，让轻重变化尽量留在本键内部。
   const trim = -10 * Math.log10(0.28 * 10 ** (head / 10) + 0.43 + 0.29 * 10 ** (tail / 10))
   const points = [
     { time: 0.1 * seconds, db: trim + head },
     { time: 0.4 * seconds, db: trim },
-    { time: (open ? 0.58 : 0.81) * seconds, db: trim },
+    { time: (open ? 0.58 : slope ? 0.71 : 0.81) * seconds, db: trim + slope },
     { time: (open ? 0.93 : 0.98) * seconds, db: open ? trim + tail : link },
   ]
   if (!open && link > 0) points.push({ time: seconds + 0.06, db: 0 })
@@ -259,14 +275,40 @@ export function pianoEnding(
   // 同键再击前，辅音有时占了整个交界窗，两侧都很轻。按前一段
   // 元音的实际结束位置松键，给下一击留出空间。沿用一条制音曲线。
   const release = join.repeatRelease
-  if (release && seconds >= 0.27 && seconds <= 0.65 && release.duration >= 0.09) {
+  if (release && seconds >= 0.19 && seconds <= 0.85 && release.duration >= 0.09) {
+    const { duration, dropDb } = release
     const original = current ? -20 * Math.log10(current.gain) : 0
-    const target = Math.min(12, (release.dropDb - 1.6) * 1.18)
-    if (target > original) {
+    const vowel = seconds - duration
+    const unit = (x: number) => Math.min(1, Math.max(0, x))
+    // 交界窗已落在气口里时，从元音结束的位置算收弦。前后都轻的长
+    // 辅音不能当成连唱。短音仍留出音身，最后的余响由轮廓轻托。
+    const breath =
+      (dip ?? 0) < 1.5
+        ? unit((duration - 0.1) / 0.03) * unit((dropDb - 5) / 4) * unit((vowel - 0.075) / 0.055)
+        : 0
+    const from = seconds - Math.min(seconds * 0.62, duration + 0.035)
+    // 凹口在交界处仍很清晰时，等到临近下一击再收完。提前收完会
+    // 把两个音之间的换气压平，听不出重新咬字。
+    if (dip !== undefined && dip >= 4.5 && seconds >= 0.27) {
+      const depth = Math.max(original, Math.min(13, (dropDb - 1) * 1.4))
+      return { from, end: seconds - 0.025, gain: 10 ** (-depth / 20), early: true }
+    }
+    // 只有几十毫秒的元音经不起第二次强制音，否则上一个音的余响
+    // 会盖住当前的基音。按有效元音长度限制额外衰减。
+    const target = Math.min(
+      12 + 4 * unit((duration - 0.12) / 0.03),
+      (dropDb - 1.6) * 1.18 + 5 * breath,
+      original + 6 * unit((vowel - 0.05) / 0.08) + 5 * breath,
+    )
+    if (target > original && (breath > 0 || (seconds >= 0.27 && seconds <= 0.65))) {
       return {
-        from: seconds - Math.min(seconds * 0.58, release.duration + 0.045),
-        end: seconds - Math.min(0.135, release.duration * 0.73),
-        gain: 10 ** (-Math.min(target, original + 6) / 20),
+        from: breath ? from : seconds - Math.min(seconds * 0.58, duration + 0.045),
+        end:
+          seconds -
+          (breath
+            ? Math.min(seconds * 0.48, 0.14, duration * 0.81)
+            : Math.min(0.135, duration * 0.73)),
+        gain: 10 ** (-target / 20),
         early: true,
       }
     }
@@ -304,13 +346,20 @@ export function pianoEnding(
   }
   // 同键抬指与大跳本身已有制音。为室内余响留出余量，短音至少保留
   // 前半个音身，换气再深也不切成静音。
-  const lift = leap ? 2 : repeat ? 2.4 : 1.2
+  // 下一字明显更轻时，减少旧弦遮盖。很深的短气口要收得更快，
+  // 不能把前一字的有效元音也一起压低。
+  const deep = join.nextStrike ? Math.max(0, Math.min(1, (dip - 11) / 3)) : 0
+  const softer = (join.nextStrike?.softer ?? 0) * Math.max(0, Math.min(1, (dip - 3) / 2))
+  const lift = leap ? 2 : repeat ? 2.4 - 1.7 * softer - 1.6 * deep : 1.2
   // 直接放轻制音器，不在制音之后拉回音量。至少保留一半的收声。
-  const depth = Math.max(0, Math.min(13.5, (dip - lift) * 1.4))
+  const depth = Math.max(0, Math.min(13.5 + 3 * deep, (dip - lift) * 1.4))
   const drop = depth - Math.min(depth * 0.5, 1.7 * join.vowelDb)
   const gain = 10 ** (-drop / 20)
   if (gain >= (current?.gain ?? 1)) return current
-  const span = Math.min(0.065 + Math.max(0, Math.min(0.035, (fall - 2) * 0.005)), seconds * 0.54)
+  const span = Math.min(
+    0.065 - 0.016 * deep + Math.max(0, Math.min(0.035, (fall - 2) * 0.005)),
+    seconds * 0.54,
+  )
   return { from: seconds - span, end: seconds - 0.02, gain }
 }
 
