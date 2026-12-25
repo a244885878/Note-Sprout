@@ -797,6 +797,40 @@ test('分轨快句按实际收声深度抬指，保留连唱和换气，低精�
   expect(pianoEnding(coarse, pianoJoin(left, pause))).toEqual(pianoEnding(coarse))
 })
 
+test.each([0.01, 0.02])('步长 %s 秒的短元音不会被力度窗和制音连续压轻', (step) => {
+  const levels = Array.from({ length: 0.16 / step }, (_, i) => (i * step < 0.08 ? 1.2 : 0.12))
+  const curve = {
+    step,
+    levels,
+    cents: levels.map(() => 0),
+    brightness: levels.map(() => 45),
+    backingDb: -30,
+    pianoDipDb: 13,
+  }
+  const left = { midi: 60, velocity: 64, start: 0, seconds: 0.16, expression: curve }
+  const right = { ...left, midi: 63, start: 0.16 }
+  const join = pianoJoin(left, right)
+  const calm = pianoJoin({ ...left, expression: { ...curve, levels: levels.map(() => 1) } }, right)
+  expect(join.vowelDb).toBeGreaterThan(2)
+  expect(join.vowelDb).toBeLessThanOrEqual(2.6)
+  expect(calm.vowelDb).toBe(0)
+  const eased = pianoEnding(curve, join)!
+  const plain = pianoEnding(curve, calm)!
+  expect(eased.gain).toBeGreaterThan(plain.gain)
+  expect(eased.gain).toBeLessThanOrEqual(Math.sqrt(plain.gain))
+  expect(eased.end).toBe(plain.end)
+  expect(pianoJoin(left, right, true).vowelDb).toBe(0)
+  expect(pianoJoin(left, { ...right, expression: undefined }).vowelDb).toBe(0)
+  expect(pianoJoin(left, { ...right, start: 0.24 }).vowelDb).toBe(0)
+  for (const change of [
+    { pianoDipDb: 1 },
+    { step: 0.04 },
+    { backingDb: -20 },
+    { backingDb: undefined },
+  ])
+    expect(pianoJoin({ ...left, expression: { ...curve, ...change } }, right).vowelDb).toBe(0)
+})
+
 test('级进只在收声处放轻，大跳只推迟抬指，旧谱与器乐保持原有时值', () => {
   const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44) }
   function join(midi: number, pianoDipDb?: number, instrumental = false) {

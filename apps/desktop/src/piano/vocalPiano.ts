@@ -33,6 +33,24 @@ export function pianoLink(current: Expression, next: Expression, repeat: boolean
   return unit((tail - 0.1) / 0.16) * unit((entry - 0.15) / 0.47) * unit((low / high - 0.14) / 0.56)
 }
 
+// 很短的元音可能在 140 ms 的力度窗里已经收声。比较前 60 ms 与整窗，
+// 只补回提前收声丢掉的力度，避免随后的制音又把短音压轻一遍。
+function shortVowel(curve: Expression, seconds: number, dip: number) {
+  const { step, levels, backingDb } = curve
+  if (step > 0.02 || seconds >= 0.26 || dip <= 5 || backingDb === undefined) return 0
+  function energy(span: number) {
+    const count = Math.min(levels.length, Math.round(span / step))
+    let total = 0
+    for (let i = 0; i < count; i++) total += levels[i]! ** 2
+    return Math.max(0.025, total / Math.max(1, count))
+  }
+  const loss = 10 * Math.log10(energy(0.06) / energy(0.14))
+  const unit = (value: number) => Math.min(1, Math.max(0, value))
+  // 密集乐队已有轻声补偿，避免叠加。稳定元音不需要再托起。
+  const amount = unit((0.26 - seconds) / 0.08) * unit((dip - 5) / 5) * unit((-21 - backingDb) / 6)
+  return amount * Math.min(2.6, Math.max(0, (loss - 0.6) * 1.65))
+}
+
 export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = false) {
   const silence = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
   // 器乐没有清辅音。只衔接数帧内的换指，明确的短休止及时收弦。
@@ -84,6 +102,8 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
     link,
     support,
     dip,
+    vowelDb:
+      dip !== undefined && note.expression ? shortVowel(note.expression, note.seconds, dip) : 0,
     leapLift,
     run,
     recorded,
@@ -229,7 +249,9 @@ export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoi
   // 同键抬指与大跳本身已有制音。为室内余响留出余量，短音至少保留
   // 前半个音身，换气再深也不切成静音。
   const lift = leap ? 2 : repeat ? 2.4 : 1.2
-  const drop = Math.min(13.5, (dip - lift) * 1.4)
+  // 直接放轻制音器，不在制音之后拉回音量。至少保留一半的收声。
+  const depth = Math.max(0, Math.min(13.5, (dip - lift) * 1.4))
+  const drop = depth - Math.min(depth * 0.5, 1.7 * join.vowelDb)
   const gain = 10 ** (-drop / 20)
   if (gain >= (current?.gain ?? 1)) return current
   const span = Math.min(0.065 + Math.max(0, Math.min(0.035, (fall - 2) * 0.005)), seconds * 0.54)

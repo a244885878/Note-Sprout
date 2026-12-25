@@ -115,6 +115,7 @@ export function createSynth(tone: Tone) {
     const calibration = layer ? -1.76 + 1.04 * pressure : 0
     const gainDb =
       calibration +
+      (pianoNote?.vowelDb ?? 0) +
       presence +
       bodyLift +
       (vocal ? vocal.gainDb + vocal.filterTrimDb : 0) +
@@ -310,7 +311,7 @@ export function createSynth(tone: Tone) {
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat
-            ? 0.045 - (layer ? 0.025 : 0.032) * connected
+            ? 0.045 - 0.032 * connected
             : 0.052 + shared * 0.061
         envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
@@ -400,7 +401,7 @@ export function createSynth(tone: Tone) {
     const hammerDb = vocal?.hammerDb ?? 0
     const strikeDb =
       (layer
-        ? 0.82 * hammerDb + 0.5 - 1.35 * repeated
+        ? 0.82 * hammerDb + 0.5 - 0.85 * repeated
         : recorded
           ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
           : hammerDb) -
