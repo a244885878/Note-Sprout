@@ -35,6 +35,7 @@ export type DemoEvent = {
   expression?: Expression
   // 只在生成演奏轨时推算，示范、跟练和演奏共用，不写入曲谱。
   run?: { density: number; weight: number; linked: number }
+  repeatTouch?: number
 }
 
 const unit = (v: number) => Math.min(1, Math.max(0, v))
@@ -86,6 +87,22 @@ export function demoTrack(events: Phrasing, expression?: unknown): DemoEvent[] {
   }))
   if (curves)
     track.forEach((note, i) => {
+      // 同键连唱时，前一字收了多少声决定是否贴键，后一字的轻重决定
+      // 这一击保留多少槌声。休止、人工改谱和没有分轨的曲目不推断。
+      const prev = track[i - 1]
+      const dip = prev?.expression?.pianoDipDb
+      if (
+        prev &&
+        prev.midi === note.midi &&
+        dip !== undefined &&
+        dip < 4 &&
+        prev.expression?.backingDb !== undefined &&
+        note.expression?.backingDb !== undefined &&
+        note.start - prev.start - prev.seconds < 0.025
+      ) {
+        const lighter = unit(0.5 + (prev.velocity - note.velocity) / 26)
+        note.repeatTouch = (1 - dip / 4) * (0.3 + 0.7 * lighter)
+      }
       const run = fastPassage(track, i)
       if (run) note.run = run
     })

@@ -76,6 +76,7 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
   const recorded = !instrumental && note.expression?.backingDb !== undefined
   return {
     seconds: note.seconds,
+    repeatTouch: recorded ? note.repeatTouch : undefined,
     gap,
     overlap,
     leap,
@@ -128,8 +129,8 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
     2360 * (light - 0.35) +
     72 * presence +
     640 * density ** 1.4
-  // 鼓和低音会盖住钢琴的基音。给中频的弦音留一点空间，避免为了
-  // 听清轻声应答而把整句压成一样响。只用原来分轨时记录的伴奏响度。
+  // 乐队中的中频峰值增益会让连续的琴槌发出鼻音。改用缓降的高频
+  // 搁架，保留基音，轻声应答稍微多留些泛音。
   const backing = Math.min(1, Math.max(0, ((backingDb ?? -39) + 39) / 16))
   const weak = Math.min(1, Math.max(0, (50 - velocity) / 18))
   const reply = weak * Math.min(1, Math.max(0, (light - 0.25) / 0.45))
@@ -146,7 +147,7 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
     // 滤波补偿与滤波器一起使用，避免转谱时再次把它算进相邻键的重音。
     filterTrimDb: -1.6 * shade,
     gainDb: 1.2 - 0.1 * hammerDb + accent + 1.6 * backing * reply,
-    midDb: backing * (4.4 + 1.8 * reply),
+    shelfDb: backing ? Math.min(1, backing * 2) * (-3.2 + 0.76 * backing + 0.45 * reply) : 0,
     rise: 0.002 * entry,
     hammerDb: hammerDb * (1 + 0.22 * backing),
     colorShift,

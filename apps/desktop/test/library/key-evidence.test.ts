@@ -552,6 +552,32 @@ test('叠唱中的同键短音须有独立谱峰和实际基频，保护真同�
   expect(join()).toEqual(line)
 })
 
+test('八度叠唱须两层起音、实测上声部和前后走向都支持才保留经过音', () => {
+  const { map, mark } = observations()
+  const line = [note(61, 0.1, 0.3), note(63, 0.3, 0.48), note(63, 0.48, 0.72)]
+  const pcm = Float32Array.from(
+    { length: 8000 },
+    (_, i) => Math.sin((2 * Math.PI * 293.66 * i) / 8000) * 0.15,
+  )
+  mark(63, 0.3, 0.48, 46, 82)
+  mark(62, 0.3, 0.48, 55, 177)
+  mark(51, 0.3, 0.48, 63, 116)
+  mark(50, 0.3, 0.48, 96, 180)
+  const join = (lower = 50, notes = line) =>
+    joinRepeatedTakes(notes, 0.21, pcm, map, () => lower, stable)
+  expect(join()[1]!.midi).toBe(62)
+  expect(join(51)).toEqual(line)
+  expect(join(50, line.slice(1))).toEqual(line.slice(1))
+  mark(50, 0.3, 0.48, 96, 122)
+  expect(join()).toEqual(line)
+  mark(50, 0.3, 0.48, 96, 180)
+  mark(62, 0.3, 0.48, 55, 112)
+  expect(join()).toEqual(line)
+  mark(62, 0.3, 0.48, 55, 177)
+  pcm.fill(0)
+  expect(join()).toEqual(line)
+})
+
 test('叠唱大跳前的上行短音同时核对本地起音和同次录音的两段波形', () => {
   const { map, mark } = observations()
   const pcm = repeatedInput()

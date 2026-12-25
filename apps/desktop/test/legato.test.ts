@@ -575,7 +575,37 @@ test('短音变速、从音身续播和照谱手弹沿用同一条力度曲线�
   expect(hand.nodes).toHaveLength(1)
 })
 
-test('分轨的轻声应答突出琴弦中频，强奏、普通弱音和没有伴奏的谱不跟着加重', () => {
+test('同键再击区分轻声和重音，换气、改谱、休止和器乐不继承前一击', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(43), backingDb: -21 }
+  function track(velocity: number, dip = 0, start = 200, key = 60, edited = false) {
+    return demoTrack(
+      [
+        [0, 200, 60, 70],
+        [start, start + 200, key, velocity],
+      ],
+      [edited ? undefined : { ...curve, pianoDipDb: dip }, curve],
+    )
+  }
+  const light = track(58)
+  expect(light[1]!.repeatTouch!).toBeGreaterThan(track(85)[1]!.repeatTouch!)
+  expect(track(58, 2)[1]!.repeatTouch).toBeCloseTo(light[1]!.repeatTouch! / 2)
+  expect(track(58, 6)[1]!.repeatTouch).toBeUndefined()
+  expect(track(58, 0, 230)[1]!.repeatTouch).toBeUndefined()
+  expect(track(58, 0, 200, 62)[1]!.repeatTouch).toBeUndefined()
+  expect(track(58, 0, 200, 60, true)[1]!.repeatTouch).toBeUndefined()
+  expect(pianoJoin(light[1]!, undefined, true).repeatTouch).toBeUndefined()
+  const demo = instrument('piano')
+  demo.synth.playDemo(light, 1, 1)
+  const hand = instrument('piano')
+  hand.synth.playKey(60, 58, curve, 1, true, { note: light[1]!, next: undefined })
+  expect(hand.rates[0]!.value).toBe(demo.rates[0]!.value)
+  expect(hand.filters[0]!.setValueAtTime.mock.calls[0]![0]).toEqual(
+    demo.filters[0]!.setValueAtTime.mock.calls[0]![0],
+  )
+  expect(hand.nodes).toHaveLength(1)
+})
+
+test('分轨的高频柔化保留轻声应答的明亮度，无伴奏的谱不做补偿', () => {
   const heard = (velocity: number, color: number, level: number, backingDb?: number) =>
     vocalTouch(
       {
@@ -591,15 +621,15 @@ test('分轨的轻声应答突出琴弦中频，强奏、普通弱音和没有�
   const reply = heard(32, 80, 1, -23)
   const loud = heard(81, 80, 1, -23)
   const soft = heard(32, 20, 1, -23)
-  expect(reply.midDb).toBeGreaterThan(loud.midDb)
-  expect(reply.midDb).toBeLessThan(6.3)
+  expect(reply.shelfDb).toBeGreaterThan(loud.shelfDb)
+  expect(reply.shelfDb).toBeLessThan(0)
   expect(reply.gainDb - soft.gainDb).toBeCloseTo(1.6)
   expect(soft.gainDb).toBe(loud.gainDb)
   expect(heard(81, 80, 0.6, -23).gainDb).toBeLessThan(loud.gainDb)
   expect(heard(81, 80, 1.2, -23).gainDb).toBeGreaterThan(loud.gainDb)
-  expect(heard(32, 80, 1, -32).midDb).toBeLessThan(reply.midDb)
-  expect(heard(32, 80, 1, -49).midDb).toBe(0)
-  expect(heard(32, 80, 1).midDb).toBe(0)
+  expect(heard(32, 80, 1, -32).shelfDb).toBeLessThan(0)
+  expect(heard(32, 80, 1, -49).shelfDb).toBe(0)
+  expect(heard(32, 80, 1).shelfDb).toBe(0)
   expect(heard(32, 80, 0.6).gainDb).toBe(heard(32, 80, 1.2).gainDb)
 })
 
@@ -931,24 +961,26 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
     const curve = { ...pianoCurve, brightness: Array<number>(20).fill(32), backingDb }
     const track = demoTrack([[0, 200, 60, 80]], [curve])
     synth.playDemo(track, 0, 1)
+    const handEnvelope = gains.length
     synth.playKey(60, 80, track[0]!.expression)
     const demo = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
-    expect(demo).toBe(gains[4]!.linearRampToValueAtTime.mock.calls[0]![0])
+    expect(demo).toBe(gains[handEnvelope]!.linearRampToValueAtTime.mock.calls[0]![0])
     expect(nodes[0]!.start).toHaveBeenCalledWith(1, 0)
     expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
-    const mids = equalizers.filter((filter) => filter.type === 'peaking')
+    const shelves = equalizers.filter((filter) => filter.type === 'highshelf')
+    expect(equalizers.some((filter) => filter.type === 'peaking')).toBe(false)
     if (backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
-      expect(mids).toHaveLength(2)
-      expect(mids[0]!.gain.value).toBeGreaterThan(0)
-      expect(mids[0]!.gain.value).toBe(mids[1]!.gain.value)
-    } else expect(mids).toHaveLength(0)
+      expect(shelves).toHaveLength(2)
+      expect(shelves[0]!.gain.value).toBeLessThan(0)
+      expect(shelves[0]!.gain.value).toBe(shelves[1]!.gain.value)
+    } else expect(shelves).toHaveLength(0)
     return demo
   }
   const plain = gain()
-  expect(gain(-30)).toBe(plain)
-  expect(gain(-27)).toBeCloseTo(plain * 10 ** (0.9 / 20), 5)
-  expect(gain(-16)).toBeGreaterThan(plain)
-  expect(gain(-16)).toBeLessThan(1.4 * plain)
+  expect(gain(-30)).toBeGreaterThan(plain)
+  expect(gain(-27)).toBeGreaterThan(gain(-30))
+  expect(gain(-16)).toBeGreaterThan(gain(-27))
+  expect(gain(-16)).toBeLessThan(1.55 * plain)
   expect(gain(-53)).toBeLessThan(plain)
   expect(gain(-53)).toBeGreaterThan(0.8 * plain)
   expect(gain(1)).toBe(plain)
@@ -1009,6 +1041,26 @@ test('分轨合奏只在高音量下为叠加留余量，默认音量、弹唱�
     expect(performanceVolume(volume, true)).toBeGreaterThan(performanceVolume(volume - 1, true))
   }
   expect(performanceVolume(100, true)).toBeLessThan(73)
+})
+
+test('钢琴按实测伴奏音量留出峰值空间，调整音量不重接播放图', () => {
+  const { synth, limiter, drive } = instrument('piano')
+  synth.setRecording(true)
+  const fixed = limiter.curve
+  synth.setRecording(true, 0.65)
+  const normal = limiter.curve
+  expect(normal.at(-1)!).toBeGreaterThan(0.27)
+  const mid = (normal.length - 1) / 2
+  expect(normal[mid + 970]).toBeCloseTo(normal[mid + 485]! * 2, 5)
+  expect(normal[mid + 970]!).toBeGreaterThan(fixed[mid + 970]!)
+  for (let i = 1; i <= 100; i++) {
+    const level = performanceVolume(i, true) / 100
+    synth.setRecording(true, level)
+    expect(limiter.curve.at(-1)! + 1.1 * level).toBeLessThan(1)
+  }
+  expect(drive.cancelScheduledValues).not.toHaveBeenCalled()
+  synth.setRecording(true, Number.NaN)
+  expect(limiter.curve).toBe(fixed)
 })
 
 test('分轨播放限制琴声的瞬态峰值，反复切换回独奏时恢复原曲线', () => {

@@ -104,12 +104,39 @@ function layeredRepeat(
   )
     return note
   const lead = keyEvidence(model, target, note.start, note.end)
-  if (!lead || lead.mean < current.mean + 0.05) return note
-  let voiced = 0
+  if (!lead) return note
+  let voiced = 0,
+    doubled = 0
   for (let i = a; i < b; i++) {
-    if (confidence(i) > 0.37 && Math.abs(raw(i) - target) < 0.55) voiced++
+    if (confidence(i) <= 0.37) continue
+    if (Math.abs(raw(i) - target) < 0.55) voiced++
+    if (Math.abs(raw(i) - target + 12) < 0.55) doubled++
   }
-  if (!pickup) {
+  // 八度叠唱时，单音高可能整段落在下声部。只有两层的字头都更强，
+  // 且上方实测音正好在前后两键之间，才把重复键还原成经过音。
+  if (
+    !pickup &&
+    prev &&
+    note.start - prev.end < 0.04 &&
+    Math.abs(target - key) === 1 &&
+    target * 2 === prev.midi + key &&
+    !original &&
+    !voiced &&
+    doubled >= Math.max(5, (b - a) * 0.35) &&
+    lead.mean > current.mean &&
+    lead.onset >= Math.max(0.6, current.onset + 0.12)
+  ) {
+    const lower = keyEvidence(model, target - 12, note.start, note.end)
+    const other = keyEvidence(model, key - 12, note.start, note.end)
+    if (
+      !lower ||
+      !other ||
+      lower.mean < Math.max(0.3, other.mean + 0.06) ||
+      lower.onset < Math.max(0.6, other.onset + 0.1)
+    )
+      return note
+  } else if (lead.mean < current.mean + 0.05) return note
+  else if (!pickup) {
     if (voiced < Math.max(6, 2 * original) || lead.peak < 0.4 || lead.mean < 0.23) return note
   } else {
     // 大跳前两人同时发声时，短音单独几帧不足以作决定。

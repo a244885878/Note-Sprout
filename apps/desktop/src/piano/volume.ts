@@ -22,6 +22,19 @@ const solo = softLimit(0.75, 0.2, 0)
 // 避免直接把连续强音削平。最后一级只处理残余尖峰。
 const ensemble = softLimit(0.175, 0.03, -5.95)
 
+// 原来的上限按伴奏最大音量预留。在常用的 65% 下，连续琴键的
+// 波峰也会被削平，产生额外泛音。按实际伴奏音量分配剩余空间。
+// 每档按上沿计算，未知音量或最高档仍采用原来的安全上限。
+const pianoLimits = [0.279, 0.257, 0.235, 0.213, 0.205].map((ceiling) =>
+  softLimit(ceiling - 0.045, 0.045, -6.45),
+)
+
+function recordingLimit(volume?: number) {
+  if (volume === undefined || !Number.isFinite(volume) || volume <= 0) return ensemble
+  const index = Math.ceil((volume * 100 - 65) / 2)
+  return pianoLimits[Math.max(0, Math.min(index, pianoLimits.length - 1))]!
+}
+
 export function connectOutput(context: AudioContext, output: GainNode) {
   const drive = context.createGain()
   const compressor = context.createDynamicsCompressor()
@@ -52,7 +65,13 @@ export function connectOutput(context: AudioContext, output: GainNode) {
     lead.gain.setTargetAtTime(1, now, 0.015)
   }
   let active: boolean | undefined
-  function setRecording(recording: boolean) {
+  let previous: Float32Array | undefined
+  function setRecording(recording: boolean, pianoVolume?: number) {
+    const curve = recording ? recordingLimit(pianoVolume) : solo
+    if (previous !== curve) {
+      limiter.curve = curve
+      previous = curve
+    }
     if (active === recording) return
     // 首批示范音符早于界面切入播放状态就已排好。启用时保留这些
     // 自动化事件，离开合奏时取消它们，独奏始终直通原限幅器。
@@ -69,7 +88,6 @@ export function connectOutput(context: AudioContext, output: GainNode) {
     compressor.ratio.value = recording ? 16 : 8
     compressor.attack.value = recording ? 0.0004 : 0.003
     compressor.release.value = recording ? 0.06 : 0.18
-    limiter.curve = recording ? ensemble : solo
   }
   setRecording(false)
   return {

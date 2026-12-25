@@ -60,8 +60,11 @@ export function usePiano() {
   const pitchLocked = locked && session.mode !== 'demo'
   const withRecording = locked && bandEnabled && !!backing.audio
   useLayoutEffect(() => {
-    synth.current?.setRecording(withRecording)
-  }, [withRecording])
+    synth.current?.setRecording(
+      withRecording,
+      tone === 'piano' && !score.instrumental ? output / 100 : undefined,
+    )
+  }, [withRecording, tone, score.instrumental, output])
   const preview = session.mode === 'idle' ? session.index : undefined
   const selected = locked ? session.index : preview
   const guide =

@@ -35,6 +35,7 @@ export function createSynth(tone: Tone) {
   const room = phraseRoom(context, master)
   let pianoRoom: AudioNode | undefined
   let leadRoom: AudioNode | undefined
+  let vocalRoom: AudioNode | undefined
   const dampers = new Map<
     number,
     { until: number; gain: AudioParam; pedal: 'chord' | 'lead' | undefined }
@@ -89,6 +90,8 @@ export function createSynth(tone: Tone) {
     const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
     const backingDb = vocal ? curve?.backingDb : undefined
+    const recorded = backingDb !== undefined && (pianoNote?.recorded ?? true)
+    const repeated = pianoNote?.repeatTouch ?? 0
     if (backingDb !== undefined) mix.balance(start, backingDb)
     // 密集连唱时放轻弱字，连续元音间少一点槌声，重新咬字时保留起音。
     const run = vocal && pianoNote?.run
@@ -97,12 +100,18 @@ export function createSynth(tone: Tone) {
     const pressure = Math.min(1, Math.max(0, ((curve?.backingDb ?? -28) + 28) / 7))
     const ease = run ? run.density * (1 - run.weight) * pressure : 0
     const feather = run ? run.linked * run.density * (0.3 + 0.7 * pressure) : 0
+    // 取消中频凸起之后，在压缩前补回整体响度。保留原主奏和伴奏推子，
+    // 强击少补，避免新放开的瞬态把连续弱字压下去。
+    const backing = recorded ? Math.min(1, Math.max(0, (backingDb + 39) / 8)) : 0
+    const contrast = Math.min(0.9, Math.max(-0.9, (69 - velocity) * 0.045 * pressure))
+    const compensation = backing * (0.98 + 0.13 * pressure + contrast + 0.45 * repeated)
     const gainDb =
       presence +
       bodyLift +
       (vocal ? vocal.gainDb + vocal.filterTrimDb : 0) +
       (curve?.pianoAccentDb ?? 0) -
-      3.4 * ease ** 1.6
+      3.4 * ease ** 1.6 +
+      compensation
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (gainDb / 20)) / Math.max(1, (velocity / 84) ** 0.85)
       : withPedal && source.buffer
@@ -110,7 +119,8 @@ export function createSynth(tone: Tone) {
         : 1
     let filtered: AudioNode = body
     if (phrased) {
-      if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
+      if (recorded) vocalRoom ??= phraseRoom(context, master, 'vocal')
+      else if (pianoLead) leadRoom ??= phraseRoom(context, master, 'lead')
       else pianoRoom ??= phraseRoom(context, master, 'pedal')
       const cutoff = pianoLead
         ? (vocal?.cutoff ??
@@ -120,24 +130,26 @@ export function createSynth(tone: Tone) {
       if (pianoLead) body.Q.value = -5.5
       const ceiling = body.frequency.value
       const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
-      const normal = limit(cutoff)
+      const normal = limit(
+        recorded ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2) : cutoff,
+      )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
-      if (vocal?.colorShift && !pianoNote?.offset) {
-        const head = limit(normal * 2 ** vocal.colorShift)
-        const vowel = limit(normal * 2 ** (-0.25 * vocal.colorShift))
+      if (vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
+        const tilt = recorded ? 0.72 * vocal.colorShift - 0.5 * repeated : vocal.colorShift
+        const head = limit(normal * 2 ** tilt)
+        const vowel = limit(normal * 2 ** ((recorded ? -0.14 : -0.25) * vocal.colorShift))
         body.frequency.setValueAtTime(head, start)
         body.frequency.setValueAtTime(head, start + 0.022)
         body.frequency.exponentialRampToValueAtTime(vowel, start + 0.072)
         body.frequency.exponentialRampToValueAtTime(normal, start + 0.15)
       }
-      if (vocal?.midDb) {
-        const middle = context.createBiquadFilter()
-        middle.type = 'peaking'
-        middle.frequency.value = 850
-        middle.Q.value = 0.8
-        middle.gain.value = vocal.midDb
-        filtered = body.connect(middle)
+      if (vocal?.shelfDb) {
+        const shelf = context.createBiquadFilter()
+        shelf.type = 'highshelf'
+        shelf.frequency.value = 670
+        shelf.gain.value = vocal.shelfDb
+        filtered = body.connect(shelf)
       } else if (withPedal) {
         // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
         const mellow = context.createBiquadFilter()
@@ -164,7 +176,11 @@ export function createSynth(tone: Tone) {
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = pianoLead
-      ? 0.002 + 0.004 * touch + (vocal?.rise ?? 0) + 0.002 * feather
+      ? 0.002 +
+        0.004 * touch +
+        (vocal?.rise ?? 0) +
+        0.002 * feather +
+        (recorded ? 0.002 * (entry + repeated) : 0)
       : withPedal
         ? 0.004 + 0.005 * soft
         : attack
@@ -221,7 +237,9 @@ export function createSynth(tone: Tone) {
       // 连唱同一音时让旧弦托到下一次触键，再在新槌音内迅速收掉。
       // 两端的元音都清晰时才贴键，保留换气、辅音和旧谱原有的抬指。
       const connected = repeat && vocal ? link ** 2 : 0
-      const repeatLift = vocal ? 0.022 * (1 - connected) : 0.022 - 0.01 * link
+      const repeatLift = vocal
+        ? 0.022 * (1 - connected) * (recorded ? 1 - 0.1 * link : 1)
+        : 0.022 - 0.01 * link
       // 换键两侧元音都在持续时，旧弦托到琴槌起音。同键仍然要抬指，
       // 大跳仍然快速制音，防止两根弦相叠听成低八度。
       const connectedVowel =
@@ -249,22 +267,29 @@ export function createSynth(tone: Tone) {
         // 连唱大跳的抬指比断开时晚，制音也要更快。否则新旧两弦
         // 在换键后一同发声，会短暂听成低一个八度的音。
         const legatoLeap = leap && vocal ? 1 - pianoNote.leapLift : 0
+        // 连续元音只让旧弦多留一点余响。保留真实的换气和大跳制音。
+        const carry = recorded && !leap ? Math.max(connectedVowel, link * 0.72) : 0
         const body = leap
           ? 0.105 - 0.055 * legatoLeap
           : repeat
             ? vocal
-              ? 0.21 - 0.11 * connected
+              ? 0.21 - 0.11 * connected + 0.04 * carry
               : 0.21 + 0.025 * link
-            : 0.2 + 0.05 * link + 0.09 * connectedVowel + 0.42 * breath + 0.24 * shared
+            : 0.2 +
+              0.05 * link +
+              0.09 * connectedVowel +
+              0.42 * breath +
+              0.24 * shared +
+              0.05 * carry
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat
             ? 0.045 - 0.032 * connected
             : 0.052 + shared * 0.061
-        envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall)
+        envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
-          level * (leap ? 0.036 - 0.023 * legatoLeap : 0.085 - 0.065 * connected),
-          end + 0.11 + breath * 0.14,
+          level * (leap ? 0.036 - 0.023 * legatoLeap : 0.085 - 0.065 * connected + 0.02 * carry),
+          end + 0.11 + breath * 0.14 + 0.01 * carry,
         )
       }
       envelope.gain.exponentialRampToValueAtTime(0.00001, tail)
@@ -332,7 +357,9 @@ export function createSynth(tone: Tone) {
       voiceOutput = voiceOutput.connect(touchGain)
       shape(start, pianoNote?.offset ?? 0, speed)
     }
-    voiceOutput.connect(gate).connect(pianoLead ? leadRoom! : withPedal ? pianoRoom! : room)
+    voiceOutput
+      .connect(gate)
+      .connect(recorded ? vocalRoom! : pianoLead ? leadRoom! : withPedal ? pianoRoom! : room)
     const nodes: AudioScheduledSourceNode[] = [source]
     // 钢琴不弯音。原唱从邻音滑进来的字头轻触，让音身接住元音，
     // 清晰落在键上的字头则保留槌声。示范与手动按键使用同一条曲线。
@@ -344,8 +371,10 @@ export function createSynth(tone: Tone) {
         ? hammerGain(source.buffer) *
           10 ** (-(bodyLift + join + 1.8 * glide * entry * (1 - soft)) / 20)
         : 1
-    const strike =
-      !elapsed && vocal ? hammerLevel * 10 ** ((vocal.hammerDb - 1.6 * feather) / 20) : hammerLevel
+    const hammerDb = vocal?.hammerDb ?? 0
+    const strikeDb =
+      (recorded ? 0.88 * hammerDb + 0.72 - 0.65 * repeated : hammerDb) - 1.6 * feather
+    const strike = !elapsed && vocal ? hammerLevel * 10 ** (strikeDb / 20) : hammerLevel
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
     if (tone === 'vibraphone') {
