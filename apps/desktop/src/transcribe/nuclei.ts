@@ -1,5 +1,5 @@
 import { tonalPrior } from './harmony'
-import { joinRepeatedTakes } from './repeatedTake'
+import { joinRepeatedTakes, repeatedAttack } from './repeatedTake'
 import { alignEntries } from './entries'
 import { reviewVoice } from './reviewVoice'
 import type { Onset } from './pitch'
@@ -330,7 +330,17 @@ export function settleVowels(
     const { a, b, stable, mean } = stats[i]!
     const duration = n.end - n.start
     const gap = next ? next.start - n.end : Infinity
-    if (next && review?.glide(n, next, pcm)) {
+    if (
+      next &&
+      review?.glide(n, next, pcm, () =>
+        analogues(i, n.start).some(
+          ({ j }) =>
+            stats[j]!.stable >= 10 &&
+            input[j + 1]?.midi === next.midi &&
+            repeatedAttack(pcm, n, input[j]!, step),
+        ),
+      )
+    ) {
       output.push({ ...next, start: n.start })
       i++
       continue

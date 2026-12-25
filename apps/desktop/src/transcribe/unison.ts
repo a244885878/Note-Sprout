@@ -18,19 +18,19 @@ function amplitude(pcm: Float32Array, start: number, key: number) {
   return Math.sqrt(Math.max(0, a * a + b * b - w * a * b))
 }
 
-// 旧音的混响可能在短元音收声后重新成为最清楚的周期。比较字头的
-// 基频和二次谐波，要求两者在相同窗口内都比旧声强，避免只跟到泛音。
-export function lowerEntry(pcm: Float32Array, tick: number, high: number, low: number) {
-  if (low < 21 || high + 12 >= coefficients.length) return false
+// 混响、伴唱都可能成为最清楚的周期。比较字头的基频和二次谐波，
+// 要求两者在相同窗口内都比另一声部强，避免只跟到泛音。
+export function strongerEntry(pcm: Float32Array, tick: number, other: number, key: number) {
+  if (Math.min(key, other) < 21 || Math.max(key, other) + 12 >= coefficients.length) return false
   let support = 0
   for (let j = 1; j <= 7; j++) {
     const start = (tick + j) * 80 - 280
     if (start < 0 || start + hann.length > pcm.length) return false
-    const fundamental = amplitude(pcm, start, low)
-    const overtone = amplitude(pcm, start, low + 12)
+    const fundamental = amplitude(pcm, start, key)
+    const overtone = amplitude(pcm, start, key + 12)
     if (
-      fundamental > Math.max(hann.length * 0.006, amplitude(pcm, start, high) * 1.6) &&
-      overtone > Math.max(hann.length * 0.004, amplitude(pcm, start, high + 12) * 1.15)
+      fundamental > Math.max(hann.length * 0.006, amplitude(pcm, start, other) * 1.6) &&
+      overtone > Math.max(hann.length * 0.004, amplitude(pcm, start, other + 12) * 1.15)
     )
       support++
   }

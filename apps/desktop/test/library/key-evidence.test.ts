@@ -3,7 +3,7 @@ import * as vowel from '../../src/transcribe/vowel'
 import { innerAttacks, keyEvidence, verificationRanges } from '../../src/transcribe/keyEvidence'
 import { alignEntries } from '../../src/transcribe/entries'
 import { reviewVoice } from '../../src/transcribe/reviewVoice'
-import { joinRepeatedTakes } from '../../src/transcribe/repeatedTake'
+import { joinRepeatedTakes, repeatedAttack } from '../../src/transcribe/repeatedTake'
 import { upperLine } from '../../src/transcribe/upperLine'
 
 const note = (midi: number, start: number, end: number) => ({ midi, start, end })
@@ -26,6 +26,70 @@ const stable = () => 1
 const boundary = () => smooth
 
 afterEach(() => vi.restoreAllMocks())
+
+test('同一录音里短音和落点都有起音才保护短音，滑过或只有相似节拍不算', () => {
+  const { map, mark } = observations()
+  mark(60, 0.2, 0.36, 132, 204)
+  mark(62, 0.36, 0.74, 197, 205)
+  const first = note(60, 0.2, 0.36)
+  const other = note(60, 3.41, 3.55)
+  const pcm = new Float32Array(32000)
+  for (let i = 1600; i < 2880; i++) {
+    pcm[i] = Math.sin(i * i * 0.01)
+    pcm[i + 25602] = pcm[i]! * 0.8
+  }
+  vi.spyOn(vowel, 'glideColor').mockReturnValue(0.2)
+  const glide = (start: number) => {
+    const pitch = (i: number) =>
+      i < start ? 59 : i < 33 ? 60 : Math.min(62, 60.4 + (i - 33) * 0.4)
+    return reviewVoice(map, pitch, stable, stable, boundary, 0.2).glide(
+      first,
+      note(62, 0.36, 0.74),
+      pcm,
+      () => repeatedAttack(pcm, first, other, 0.2),
+    )
+  }
+  expect(glide(25)).toBe(false)
+  expect(glide(30)).toBe(true)
+  mark(60, 0.2, 0.36, 132, 70)
+  expect(glide(25)).toBe(true)
+  mark(60, 0.2, 0.36, 132, 204)
+  expect(repeatedAttack(pcm, first, { ...other, midi: 61 }, 0.2)).toBe(false)
+  pcm.fill(0, 25000)
+  expect(glide(25)).toBe(true)
+})
+
+test('下行短尾音要同时盖过低声部和旧音，保护未换声的长音、真实跳进和不完整证据', () => {
+  const high = note(65, 0.2, 0.4)
+  const low = note(60, 0.4, 0.6)
+  const long = [note(65, 0.2, 0.6)]
+  const { map, mark } = observations()
+  mark(65, 0.2, 0.4, 198, 205)
+  mark(60, 0.4, 0.6, 65, 120)
+  mark(63, 0.4, 0.5, 126, 212)
+  const resolve = (line: typeof long, harmonic = true, drop = true) => {
+    const pitch = Float32Array.from({ length: 70 }, (_, i) => (i < 40 || !drop ? 65 : 60))
+    const pcm = Float32Array.from({ length: 5600 }, (_, i) => {
+      if (i < 3200 || i >= 4000) return 0
+      const angle = (2 * Math.PI * 311.13 * i) / 8000
+      return 0.14 * Math.sin(angle) + (harmonic ? 0.08 * Math.sin(2 * angle) : 0)
+    })
+    const notes = alignEntries(line, 0.2, map, (i) => pitch[i]!, stable, pitch, pcm, stable)
+    return { notes, pitch }
+  }
+  const fixed = [high, { ...low, midi: 63 }]
+  expect(resolve(long).notes).toEqual(fixed)
+  const corrected = resolve([high, low])
+  expect(corrected.notes).toEqual(fixed)
+  expect(corrected.pitch[44]).toBe(0)
+  expect(resolve(long, true, false).notes).toEqual(long)
+  expect(resolve([high, low], false).notes).toEqual([high, low])
+  mark(60, 0.4, 0.6, 188, 202)
+  expect(resolve([high, low]).notes).toEqual([high, low])
+  mark(60, 0.4, 0.6, 65, 120)
+  mark(63, 0.4, 0.5, 126, 0)
+  expect(resolve(long).notes).toEqual(long)
+})
 
 test('连着滑向长音时等两个模型都确认换键，保留休止和有独立起音的字头', () => {
   function resolve(gap = 0, earlyAttack = 0, held = true) {

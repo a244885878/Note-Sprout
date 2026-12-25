@@ -101,7 +101,7 @@ export function reviewVoice(
 
   // 同一字的短滑入。前音若已唱稳、元音发生变化或音高阶跃，
   // 保留两键。确认滑入后仍由原始连续曲线驱动弓弦与管乐。
-  function glide(n: Onset, next: Onset, pcm: Float32Array) {
+  function glide(n: Onset, next: Onset, pcm: Float32Array, repeated?: () => boolean) {
     if (!possibleGlide(n, next, step)) return false
     const start = tick(n.start),
       at = tick(next.start)
@@ -132,6 +132,16 @@ export function reviewVoice(
     const pickup =
       landing.mean > initial.mean * 1.8 && next.end - next.start > 2 * (n.end - n.start)
     if (held < 12) return false
+    // 两个键都有独立起音，前音也短暂唱稳时，再核对同一录音中
+    // 另一遍更清楚的字头。只滑过这个音或只有起音峰时照常判断。
+    if (
+      longest >= 5 &&
+      stable >= 7 &&
+      initial.mean >= 0.45 &&
+      Math.min(initial.onset, landing.onset) >= 0.7 &&
+      repeated?.()
+    )
+      return false
     const join = edge(at, next.midi)
     // 同一元音上滑或下滑，检测器会把沿途的琴键也报成起音。前音
     // 短暂停留、主音稳定且音高连续时，用一次落键接住整个字。

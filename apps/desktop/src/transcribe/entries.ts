@@ -1,7 +1,7 @@
 import { innerAttacks, keyEvidence, linkedSpan, possibleDisplacement } from './keyEvidence'
 import type { Onset } from './pitch'
 import { glideColor, nasalOpening, vowelBoundary } from './vowel'
-import { lowerEntry } from './unison'
+import { strongerEntry } from './unison'
 
 const tick = (seconds: number) => Math.round(seconds * 100)
 
@@ -328,7 +328,54 @@ export function alignEntries(
       count(tick(next.start), tick(next.end), next.midi) < 8
     )
       return
-    if (lowerEntry(pcm, tick(n.start), n.midi, next.midi)) n.midi = next.midi
+    if (strongerEntry(pcm, tick(n.start), n.midi, next.midi)) n.midi = next.midi
+  }
+
+  // 伴唱从下方进入，基频可能跳到低声部，或把主唱的短尾音吞进长键。
+  // 只认本次录音中刚起声、且基音与倍频同时占优的上方短音。
+  function layeredEnd(n: Onset, prev?: Onset) {
+    const span = n.end - n.start
+    const limit = Math.min(0.26, 1.25 * step)
+    if (span < 0.12 || span > 2 * limit) return
+    const split = span > limit
+    const head = split ? n : prev
+    if (!head || n.start - head.end > 0.035) return
+    const high = head.midi
+    const from = tick(head.start)
+    const a = tick(n.start)
+    const b = tick(n.end)
+    const first = split ? Math.max(a + 13, b - tick(limit)) : a
+    const last = split ? b - 12 : a
+    for (let at = first; at <= last; at++) {
+      if (split && (near(at, high) || !near(at - 1, high))) continue
+      const low = split ? Math.round(raw(at + 4)) : n.midi
+      if (high - low < 4 || high - low > 8 || count(at, at + 10, low) < 5) continue
+      if (count(Math.max(from, at - 12), at, high) < 7) continue
+      const time = at / 100
+      const bass = keyEvidence(map, low, time, time + 0.08)
+      const held = keyEvidence(map, high, time - 0.1, time - 0.03)
+      if (!bass || bass.peak > 0.42 || !held || held.mean < 0.5) continue
+      for (let key = high - 1; key >= Math.max(high - 3, low + 2); key--) {
+        const lead = keyEvidence(map, key, time, time + 0.08)
+        if (
+          !lead ||
+          lead.onset < Math.max(0.75, bass.onset + 0.16) ||
+          lead.mean < Math.max(0.4, bass.mean + 0.1)
+        )
+          continue
+        const before = keyEvidence(map, key, time - 0.1, time - 0.03)
+        if (
+          (before?.peak ?? 0) > 0.3 ||
+          !strongerEntry(pcm, at, low, key) ||
+          !strongerEntry(pcm, at, high, key)
+        )
+          continue
+        // 伴唱的音高不能作为这个键的弯音。
+        for (let t = at; t < b; t++) if (Math.abs(pitch[t]! - key) > 1.2) pitch[t] = 0
+        const tail = { ...n, start: time, midi: key }
+        return split ? [{ ...n, end: time }, tail] : [tail]
+      }
+    }
   }
 
   const output: Onset[] = []
@@ -340,6 +387,11 @@ export function alignEntries(
       output.push(...replacement)
       i++
     } else {
+      const end = layeredEnd(n, notes[i - 1])
+      if (end) {
+        output.push(...end)
+        continue
+      }
       const split = linked(n)
       if (split)
         output.push({ ...n, midi: split.first, end: split.time }, { ...n, start: split.time })

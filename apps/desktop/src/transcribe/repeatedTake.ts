@@ -29,6 +29,25 @@ function matches(pcm: Float32Array, n: Onset, shift: number, minimum: number, fa
   return xy > minimum * Math.sqrt(x * y) && dxy > (minimum - 0.16) * Math.sqrt(dx * dy)
 }
 
+// 只用另一遍确认字头。前后音的切点和键位仍取自本次演唱。
+export function repeatedAttack(pcm: Float32Array, note: Onset, other: Onset, step: number) {
+  const bar = 8 * step
+  const bars = Math.round((other.start - note.start) / bar)
+  const shift = bars * bar
+  if (
+    Math.abs(bars) < 2 ||
+    note.midi !== other.midi ||
+    Math.abs(other.start - note.start - shift) > 0.04 ||
+    Math.abs(other.end - note.end - shift) > 0.04
+  )
+    return false
+  const offset = Math.round(shift * analysisRate)
+  for (let i = offset - 3; i <= offset + 3; i++) {
+    if (matches(pcm, note, i, 0.65)) return true
+  }
+  return false
+}
+
 // 只撤回本次录音没有独立音高的短键，不从其他段落增补旋律。
 // 在原始列表上找参照，避免一次合并成为下一次合并的依据。
 export function joinRepeatedTakes(

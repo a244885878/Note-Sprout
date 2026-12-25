@@ -110,7 +110,7 @@ function instrument(tone: Tone) {
     createGain() {
       const gain = param()
       gains.push(gain)
-      return { gain, connect }
+      return { gain, connect, disconnect: vi.fn() }
     },
     createOscillator() {
       const node = oscillator()
@@ -124,9 +124,10 @@ function instrument(tone: Tone) {
   vi.stubGlobal('requestAnimationFrame', vi.fn())
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
   const synth = createSynth(tone)
-  // 单独记录压缩器后面的合奏补偿，单键包络仍按原顺序检查。
+  // 单独记录合奏时压缩前后的增益，单键包络仍按原顺序检查。
+  const drive = gains.splice(1, 1)[0]!
   const lead = gains.splice(1, 1)[0]!
-  return { nodes, gains, filters, equalizers, context, rates, limiter, synth, lead }
+  return { nodes, gains, filters, equalizers, context, rates, limiter, synth, drive, lead }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -884,24 +885,30 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
   expect(gain(1)).toBe(plain)
 })
 
-test('钢琴人声主线在压缩后按伴奏响度缓慢抬升，示范和手动落键使用同一音高和补偿', () => {
-  const { synth, lead, rates } = instrument('piano')
+test('钢琴人声主线在压缩前留余量、压缩后补响度，示范和手动落键使用同一音高和补偿', () => {
+  const { synth, drive, lead, rates } = instrument('piano')
   const curve = { ...pianoCurve, brightness: Array<number>(20).fill(45), backingDb: -21 }
   const track = demoTrack([[0, 200, 60, 80]], [curve])
   // 第一批预排早于界面切入合奏，启用时不要丢掉它。
   const stop = synth.playDemo(track, 0, 1)
   synth.setRecording(true)
   const gain = lead.setTargetAtTime
-  expect(gain).toHaveBeenCalledWith(expect.closeTo(10 ** (4 / 20)), 1, 0.2)
+  const trim = drive.setTargetAtTime
+  expect(trim).toHaveBeenCalledWith(expect.closeTo(10 ** (-4 / 20)), 1, 0.2)
+  expect(gain).toHaveBeenCalledWith(expect.closeTo(10 ** (7.7 / 20)), 1, 0.2)
+  expect(drive.cancelScheduledValues).not.toHaveBeenCalled()
   expect(lead.cancelScheduledValues).not.toHaveBeenCalled()
   stop()
+  expect(drive.cancelScheduledValues).toHaveBeenLastCalledWith(1)
   expect(lead.cancelScheduledValues).toHaveBeenLastCalledWith(1)
   synth.playKey(60, 80, curve)
   expect(rates[0]!.value).toBe(rates[1]!.value)
-  expect(gain).toHaveBeenLastCalledWith(expect.closeTo(10 ** (4 / 20)), 0, 0.2)
+  expect(trim).toHaveBeenLastCalledWith(expect.closeTo(10 ** (-4 / 20)), 0, 0.2)
+  expect(gain).toHaveBeenLastCalledWith(expect.closeTo(10 ** (7.7 / 20)), 0, 0.2)
   synth.playKey(60, 80, { ...curve, backingDb: -48 })
-  expect(gain).toHaveBeenLastCalledWith(expect.closeTo(10 ** (1 / 20)), 0, 0.2)
+  expect(gain).toHaveBeenLastCalledWith(expect.closeTo(10 ** (4.7 / 20)), 0, 0.2)
   synth.changeTone('violin')
+  expect(trim).toHaveBeenLastCalledWith(1, 0, 0.015)
   expect(gain).toHaveBeenLastCalledWith(1, 0, 0.015)
   gain.mockClear()
   synth.playKey(60, 80, curve)
@@ -909,16 +916,20 @@ test('钢琴人声主线在压缩后按伴奏响度缓慢抬升，示范和手�
 })
 
 test('关闭合奏清除后续补偿，弹唱、自由弹奏与无伴奏数据的乐谱保持原样', () => {
-  const { synth, lead } = instrument('piano')
+  const { synth, drive, lead } = instrument('piano')
   synth.setRecording(true)
   synth.playKey(60, 80, pianoCurve)
   synth.play(60, 0, 1, 80, 0.5, 0.2)
+  expect(drive.setTargetAtTime).not.toHaveBeenCalled()
   expect(lead.setTargetAtTime).not.toHaveBeenCalled()
   synth.setRecording(false)
+  expect(drive.cancelScheduledValues).toHaveBeenCalledWith(0)
   expect(lead.cancelScheduledValues).toHaveBeenCalledWith(0)
   lead.setTargetAtTime.mockClear()
+  drive.setTargetAtTime.mockClear()
   synth.playKey(60, 80, { ...pianoCurve, brightness: Array(20).fill(45), backingDb: -21 })
   expect(lead.setTargetAtTime).not.toHaveBeenCalled()
+  expect(drive.setTargetAtTime).not.toHaveBeenCalled()
 })
 
 test('分轨合奏只在高音量下为叠加留余量，默认音量、弹唱和自由琴键不变', () => {

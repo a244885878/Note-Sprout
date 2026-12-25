@@ -23,32 +23,45 @@ const solo = softLimit(0.75, 0.2, 0)
 const ensemble = softLimit(0.175, 0.03, -5.95)
 
 export function connectOutput(context: AudioContext, output: GainNode) {
+  const drive = context.createGain()
   const compressor = context.createDynamicsCompressor()
   const lead = context.createGain()
   const limiter = context.createWaveShaper()
-  output.connect(compressor)
+  drive.connect(compressor)
   lead.connect(limiter).connect(context.destination)
-  // 录音由媒体元素独立播放。只补偿被乐队盖住的钢琴主线，位置放在
-  // 压缩器后、原限幅器前，避免推高琴槌时把整句的轻重一起压平。
+  // 强音连续触发压缩会把下一字也压低。先给琴槌留出 4 dB，
+  // 再在压缩后补回大部分响度。伴奏由媒体元素独立播放。
+  const headroom = 4
   function balance(start: number, backingDb: number) {
     if (!active && start <= context.currentTime) return
     // 轻伴奏加 1 dB，强伴奏最多 4 dB。让响度跟随乐句缓变，
     // 相邻的短键仍按原力度区分重音和经过音。
     const density = Math.min(1, Math.max(0, (backingDb + 33) / 12))
     const db = 1 + 3 * density
-    lead.gain.setTargetAtTime(10 ** (db / 20), start, 0.2)
+    drive.gain.setTargetAtTime(10 ** (-headroom / 20), start, 0.2)
+    lead.gain.setTargetAtTime(10 ** ((db + headroom - 0.3) / 20), start, 0.2)
+  }
+  function cancelBalance(at: number) {
+    drive.gain.cancelScheduledValues(at)
+    lead.gain.cancelScheduledValues(at)
   }
   function resetBalance() {
-    lead.gain.cancelScheduledValues(context.currentTime)
-    lead.gain.setTargetAtTime(1, context.currentTime, 0.015)
+    const now = context.currentTime
+    cancelBalance(now)
+    drive.gain.setTargetAtTime(1, now, 0.015)
+    lead.gain.setTargetAtTime(1, now, 0.015)
   }
   let active: boolean | undefined
   function setRecording(recording: boolean) {
     if (active === recording) return
     // 首批示范音符早于界面切入播放状态就已排好。启用时保留这些
     // 自动化事件，离开合奏时取消它们，独奏始终直通原限幅器。
-    if (active !== undefined) compressor.disconnect()
+    if (active !== undefined) {
+      output.disconnect()
+      compressor.disconnect()
+    }
     if (active) resetBalance()
+    output.connect(recording ? drive : compressor)
     compressor.connect(recording ? lead : limiter)
     active = recording
     compressor.threshold.value = recording ? -20 : -12
@@ -63,6 +76,6 @@ export function connectOutput(context: AudioContext, output: GainNode) {
     setRecording,
     balance,
     resetBalance,
-    cancelBalance: (at: number) => lead.gain.cancelScheduledValues(at),
+    cancelBalance,
   }
 }
