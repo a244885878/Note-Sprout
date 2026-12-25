@@ -3,14 +3,14 @@ import './typography.css'
 import { createRoot } from 'react-dom/client'
 import MusicProvider from './MusicProvider'
 import App from './App'
-import Curtain from './Curtain'
+import Opening from './opening/Opening'
 import CollectionProvider from './collection/Collection'
 import './styles.css'
 import './piano/console.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Curtain />
+    <Opening />
     <MusicProvider>
       <CollectionProvider>
         <App />

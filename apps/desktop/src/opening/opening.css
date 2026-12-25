@@ -1,0 +1,163 @@
+.bloom {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+}
+.bloom canvas,
+.bloom-garden {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.bloom-garden {
+  background: #fffdf4 url('../assets/opening/morning.webp') center / cover;
+  animation: bloom-away 360ms 1700ms ease-in-out both;
+}
+.bloom-garden i {
+  position: absolute;
+  width: min(72.2dvh, 68vw);
+  aspect-ratio: 650 / 535;
+  background: center / contain no-repeat;
+  animation: bloom-breeze 1850ms ease-in-out alternate infinite;
+}
+.bloom-garden .bloom-clover {
+  left: -1.5%;
+  bottom: -2.6%;
+  transform-origin: left bottom;
+  background-image: url('../assets/opening/clover.webp');
+}
+.bloom-garden .bloom-branch {
+  right: -1.8%;
+  top: -2.7%;
+  transform-origin: right top;
+  animation-delay: -460ms;
+  background-image: url('../assets/opening/branch.webp');
+}
+.bloom-garden .bloom-daisies {
+  right: -1.6%;
+  bottom: -2.6%;
+  transform-origin: right bottom;
+  animation-direction: alternate-reverse;
+  background-image: url('../assets/opening/daisies.webp');
+}
+.bloom-name {
+  position: absolute;
+  display: flex;
+  align-items: baseline;
+  left: 50%;
+  top: calc(50% + min(10dvh, 13.64vw));
+  transform: translate(-50%, -50%);
+  color: #2c5746;
+  font-size: min(6dvh, 8.18vw);
+  font-weight: 650;
+  line-height: 1;
+  animation: bloom-away 265ms 1567ms ease-in-out both;
+}
+.bloom-name span {
+  animation: bloom-rise 330ms 903ms cubic-bezier(0.23, 1.35, 0.4, 1) both;
+}
+.bloom-name span:nth-child(2) {
+  animation-delay: 957ms;
+}
+.bloom-name span:last-child {
+  animation-delay: 1011ms;
+  margin-left: 0.44em;
+  color: #396c53;
+  font-size: 0.8em;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+/* 让真实界面从左到右显现。只改变遮罩和透明度，保持琴键的命中位置。 */
+.bloom ~ header h1 img {
+  opacity: 0;
+}
+.bloom ~ header {
+  animation: bloom-in 165ms 2118ms ease-out both;
+}
+.bloom ~ main .piece-title {
+  animation: bloom-in 160ms 1996ms ease-out both;
+}
+.bloom ~ main .piece,
+.bloom ~ main .notation,
+.bloom ~ main .case {
+  mask-image: linear-gradient(to right, #000 40%, transparent 60%);
+  mask-size: 250% 100%;
+  animation: bloom-sweep 500ms 1795ms ease-in-out both;
+}
+.bloom ~ main .notation {
+  animation-delay: 1900ms;
+  animation-duration: 425ms;
+}
+.bloom ~ main .case {
+  animation-delay: 1840ms;
+  animation-duration: 475ms;
+}
+@media (orientation: portrait) {
+  .bloom-garden {
+    background-image:
+      radial-gradient(ellipse at top left, #b7e4f673, transparent 48%),
+      radial-gradient(ellipse at bottom right, #b0df9f50, transparent 52%),
+      url('../assets/opening/morning.webp');
+  }
+  .bloom ~ main .piece-title {
+    animation-delay: 2070ms;
+  }
+}
+@keyframes bloom-sweep {
+  from {
+    mask-position: 100% 0;
+  }
+  to {
+    mask-position: 0 0;
+  }
+}
+@keyframes bloom-breeze {
+  from {
+    transform: rotate(-1.4deg);
+  }
+  to {
+    transform: rotate(1.6deg);
+  }
+}
+@keyframes bloom-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.52em);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes bloom-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes bloom-away {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce), print {
+  .bloom {
+    display: none;
+  }
+  .bloom ~ header h1 img {
+    opacity: 1;
+  }
+  .bloom ~ header,
+  .bloom ~ main .piece-title,
+  .bloom ~ main .piece,
+  .bloom ~ main .notation,
+  .bloom ~ main .case {
+    animation: none;
+    mask-image: none;
+  }
+}
