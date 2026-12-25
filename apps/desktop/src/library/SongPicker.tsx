@@ -15,8 +15,8 @@ import './picker.css'
 
 function Source({ song, stamp }: { song: Song; stamp?: boolean }) {
   return (
-    <Tag variant="filled" className={song.source === 'personal' ? 'external-tag' : 'original-tag'}>
-      {song.source === 'personal' ? '第三方' : stamp ? '原创' : '原创 · 自己作曲'}
+    <Tag variant="filled" className={song.source === 'original' ? 'original-tag' : 'external-tag'}>
+      {song.source !== 'original' ? '第三方' : stamp ? '原创' : '原创 · 自己作曲'}
     </Tag>
   )
 }
@@ -94,6 +94,7 @@ function Search({
               <span>
                 <strong>{song.title}</strong>
                 <small>
+                  {song.preset && '原作者 '}
                   {song.author || '作者未知'} · {song.solo.bpm} BPM
                   {words !== '有歌词' && <em>{words}</em>}
                 </small>
@@ -150,7 +151,7 @@ export default function SongPicker({
   const [searchId, setSearchId] = useState(0)
   const [rights, setRights] = useState(false)
   const trigger = useId()
-  const author = song.source === 'personal' && song.author !== '作者未知' ? song.author.trim() : ''
+  const author = song.source !== 'original' && song.author !== '作者未知' ? song.author.trim() : ''
   // 仅在作者字段能确认前缀时拆分文件名，曲库索引、搜索和读屏仍用完整曲名。
   const suffix = author && song.title.startsWith(author) ? song.title.slice(author.length) : ''
   const title = suffix.match(/^\s*[-–—]\s*(\S.*)$/)?.[1] ?? song.title
@@ -206,6 +207,7 @@ export default function SongPicker({
       </Typography.Title>
       {author && (
         <span className="song-author" data-preset={song.preset}>
+          {song.preset && <span className="credit-label">原作者 </span>}
           {author}
         </span>
       )}
@@ -218,7 +220,7 @@ export default function SongPicker({
       ) : (
         <Source song={song} />
       )}
-      {song.source === 'personal' && (
+      {song.source !== 'original' && (
         <Popover
           open={rights}
           onOpenChange={(value) => {
@@ -230,7 +232,7 @@ export default function SongPicker({
           content={
             <div className="rights-copy">
               <strong>
-                《{song.title}》{song.author && ' · ' + song.author}
+                《{song.title}》{song.author && (song.preset ? ' · 原作者 ' : ' · ') + song.author}
               </strong>
               <p>本练习谱仅供个人学习与练习，请勿商用或公开传播。</p>
               <p>作品版权归原权利人所有，项目的开源许可不涵盖本作品。</p>

@@ -39,13 +39,13 @@ test('曲名、作者、搜索别名与来源标签都可搜索，坏文件和�
     { ...input, title: '窗台上的芽' },
     { ...input, bpm: 900 },
   ])
-  expect(songs).toHaveLength(2)
+  expect(songs).toHaveLength(3)
   expect(invalid).toBe(4)
   for (const word of ['《雨点》', '示例', '雨', 'Yu Dian', 'YD', '第三方'])
     expect(matches(song, word)).toBe(true)
   expect(matches(song, '原创')).toBe(false)
   expect(matches(songs[0]!, '自己作曲')).toBe(true)
-  expect(catalog(undefined).songs).toHaveLength(1)
+  expect(catalog(undefined).songs.map(({ title }) => title)).toEqual(['窗台上的芽', '晴天'])
   for (const bad of ['C -----1--', 'X 12344321', 'C 12', 'G 9-------', 'C/G/F 11111111']) {
     expect(() => arrange({ ...input, sections: [{ name: '错误', bars: [bad] }] })).toThrow()
   }

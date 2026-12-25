@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { readScores } from '../../personalScores'
 import { canRemove, restoreEntries } from '../../src/collection/context'
-import { catalog, matches, sprout } from '../../src/library/catalog'
+import { catalog, initialSong, matches, sprout } from '../../src/library/catalog'
 import { fingerstyleScore } from '../../src/library/fingerstyle'
 import { performanceScore } from '../../src/library/performanceScore'
+import { qingtian } from '../../src/library/qingtian'
 import { embeddedText, savedText } from '../../src/lyrics/source'
 import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
 import { playNote, position } from '../../src/piano/session'
@@ -21,11 +22,44 @@ function fixture() {
   }
 }
 
-test('有有效文件才加入本机默认曲目。损坏、重复和无关文件不影响普通曲谱', ({ onTestFinished }) => {
+test('公开曲库无需本机文件，直达链接选用独奏谱并保留同步歌词和演奏指法', () => {
+  expect(initialSong('')).toBe(sprout)
+  expect(initialSong('?song=other')).toBe(sprout)
+  expect(initialSong('?song=qingtian')).toBe(qingtian)
+  const { solo } = qingtian
+  expect(qingtian).toMatchObject({
+    source: 'published',
+    title: '晴天',
+    author: '周杰伦',
+    preset: 'fingerstyle',
+  })
+  expect(qingtian.vocal).toBeUndefined()
+  expect(qingtian.backing).toBeUndefined()
+  expect(canRemove({ song: qingtian, id: 'default', revision: 0, raw: '' })).toBe(false)
+  expect(matches(qingtian, '第三方')).toBe(true)
+  expect(matches(qingtian, '原创')).toBe(false)
+  expect(solo.bpm).toBe(69)
+  expect(solo.measures).toHaveLength(37)
+  expect(solo.demo).toHaveLength(347)
+  expect(solo.picking?.size).toBe(316)
+  const sections = [1, 5, 13, 21, 37].map(
+    (n) => solo.picking?.get(solo.measures[n - 1]![0]!.index)?.section,
+  )
+  expect(sections).toEqual(['前奏', '主歌', '导歌', '副歌', '尾奏'])
+  const cues = lyricTimeline(qingtian, '').filter((cue) => cue.words.length)
+  expect(cues).toHaveLength(231)
+  expect(new Set(cues.map((cue) => cue.line)).size).toBe(27)
+  const attacks = solo.notes.filter((n) => !n.rest && !n.tied).map((n) => n.start * solo.eighth)
+  expect(cues.every((cue) => attacks.some((t) => Math.abs(t - cue.at) < 0.0011))).toBe(true)
+})
+
+test('本机定名指弹谱只替换一次，损坏时使用公开版，普通同名文件不覆盖内置谱', ({
+  onTestFinished,
+}) => {
   const files = fixture()
   onTestFinished(files.clear)
   files.write('other.mid', '无关文件')
-  expect(files.load()).toEqual({ songs: [sprout], invalid: 0 })
+  expect(files.load()).toEqual({ songs: [sprout, qingtian], invalid: 0 })
   const sheet = {
     title: '测试',
     author: '音芽',
@@ -34,7 +68,11 @@ test('有有效文件才加入本机默认曲目。损坏、重复和无关文�
   }
   files.write('a.notes.json', JSON.stringify(sheet))
   files.write('qingtian.mid', '截断')
-  expect(files.load().songs.map((s) => s.title)).toEqual([sprout.title, sheet.title])
+  expect(files.load().songs.map((s) => s.title)).toEqual([
+    sprout.title,
+    qingtian.title,
+    sheet.title,
+  ])
   expect(files.load().invalid).toBe(1)
   files.write('晴天.notes.json', JSON.stringify(sheet))
   const { songs, invalid } = files.load()
@@ -60,7 +98,7 @@ test('有有效文件才加入本机默认曲目。损坏、重复和无关文�
   ).toHaveLength(1)
   files.write('qingtian.notes.json', JSON.stringify(sheet))
   expect(files.load().invalid).toBe(2)
-  expect(catalog([{ ...sheet, title: '晴天' }]).songs[1]?.preset).toBeUndefined()
+  expect(catalog([{ ...sheet, title: '晴天' }])).toEqual({ songs: [sprout, qingtian], invalid: 1 })
 })
 
 test('本机 MIDI 指弹谱按源文件保留同时起音和不同的松弦时间', ({ onTestFinished }) => {

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { keyboardMap } from '@notesprout/music-theory'
-import { sprout, type Song } from '../library/catalog'
+import { initialSong, type Song } from '../library/catalog'
 import type { Arrangement } from '../library/arrangement'
 import { arrangeBand } from '../band/parts'
 import { useBacking } from '../band/useBacking'
@@ -18,7 +18,7 @@ export function usePiano() {
   const synth = useRef<ReturnType<typeof createSynth> | null>(null)
   const playing = useRef(new Map<string, Voice>())
   const ringing = useRef(new Map<number, () => void>())
-  const [song, setSong] = useState(sprout)
+  const [song, setSong] = useState(() => initialSong(globalThis.location?.search ?? ''))
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
   const [volume, setVolume] = useState(65)
   const bandEnabled = !!song.vocal && arrangement === 'solo'
@@ -27,7 +27,12 @@ export function usePiano() {
   const melody = backing.restored?.solo ?? song.solo
   const raw = arrangement === 'solo' ? melody : (backing.restored?.vocal ?? song.vocal ?? melody)
   const preferenceId = song.localId && song.localId + '.' + arrangement
-  const instrument = useInstrument(raw, preferenceId, arrangement === 'vocal')
+  const instrument = useInstrument(
+    raw,
+    preferenceId,
+    arrangement === 'vocal',
+    song.preset === 'fingerstyle' ? 'acoustic' : undefined,
+  )
   const {
     score,
     recommendation,
@@ -103,10 +108,7 @@ export function usePiano() {
         : undefined
     stopAll()
     clock.publish(0)
-    instrument.select(
-      next.localId && next.localId + '.' + version,
-      next.preset === 'fingerstyle' ? 'acoustic' : undefined,
-    )
+    instrument.select(next.localId && next.localId + '.' + version)
     setSong(next)
     setArrangement(version)
   }

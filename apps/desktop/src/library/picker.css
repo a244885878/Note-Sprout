@@ -13,6 +13,13 @@
   color: #354837;
   margin-inline-end: 0.65rem;
 }
+.piece-title .song-author[data-preset] {
+  max-width: none;
+}
+.song-author .credit-label {
+  font: 500 0.82rem var(--font-content);
+  color: var(--muted);
+}
 .piece-title .song-picker.ant-btn {
   height: auto;
   max-width: calc(100% + 0.4em);
