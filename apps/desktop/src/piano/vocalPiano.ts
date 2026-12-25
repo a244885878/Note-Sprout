@@ -163,7 +163,10 @@ export function pianoContour(
 ) {
   const { seconds, recorded, gap, dip } = join
   const { levels, step } = curve
-  if (!recorded || seconds < 0.12 || seconds > 0.55 || step > 0.02 || levels.length < 6) return
+  if (!recorded || seconds < 0.12 || seconds > 0.85 || step > 0.02 || levels.length < 6) return
+  // 长音只在接续元音时托尾，原本的衰减和换气由琴弦与制音器完成。
+  const sustained = seconds > 0.55
+  if (sustained && (dip === undefined || dip >= 1.8)) return
   if (dip === undefined && levels.every((v) => v === levels[0])) return
   const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
   function power(from: number, to: number) {
@@ -174,14 +177,17 @@ export function pianoContour(
     return 10 * Math.log10(Math.max(0.025, total / (b - a)))
   }
   const body = power(0.28, 0.65)
-  const head = seconds >= 0.18 ? clamp((power(0, 0.26) - body) * 0.64, -3, 1.2) : 0
+  const head = !sustained && seconds >= 0.18 ? clamp((power(0, 0.26) - body) * 0.64, -3, 1.2) : 0
   const open = gap > 0.12
   // 句末扣掉琴弦自然衰减和已有制音。连唱只在交界前按实测换气
   // 轻托或收弦，不延长音符，也不改动下一次击键的时间。
   const taper = ending ? clamp(-20 * Math.log10(ending.gain), 0, 5) : 0
   const tail = open ? clamp((power(0.68, 0.94) - body + 0.65) * 0.8 + taper * 0.55, -5, 1) : 0
+  // 慢句的琴弦在换键前已经自然衰减。只在实测元音仍连续时托住末端，
+  // 快句减少托音，避免经过音和下一键叠在一起。
+  const support = 1.65 + 2.3 * clamp((seconds - 0.2) / 0.24, 0, 1)
   const link =
-    dip === undefined ? 0 : 1.7 * clamp(1 - dip / 1.6, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
+    dip === undefined ? 0 : support * clamp(1 - dip / 1.8, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
   if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link)) < 0.05) return
   // 用三段的大致时长做功率补偿，让轻重变化尽量留在本键内部。
   const trim = -10 * Math.log10(0.28 * 10 ** (head / 10) + 0.43 + 0.29 * 10 ** (tail / 10))
@@ -223,7 +229,7 @@ export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoi
   // 同键抬指与大跳本身已有制音。为室内余响留出余量，短音至少保留
   // 前半个音身，换气再深也不切成静音。
   const lift = leap ? 2 : repeat ? 2.4 : 1.2
-  const drop = Math.min(12, (dip - lift) * 1.38)
+  const drop = Math.min(13.5, (dip - lift) * 1.4)
   const gain = 10 ** (-drop / 20)
   if (gain >= (current?.gain ?? 1)) return current
   const span = Math.min(0.065 + Math.max(0, Math.min(0.035, (fall - 2) * 0.005)), seconds * 0.54)

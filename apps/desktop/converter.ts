@@ -13,7 +13,12 @@ const read = (name: string) => readFileSync(join(tool, name), 'utf8')
 function embeddedFonts() {
   const src = join(root, 'apps/desktop/src')
   const css = readFileSync(join(src, 'typography.css'), 'utf8')
-  const license = ['font-licenses.txt', 'FluidR3-LICENSE.txt', 'Folk-LICENSE.txt']
+  const license = [
+    'font-licenses.txt',
+    'FluidR3-LICENSE.txt',
+    'Folk-LICENSE.txt',
+    'Grand-LICENSE.txt',
+  ]
     .map((name) => readFileSync(join(root, 'apps/desktop/public', name), 'utf8'))
     .join('\n')
   return (

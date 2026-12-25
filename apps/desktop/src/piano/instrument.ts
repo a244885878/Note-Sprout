@@ -1,19 +1,28 @@
 import fluidBank from '../assets/FluidR3.bin?url&inline'
 import folkBank from '../assets/Folk.bin?url&inline'
+import grandBank from '../assets/Grand.bin?url&inline'
 import { timbres, type Tone } from './timbres'
 import { frequency } from '@notesprout/music-theory'
 
-// FluidR3 GM 3.1 (MIT) 和民乐实录 (CC0)。静态站点与离线转谱工具共用 PCM16，
+// FluidR3 (MIT)、民乐 (CC0) 和 Salamander Grand Piano (CC BY 3.0) 共用 PCM16，
 // 每个采样按 3 字节对齐，避免在首次按键时解码整个音色库。
 type Tuning = [seconds: number, cents: number][]
 type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, tuning: Tuning]
 const rate = 24000
-const zones = {} as Record<Tone, Zone[]>
+type Layer = 'gentle' | 'normal' | 'firm'
+
+// 分轨人声只取一次实录。相邻音区最多移两个半音，范围外继续用全键盘音源。
+export function grandLayer(midi: number, strength: number): Layer | undefined {
+  if (midi < 37 || midi > 80) return
+  return strength < 61 ? 'gentle' : strength < 76 ? 'normal' : 'firm'
+}
+
+const zones = {} as Record<Tone | Layer, Zone[]>
 function openBank(bank: string, base = 0) {
   const start = bank.indexOf(',') + 1
   const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
   const index = JSON.parse(atob(bank.slice(start + 8, data))) as Partial<typeof zones>
-  // 两个文件共用连续的字节地址。只合并索引，避免复制整段 Base64。
+  // 多个文件共用连续的字节地址。只合并索引，避免复制整段 Base64。
   for (const rows of Object.values(index)) {
     for (const zone of rows) zone[2] += base
   }
@@ -22,6 +31,7 @@ function openBank(bank: string, base = 0) {
 }
 const fluid = openBank(fluidBank)
 const folk = openBank(folkBank, fluid.bytes)
+const grand = openBank(grandBank, folk.base + folk.bytes)
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
 type PianoSample = Pick<AudioBuffer, 'getChannelData'>
 const attacks = new WeakMap<PianoSample, number>()
@@ -108,7 +118,7 @@ export function sustainGain(buffer: PianoSample, loopStart: number) {
   return gain
 }
 
-export function zoneFor(tone: Tone, midi: number) {
+export function zoneFor(tone: Tone | Layer, midi: number) {
   return zones[tone].reduce((a, b) => (Math.abs(midi - a[0]) <= Math.abs(midi - b[0]) ? a : b))
 }
 
@@ -131,7 +141,7 @@ function decode(context: BaseAudioContext, zone: Zone) {
   const hit = buffers.get(zone)
   if (hit) return hit
   const [, , offset, frames] = zone
-  const { bank, data, base } = offset >= folk.base ? folk : fluid
+  const { bank, data, base } = offset >= grand.base ? grand : offset >= folk.base ? folk : fluid
   const from = data + ((offset - base) * 4) / 3
   const bytes = atob(bank.slice(from, from + Math.ceil((frames * 2) / 3) * 4))
   const audio = context.createBuffer(1, frames, rate)
@@ -144,8 +154,14 @@ function decode(context: BaseAudioContext, zone: Zone) {
   return audio
 }
 
-export function instrument(context: BaseAudioContext, tone: Tone, midi: number, velocity: number) {
-  const zone = zoneFor(tone, midi)
+export function instrument(
+  context: BaseAudioContext,
+  tone: Tone,
+  midi: number,
+  velocity: number,
+  layer?: Layer,
+) {
+  const zone = zoneFor(tone === 'piano' && layer ? layer : tone, midi)
   const [key, unit, , frames, loop, tuning] = zone
   const target = frequency(midi)
   const source = context.createBufferSource()

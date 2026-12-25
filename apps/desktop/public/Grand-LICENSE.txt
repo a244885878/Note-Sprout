@@ -1,0 +1,12 @@
+Salamander Grand Piano v3 — Alexander Holm
+https://archive.org/details/SalamanderGrandPianoV3
+FLAC distribution and SFZ remapping by kinwie
+https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404
+
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+NoteSprout uses selected isolated piano notes only. The samples in Grand.bin
+were trimmed, mixed to mono, filtered, level-balanced, resampled to 24 kHz
+PCM16 and looped, with tuning metadata. They remain under CC BY 3.0.
+No endorsement by the original contributors is implied.

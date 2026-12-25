@@ -154,4 +154,4 @@ Vite 8 使用 Rolldown 打包。桌面端和共享包使用 TypeScript 7，根�
 
 ## 许可与本地资源
 
-自有代码与原创示例采用 [MIT](LICENSE)。《晴天》的曲谱和歌词不适用该许可。示范曲和插画随源码提供，其中 18 件乐器的采样来自 [FluidR3 GM 3.1](https://packages.debian.org/stable/fluid-soundfont-gm)，原作者 Frank Wen，随附 [MIT 许可](apps/desktop/public/FluidR3-LICENSE.txt)。另有 3 件中国乐器使用 CC0 实录，详见[民乐采样来源及许可](apps/desktop/public/Folk-LICENSE.txt)。私人音源、录音保存在设备本地。个人练习谱放在已忽略的 `local-resources/scores/`。请勿把私人文件放到 Web 的 `public/` 或通过代码导入，详见[资源边界](docs/技术/本地资源与开源边界.md)。
+自有代码与原创示例采用 [MIT](LICENSE)。《晴天》的曲谱和歌词不适用该许可。示范曲和插画随源码提供，其中 18 件乐器的采样来自 [FluidR3 GM 3.1](https://packages.debian.org/stable/fluid-soundfont-gm)，原作者 Frank Wen，随附 [MIT 许可](apps/desktop/public/FluidR3-LICENSE.txt)。另有 3 件中国乐器使用 CC0 实录，详见[民乐采样来源及许可](apps/desktop/public/Folk-LICENSE.txt)。分轨人声的钢琴主奏还使用 Alexander Holm 的 [Salamander Grand Piano v3](https://sfzinstruments.github.io/pianos/salamander/) 单音，详见[采样来源、处理与 CC BY 3.0 许可](apps/desktop/public/Grand-LICENSE.txt)。私人音源、录音保存在设备本地。个人练习谱放在已忽略的 `local-resources/scores/`。请勿把私人文件放到 Web 的 `public/` 或通过代码导入，详见[资源边界](docs/技术/本地资源与开源边界.md)。

@@ -4,6 +4,7 @@ import { phraseRoom } from './room'
 import { pianoContour, pianoEnding, pianoJoin, pianoPresence, vocalTouch } from './vocalPiano'
 import { connectOutput } from './volume'
 import {
+  grandLayer,
   hammerEnd,
   hammerGain,
   hammerHold,
@@ -70,7 +71,6 @@ export function createSynth(tone: Tone) {
     } = {},
   ): Release {
     const { manual = false, curve, speed = 1, pianoNote } = options
-    const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity)
     const { gain, attack, decay } = timbres[tone]
     const envelope = context.createGain()
     const gate = context.createGain()
@@ -86,12 +86,18 @@ export function createSynth(tone: Tone) {
     const entry = pianoLead && curve ? Math.min(1, curve.levels[0] ?? 0) : 0
     const soft = Math.min(1, Math.max(0, (86 - velocity) / 42))
     const touch = 0.55 * soft + 0.45 * entry
-    const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
     const backingDb = vocal ? curve?.backingDb : undefined
     const recorded = backingDb !== undefined && (pianoNote?.recorded ?? true)
     const repeated = pianoNote?.repeatTouch ?? 0
+    // 同键贴着前一字接入时换成较轻的实录。只按谱上的字头和连唱关系选层，
+    // 保证从中间续播、手弹、变速和完整示范取到同一次击弦。
+    const accent = curve?.pianoAccentDb ?? 0
+    const strength = velocity - 16 * repeated + 1.5 * accent + (vocal?.hammerDb ?? 0)
+    const layer = recorded ? grandLayer(midi, strength) : undefined
+    const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
+    const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
     // 密集连唱时放轻弱字，连续元音间少一点槌声，重新咬字时保留起音。
     const run = vocal && pianoNote?.run
@@ -105,15 +111,24 @@ export function createSynth(tone: Tone) {
     const backing = recorded ? Math.min(1, Math.max(0, (backingDb + 39) / 8)) : 0
     const contrast = Math.min(0.9, Math.max(-0.9, (69 - velocity) * 0.045 * pressure))
     const compensation = backing * (0.98 + 0.13 * pressure + contrast + 0.45 * repeated)
+    // 新录音的琴身更饱满，按乐队疏密抵消采样更换带来的电平差。
+    const calibration = layer ? -1.76 + 1.04 * pressure : 0
     const gainDb =
+      calibration +
       presence +
       bodyLift +
       (vocal ? vocal.gainDb + vocal.filterTrimDb : 0) +
-      (curve?.pianoAccentDb ?? 0) -
+      accent -
       3.4 * ease ** 1.6 +
       compensation
+    const keyGain = (velocity / 80) ** 1.25
+    const ceilingGain = Math.max(1, (velocity / 84) ** 0.85)
+    // 强音的元音补偿和琴键力度相加，可能让整段音身都落入限幅区。
+    // 落键前按合计增益收缓重击，整键使用同一系数，避免追着波形调音量。
+    const excess = layer ? Math.max(0, gainDb + 20 * Math.log10(keyGain / ceilingGain) - 2.55) : 0
+    const leadDb = layer ? gainDb + 0.08 + 0.265 * pressure - 0.58 * excess : gainDb
     const trim = pianoLead
-      ? (0.66 * balance * 10 ** (gainDb / 20)) / Math.max(1, (velocity / 84) ** 0.85)
+      ? (0.66 * balance * 10 ** (leadDb / 20)) / ceilingGain
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1
@@ -130,13 +145,22 @@ export function createSynth(tone: Tone) {
       if (pianoLead) body.Q.value = -5.5
       const ceiling = body.frequency.value
       const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
+      // 三档琴槌已经带有明暗差，减少滤波扫动，保留录音里的击弦声。
       const normal = limit(
-        recorded ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2) : cutoff,
+        layer
+          ? 3180 + 1180 * (velocity / 90) ** 2
+          : recorded
+            ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2)
+            : cutoff,
       )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
       if (vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
-        const tilt = recorded ? 0.72 * vocal.colorShift - 0.5 * repeated : vocal.colorShift
+        const tilt = layer
+          ? 0.3 * vocal.colorShift - 0.33 * repeated
+          : recorded
+            ? 0.72 * vocal.colorShift - 0.5 * repeated
+            : vocal.colorShift
         const head = limit(normal * 2 ** tilt)
         const vowel = limit(normal * 2 ** ((recorded ? -0.14 : -0.25) * vocal.colorShift))
         body.frequency.setValueAtTime(head, start)
@@ -144,7 +168,7 @@ export function createSynth(tone: Tone) {
         body.frequency.exponentialRampToValueAtTime(vowel, start + 0.072)
         body.frequency.exponentialRampToValueAtTime(normal, start + 0.15)
       }
-      if (vocal?.shelfDb) {
+      if (!layer && vocal?.shelfDb) {
         const shelf = context.createBiquadFilter()
         shelf.type = 'highshelf'
         shelf.frequency.value = 670
@@ -163,7 +187,7 @@ export function createSynth(tone: Tone) {
       }
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
-    const peak = gain * trim * (velocity / 80) ** 1.25
+    const peak = gain * trim * keyGain
     // 续播时从琴弦已振动的位置淡入，跳过琴槌。循环段内只需从延音起点播放。
     const elapsed = pianoNote && pianoNote.offset > 0.001 ? pianoNote.offset / speed : 0
     const base = frequency(midi) / unit
@@ -175,15 +199,17 @@ export function createSynth(tone: Tone) {
     source.playbackRate.value = base
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
-    const onset = pianoLead
-      ? 0.002 +
-        0.004 * touch +
-        (vocal?.rise ?? 0) +
-        0.002 * feather +
-        (recorded ? 0.002 * (entry + repeated) : 0)
-      : withPedal
-        ? 0.004 + 0.005 * soft
-        : attack
+    const onset = layer
+      ? 0.003 + 0.002 * entry
+      : pianoLead
+        ? 0.002 +
+          0.004 * touch +
+          (vocal?.rise ?? 0) +
+          0.002 * feather +
+          (recorded ? 0.002 * (entry + repeated) : 0)
+        : withPedal
+          ? 0.004 + 0.005 * soft
+          : attack
     const rise = Math.min(elapsed ? 0.01 : onset, held * 0.3)
     envelope.gain.setValueAtTime(0, start)
     // 跟随本键的滑音和气息。超过谱面时长后回到正常持音，只有松开琴键才释放。
@@ -284,7 +310,7 @@ export function createSynth(tone: Tone) {
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat
-            ? 0.045 - 0.032 * connected
+            ? 0.045 - (layer ? 0.025 : 0.032) * connected
             : 0.052 + shared * 0.061
         envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
@@ -373,7 +399,12 @@ export function createSynth(tone: Tone) {
         : 1
     const hammerDb = vocal?.hammerDb ?? 0
     const strikeDb =
-      (recorded ? 0.88 * hammerDb + 0.72 - 0.65 * repeated : hammerDb) - 1.6 * feather
+      (layer
+        ? 0.82 * hammerDb + 0.5 - 1.35 * repeated
+        : recorded
+          ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
+          : hammerDb) -
+      1.6 * feather
     const strike = !elapsed && vocal ? hammerLevel * 10 ** (strikeDb / 20) : hammerLevel
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1

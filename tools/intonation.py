@@ -73,6 +73,12 @@ def refine_curve(tone, key, point, curve):
 
 def tuning_curve(tone, key, hz, x, point, drift, rate):
     end = point/rate
+    if tone == 'grand':
+        # 实录三角琴以音身定音。只在进入长按循环时校正整周期偏差。
+        seconds = (len(x)-point)/rate
+        loop_hz = round(hz*seconds)/seconds
+        correction = round(float(1200*np.log2(hz/loop_hz)), 2)
+        return [[round(end-.18, 4), 0], [round(end, 4), correction]]
     if tone == 'piano' and key in (50, 54):
         # 两个跨弦组分区以校准后的实际基音为准。
         return [[round(end-.16, 4), 0], [round(end, 4), drift]]

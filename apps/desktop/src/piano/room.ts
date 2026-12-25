@@ -13,7 +13,7 @@ export function phraseRoom(
   const piano = mode !== 'key'
   const length = piano ? 0.84 : 0.16
   const decay = lead ? 6 : piano ? 5.2 : 38
-  const wet = mode === 'vocal' ? 0.36 : lead ? 0.19 : piano ? 0.28 : 0.115
+  const wet = mode === 'vocal' ? 0.295 : lead ? 0.19 : piano ? 0.28 : 0.115
   // 钢琴主奏和弹唱的反射固定在同一时间轴。不同声卡上，同一个音不会恰好
   // 遇到另一组反射峰谷。只有反射用这个网格，琴声本身保持原采样率。
   const rate = piano ? 16000 : context.sampleRate

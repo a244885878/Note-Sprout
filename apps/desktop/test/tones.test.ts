@@ -31,7 +31,7 @@ function instrument(tone: Tone) {
     currentTime: 0,
     sampleRate: 44100,
     destination: {},
-    createBiquadFilter: () => ({ frequency: param(), Q: param(), connect }),
+    createBiquadFilter: () => ({ frequency: param(), Q: param(), gain: param(), connect }),
     createGain: () => ({ gain: param(), connect }),
     createWaveShaper: () => ({ connect }),
     createDynamicsCompressor: () => ({
@@ -83,6 +83,58 @@ function spectrum(buffer: AudioBuffer, start: number, end: number) {
   }
   return { rms, level }
 }
+
+test('钢琴分轨主奏三档实录逐区定音，交接处不跳区或削顶', () => {
+  const { context } = instrument('piano')
+  for (const layer of ['gentle', 'normal', 'firm'] as const) {
+    for (let midi = 37; midi <= 80; midi++) {
+      const [key, hz, , frames, loop, tuning] = zoneFor(layer, midi)
+      expect(Math.abs(key - midi)).toBeLessThanOrEqual(2)
+      if (key !== midi) continue
+      const { source } = makeVoice(context as unknown as AudioContext, 'piano', midi, 70, layer)
+      const sample = source.buffer!
+      const { level, rms } = spectrum(sample, 0.02, 0.14)
+      expect(rms).toBeCloseTo(0.133, 3)
+      expect(level(hz)).toBeGreaterThan(level(hz / 2) + 15)
+      expect(Math.abs(1200 * Math.log2(hz / frequency(key)))).toBeLessThan(25)
+      const pcm = sample.getChannelData(0)
+      expect(pcm.every((x) => Math.abs(x) < 0.9)).toBe(true)
+      expect(source.loop).toBe(true)
+      const period = (frames - loop) / sample.sampleRate
+      const drift = 1200 * Math.log2(Math.round(hz * period) / (hz * period))
+      expect(tuning[0]![1]).toBe(0)
+      expect(Math.abs(drift + tuning.at(-1)![1])).toBeLessThan(0.01)
+    }
+  }
+})
+
+test('分轨钢琴按触键选实录，连击、续播与照谱手弹共用同一层，弹唱和器乐沿用原音源', () => {
+  const { synth, nodes } = instrument('piano')
+  const expression = {
+    step: 0.01,
+    levels: Array<number>(24).fill(1),
+    cents: Array<number>(24).fill(0),
+    brightness: Array<number>(24).fill(45),
+    backingDb: -23,
+  }
+  const note = { midi: 60, start: 0, seconds: 0.24, velocity: 68, expression }
+  const repeat = { ...note, repeatTouch: 0.8 }
+  synth.playDemo([note], 0, 1)
+  synth.playDemo([repeat], 0, 2)
+  synth.playDemo([repeat], 0, 3, 0.08, 0.8)
+  synth.playKey(60, 68, expression, 1, true, { note: repeat, next: undefined })
+  synth.playDemo([{ ...note, velocity: 85 }], 0, 4)
+  synth.playDemo([note], 0, 5, 0, 1, true)
+  synth.play(60, 6, 0.24, 68, 0.2, 0.04)
+  synth.playKey(60)
+  expect(nodes).toHaveLength(8)
+  const [mid, soft, resumed, hand, firm, instrumental, chord, free] = nodes.map((n) => n.buffer)
+  expect(new Set([mid, soft, firm, free]).size).toBe(4)
+  expect(resumed).toBe(soft)
+  expect(hand).toBe(soft)
+  expect(chord).toBe(free)
+  expect(instrumental).toBe(free)
+})
 
 test.each([52, 53])('钢琴 %i 分区的音身和长按循环都与标称基音一致', (midi) => {
   const { synth, nodes } = instrument('piano')

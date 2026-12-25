@@ -541,6 +541,28 @@ test('短音按元音的起伏轻触或收声，连续同键只托住交界，�
   expect(pianoContour(fade, pianoJoin(left))!.at(-1)!.db).toBeLessThan(-2)
 })
 
+test('分轨慢句只在元音相接时多托住衰减的音尾，气口和手工修改都断开', () => {
+  function tail(seconds: number, dip: number, gap = 0, edited = false) {
+    const levels = Array<number>(Math.round(seconds * 100)).fill(1)
+    const curve = {
+      step: 0.01,
+      levels,
+      cents: levels.map(() => 0),
+      brightness: levels.map(() => 40),
+      backingDb: -26,
+      pianoDipDb: dip,
+    }
+    const note = { midi: 60, velocity: 68, start: 0, seconds, expression: curve }
+    const next = { ...note, start: seconds + gap, expression: edited ? undefined : curve }
+    return pianoContour(curve, pianoJoin(note, next))?.[3]?.db
+  }
+  expect(tail(0.62, 0)!).toBeGreaterThan(tail(0.19, 0)!)
+  expect(tail(0.4, 10)!).toBeLessThan(0)
+  expect(tail(0.62, 10)).toBeUndefined()
+  expect(tail(0.62, 0, 0.2)).toBeUndefined()
+  expect(tail(0.62, 0, 0, true)).toBeUndefined()
+})
+
 test('短音变速、从音身续播和照谱手弹沿用同一条力度曲线，源采样只触发一次', () => {
   const soft = {
     ...pianoCurve,
@@ -955,27 +977,35 @@ test('手弹按原唱收轻音尾但继续持键，颤音和短音不额外衰�
 })
 
 test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限幅，未知响度仍按原力度', () => {
-  const gain = (backingDb?: number) => {
+  const gain = (backingDb?: number, midi = 81) => {
     const { synth, gains, nodes, equalizers } = instrument('piano')
     // 用中性明暗隔离伴奏响度的作用，避免同时触发滤波补偿。
     const curve = { ...pianoCurve, brightness: Array<number>(20).fill(32), backingDb }
-    const track = demoTrack([[0, 200, 60, 80]], [curve])
+    const track = demoTrack([[0, 200, midi, 80]], [curve])
     synth.playDemo(track, 0, 1)
     const handEnvelope = gains.length
-    synth.playKey(60, 80, track[0]!.expression)
+    synth.playKey(midi, 80, track[0]!.expression)
     const demo = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
     expect(demo).toBe(gains[handEnvelope]!.linearRampToValueAtTime.mock.calls[0]![0])
     expect(nodes[0]!.start).toHaveBeenCalledWith(1, 0)
     expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
     const shelves = equalizers.filter((filter) => filter.type === 'highshelf')
     expect(equalizers.some((filter) => filter.type === 'peaking')).toBe(false)
-    if (backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
+    if (midi === 81 && backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
       expect(shelves).toHaveLength(2)
       expect(shelves[0]!.gain.value).toBeLessThan(0)
       expect(shelves[0]!.gain.value).toBe(shelves[1]!.gain.value)
     } else expect(shelves).toHaveLength(0)
     return demo
   }
+  // 三角钢琴在制备时平衡了泛音，不再叠加原音源的高频搁架。
+  // 两种录音各自比较轻重，避免用不同采样的包络增益推断实际声压。
+  const quiet = gain(-53, 60)
+  expect(gain(-30, 60)).toBeGreaterThan(quiet)
+  expect(gain(-27, 60)).toBeGreaterThan(gain(-30, 60))
+  expect(gain(-16, 60)).toBeGreaterThan(gain(-27, 60))
+  expect(gain(-16, 60)).toBeLessThan(1.8 * quiet)
+  expect(gain(1, 60)).toBe(gain(undefined, 60))
   const plain = gain()
   expect(gain(-30)).toBeGreaterThan(plain)
   expect(gain(-27)).toBeGreaterThan(gain(-30))
