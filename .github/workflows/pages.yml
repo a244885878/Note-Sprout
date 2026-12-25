@@ -33,21 +33,9 @@ jobs:
           key: ${{ steps.source.outputs.key }}
       - name: 核对与原生源码和许可完全匹配的工具包
         id: verify
-        env:
-          SOURCE_KEY: ${{ steps.source.outputs.key }}
-          HIT: ${{ steps.cache.outputs.cache-hit }}
+        if: steps.cache.outputs.cache-hit == 'true'
+        working-directory: native-output
         run: |
-          mkdir -p native-output
-          cd native-output
-          if [[ "$HIT" != true ]]; then
-            # 首次启用缓存时，仅信任 2c64f23 已发布且在此固定校验值的两个包。
-            [[ "$SOURCE_KEY" == native-v1-cc9c057ed31e6075f817fc2a747a7e5613e4a222-c59a51a2514ae5993082b93ec5ce291bccbe5be2 ]] || exit 0
-            for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
-              curl -fsS --max-time 25 --retry 1 "https://a244885878.github.io/Note-Sprout/downloads/$file" -o "$file" || exit 0
-            done
-            echo 'aaf9e17685cd5d9abe2b4c68edbff75650310b1399cf322038c544204a507fe1  NoteSprout-Native-macOS.zip' > SHA256SUMS.txt
-            echo '19154fced1ebe10f38bf357a69e0c54f832149288f89e219ba7de7db087eca12  NoteSprout-Native-Windows-x64.zip' >> SHA256SUMS.txt
-          fi
           sha256sum -c SHA256SUMS.txt || exit 0
           for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
             unzip -tq "$file" || exit 0
@@ -84,6 +72,8 @@ jobs:
             python3 native/test/task_test.py native-output/NoteSprout-Native-macOS.zip
             clang++ -O2 -std=c++17 -Wall -Wextra -Werror native/src/pitch.cpp native/test/pitch_test.cpp -o "$RUNNER_TEMP/pitch-test"
             "$RUNNER_TEMP/pitch-test"
+            clang++ -O2 -std=c++17 -Wall -Wextra -Werror native/src/phrase.cpp native/test/phrase_test.cpp -o "$RUNNER_TEMP/phrase-test"
+            "$RUNNER_TEMP/phrase-test"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -122,6 +112,8 @@ jobs:
           for task in prepare:voice prepare:lyrics; do
             pnpm run "$task" || { sleep 10 && pnpm run "$task"; }
           done
+      - name: 校验浏览器增强模块与 C++ 源码
+        run: python3 tools/prepare-enhance.py --check
       - name: 运行检查、测试和公开构建
         run: pnpm check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -147,6 +139,7 @@ jobs:
         working-directory: apps/desktop/dist
         run: |
           for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
+            assets/Enhance-*.wasm assets/enhance.worker-*.js Enhance-LICENSE.txt \
             pitch/detect.mjs pitch/swift-f0-*.onnx pitch/basic-pitch-*.onnx \
             pitch/singing.mjs pitch/instrumental.mjs pitch/yamnet-v1-int8.onnx pitch/YAMNet-LICENSE.txt \
             pitch/LICENSE.txt pitch/Basic-Pitch-LICENSE.txt FluidR3-LICENSE.txt Folk-LICENSE.txt \

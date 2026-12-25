@@ -3,11 +3,12 @@ import { DownloadOutlined, SlidersOutlined, UploadOutlined } from '@ant-design/i
 import { Alert, Button, Collapse, Segmented } from 'antd'
 import { buildSong, type Definition } from '../importer/definition'
 import LocalUpload from '../importer/LocalUpload'
-import { applyResult, makeTask, nativeDownloads } from '../importer/native'
+import { applyResult, enhanceHere, makeTask, nativeDownloads } from '../importer/native'
 import type { Song } from '../library/catalog'
 
 type Draft = { data: Definition; preview: Song }
 type Result = Draft & { pitchChanges: number; touchChanges: number }
+const progress = { export: '正在生成任务', import: '正在核对结果', web: '正在增强人声旋律' }
 type Props = {
   cached: boolean
   data: Definition
@@ -42,23 +43,13 @@ export default function NativeEnhance({
   select,
 }: Props) {
   const active = useRef<AbortController | null>(null)
-  const [step, setStep] = useState<'export' | 'import'>()
+  const [step, setStep] = useState<keyof typeof progress>()
   const [result, setResult] = useState<Result>()
   const [error, setError] = useState('')
   const busy = !!step
   const blocked = busy || disabled
-  const hint =
-    step === 'export'
-      ? '正在生成任务'
-      : step === 'import'
-        ? '正在核对结果'
-        : result
-          ? enhanced
-            ? '已选增强谱'
-            : '已选原谱'
-          : cached
-            ? '沿用本机伴奏，无需重新分轨'
-            : '可选 · 核对音高与触键'
+  const ready = cached ? '沿用本机伴奏，无需重新分轨' : '可选 · 核对音高与触键'
+  const hint = step ? progress[step] : result ? (enhanced ? '已选增强谱' : '已选原谱') : ready
 
   useLayoutEffect(() => () => active.current?.abort(), [])
   function cancel() {
@@ -67,25 +58,28 @@ export default function NativeEnhance({
     setStep(undefined)
     lock(false)
   }
-  async function run(file?: File) {
+  async function run(action: 'web' | 'export' | File) {
     if (disabled || active.current) return
-    if (file && !/\.nsresult$/i.test(file.name)) {
+    if (typeof action !== 'string' && !/\.nsresult$/i.test(action.name)) {
       setError('请选择本机工具生成的 .nsresult 结果文件。')
       return
     }
     const request = new AbortController()
     active.current = request
     setError('')
-    setStep(file ? 'import' : 'export')
+    setStep(typeof action === 'string' ? action : 'import')
     lock(true)
     try {
-      if (!file) {
+      if (action === 'export') {
         const blob = await makeTask(data, original, backing, request.signal)
         if (!request.signal.aborted) downloadTask(blob)
         return
       }
       // 每次都以网页生成的原谱为基准，校验通过并能构建试听谱后才切换。
-      const next = await applyResult(data, original, file, request.signal)
+      const next =
+        action === 'web'
+          ? await enhanceHere(data, original, backing, request.signal)
+          : await applyResult(data, original, action, request.signal)
       if (request.signal.aborted) return
       if (cached && !next.pitchChanges && !next.touchChanges) {
         setResult(undefined)
@@ -102,9 +96,7 @@ export default function NativeEnhance({
         setError(
           reason instanceof Error && !(reason instanceof DOMException)
             ? reason.message
-            : file
-              ? '无法导入结果，请重新选择文件。'
-              : '未能生成任务，请重试。',
+            : '处理未完成，请重试或继续使用原谱。',
         )
     } finally {
       if (active.current === request && !request.signal.aborted) {
@@ -128,67 +120,27 @@ export default function NativeEnhance({
             <span className="native-heading">
               <SlidersOutlined aria-hidden="true" />
               <strong>本机增强</strong>
-              <small>{hint}</small>
+              <small role="status">{hint}</small>
             </span>
           ),
           children: (
             <>
-              <ol className="native-steps">
-                {nativeDownloads.length > 0 && (
-                  <li>
-                    <span>首次使用，请按电脑系统下载工具。</span>
-                    <div className="native-downloads">
-                      {nativeDownloads.map(({ label, url }) => (
-                        <Button
-                          key={url}
-                          type="link"
-                          href={url}
-                          download
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          disabled={blocked}
-                          icon={<DownloadOutlined aria-hidden="true" />}
-                        >
-                          {label}
-                        </Button>
-                      ))}
-                    </div>
-                  </li>
-                )}
-                <li>
-                  <span>用工具打开下载的 .nsjob 任务，保留当前窗口。</span>
-                  <Button
-                    onClick={() => void run()}
-                    disabled={blocked}
-                    loading={step === 'export'}
-                    icon={<DownloadOutlined aria-hidden="true" />}
-                  >
-                    下载任务
-                  </Button>
-                </li>
-                <li>
-                  <span>在同一文件夹里选择生成的 .nsresult 文件。</span>
-                  <LocalUpload
-                    accept=".nsresult"
-                    disabled={blocked}
-                    onFiles={([file]) => {
-                      if (file) void run(file)
-                    }}
-                  >
-                    <Button
-                      disabled={blocked}
-                      loading={step === 'import'}
-                      icon={<UploadOutlined aria-hidden="true" />}
-                    >
-                      导入结果
+              {!result && (
+                <div className="native-actions">
+                  <span>
+                    复核人声旋律的音高、轻重和衔接，保留原调与伴奏。
+                    <small>在此设备上处理，无需安装。叠唱可能有误，保存前可对比试听。</small>
+                  </span>
+                  {step === 'web' ? (
+                    <Button onClick={cancel}>取消处理</Button>
+                  ) : (
+                    <Button type="primary" onClick={() => void run('web')} disabled={blocked}>
+                      开始增强
                     </Button>
-                  </LocalUpload>
-                </li>
-              </ol>
-              <p className="native-privacy">
-                仅调整人声主旋律，叠唱可能有误，保存前可对比试听。任务含人声，请勿分享。工具暂无发布者签名，如系统阻止运行，可继续使用原谱。
-              </p>
-              {busy && (
+                  )}
+                </div>
+              )}
+              {busy && step !== 'web' && (
                 <Button type="link" onClick={cancel}>
                   取消处理
                 </Button>
@@ -209,10 +161,93 @@ export default function NativeEnhance({
                   </span>
                 </div>
               )}
+              <Collapse
+                ghost
+                className="native-desktop"
+                classNames={{ header: 'tools-trigger', body: 'tools-body' }}
+                size="small"
+                items={[
+                  {
+                    key: 'tools',
+                    label: '使用桌面工具',
+                    children: <DesktopTools run={run} blocked={blocked} step={step} />,
+                  },
+                ]}
+              />
             </>
           ),
         },
       ]}
     />
+  )
+}
+
+function DesktopTools({
+  run,
+  blocked,
+  step,
+}: {
+  run: (action: 'export' | File) => Promise<void>
+  blocked: boolean
+  step?: keyof typeof progress
+}) {
+  return (
+    <>
+      <ol className="native-steps">
+        {nativeDownloads.length > 0 && (
+          <li>
+            <span>首次使用，请按电脑系统下载工具。</span>
+            <div className="native-downloads">
+              {nativeDownloads.map(({ label, url }) => (
+                <Button
+                  key={url}
+                  type="link"
+                  href={url}
+                  download
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  disabled={blocked}
+                  icon={<DownloadOutlined aria-hidden="true" />}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </li>
+        )}
+        <li>
+          <span>用工具打开下载的 .nsjob 任务，保留当前窗口。</span>
+          <Button
+            onClick={() => void run('export')}
+            disabled={blocked}
+            loading={step === 'export'}
+            icon={<DownloadOutlined aria-hidden="true" />}
+          >
+            下载任务
+          </Button>
+        </li>
+        <li>
+          <span>在同一文件夹里选择生成的 .nsresult 文件。</span>
+          <LocalUpload
+            accept=".nsresult"
+            disabled={blocked}
+            onFiles={([file]) => {
+              if (file) void run(file)
+            }}
+          >
+            <Button
+              disabled={blocked}
+              loading={step === 'import'}
+              icon={<UploadOutlined aria-hidden="true" />}
+            >
+              导入结果
+            </Button>
+          </LocalUpload>
+        </li>
+      </ol>
+      <p className="native-privacy">
+        桌面工具与网页使用相同的增强算法。任务含人声，请勿分享。工具暂无发布者签名，若系统阻止运行，请使用网页增强。
+      </p>
+    </>
   )
 }

@@ -2,31 +2,51 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace notesprout {
 namespace {
 
 // 短时功率先转成相对 dB。同一句内用元音响度的上四分位，避开清辅音和偶发峰值。
 class Envelope {
-    std::vector<double> energy{0};
-    int rate;
+    const std::size_t samples;
+    const int rate;
+    std::vector<double> energy;
+
+    // 32 位平台上 22.05 kHz 录音超过约 195 秒时，毫秒数乘采样率会溢出。
+    std::size_t frame(std::size_t ms) const {
+        const auto at = static_cast<std::uint64_t>(ms) * rate / 1000;
+        return static_cast<std::size_t>(std::min<std::uint64_t>(at, samples));
+    }
+
 public:
-    Envelope(const std::vector<float>& voice, int sampleRate) : rate(sampleRate) {
-        energy.reserve(voice.size() + 1);
-        double low = 0;
+    Envelope(const std::vector<float>& voice, int sampleRate)
+        : samples(voice.size()), rate(sampleRate) {
+        // 查询边界都是整数毫秒。仍逐样本按原顺序累加，只保存边界处的前缀和。
+        const auto ms = static_cast<std::size_t>((samples * 1000ULL + rate - 1) / rate);
+        energy.resize(ms + 1);
+        double low = 0, sum = 0;
         const double alpha = 1 - std::exp(-315. / rate);
-        for (double x : voice) {
-            low += alpha * (x - low);
-            energy.push_back(energy.back() + (x - low) * (x - low));
+        std::size_t i = 0;
+        for (std::size_t t = 1; t <= ms; ++t) {
+            const auto end = frame(t);
+            for (; i < end; ++i) {
+                const double x = voice[i];
+                low += alpha * (x - low);
+                sum += (x - low) * (x - low);
+            }
+            energy[t] = sum;
         }
     }
 
     double db(int start, int end) const {
         const auto index = [&](int ms) {
-            return std::min(energy.size() - 1, static_cast<std::size_t>(ms) * rate / 1000);
+            return std::min(energy.size() - 1, static_cast<std::size_t>(std::max(0, ms)));
         };
         const auto a = index(start), b = index(end);
-        return b > a ? 10 * std::log10(1e-10 + (energy[b] - energy[a]) / (b - a)) : -100;
+        // 每毫秒实际包含的帧数并不固定，最后一段还可能不足一毫秒。
+        if (b <= a) return -100;
+        return 10 * std::log10(1e-10 + (energy[b] - energy[a]) / (frame(b) - frame(a)));
     }
 
     double vowel(Note n) const {

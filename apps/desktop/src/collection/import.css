@@ -327,6 +327,7 @@
   color: var(--accent);
 }
 .native-heading,
+.native-actions,
 .native-downloads,
 .native-compare {
   display: flex;
@@ -338,6 +339,7 @@
   font-size: 0.96rem;
 }
 .native-heading small,
+.native-actions small,
 .native-privacy {
   color: var(--muted);
   font-size: 0.84rem;
@@ -346,6 +348,24 @@
   padding: 0 1rem 0.88rem;
   font-size: 0.9rem;
   line-height: 1.6;
+}
+.native-actions {
+  padding-block: 0.1rem 0.55rem;
+}
+.native-actions > span {
+  flex: 1 1 22rem;
+  line-height: 1.65;
+}
+.native-actions small {
+  display: block;
+  margin-top: 0.18rem;
+}
+.native-enhance .native-desktop .tools-trigger {
+  padding: 0.5rem 0 0;
+  color: var(--accent);
+}
+.native-enhance .native-desktop .tools-body {
+  padding: 0.35rem 0 0;
 }
 .native-steps {
   margin: 0;

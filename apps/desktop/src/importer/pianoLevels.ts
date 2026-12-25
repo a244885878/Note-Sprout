@@ -1,7 +1,7 @@
 import { demoTrack, type Phrasing } from '../library/phrasing'
 import { createPlayer } from '../piano/sound'
 
-// 仅在用户下载任务时离线测量。与网页默认钢琴共享采样、踏板、混响、压缩器和前一键余响。
+// 仅在用户选择增强时离线测量。与网页默认钢琴共享采样、踏板、混响、压缩器和前一键余响。
 // 分块预滚限制峰值内存，保留同键余响。任务只记录每个字头的相对电平，不写出琴声音频。
 export async function pianoLevels(notes: Phrasing, expression: unknown, signal: AbortSignal) {
   const track = demoTrack(notes, expression)

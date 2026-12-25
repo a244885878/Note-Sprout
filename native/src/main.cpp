@@ -1,9 +1,6 @@
-#include "phrase.hpp"
-#include "pitch.hpp"
+#include "analysis.hpp"
 
-#include <algorithm>
 #include <cerrno>
-#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -15,8 +12,6 @@
 namespace fs = std::filesystem;
 
 namespace {
-constexpr int sampleRate = 22050;
-constexpr int maxSamples = 360 * sampleRate;
 constexpr auto invalid = "任务不完整或格式有误，请从音芽重新下载任务。";
 using notesprout::Note;
 
@@ -54,16 +49,13 @@ Task readTask(std::istream& input) {
     task.score = fingerprint(input);
     int count, samples;
     readRow(input, count, samples);
-    if (count < 1 || count > 8000 || samples < 1 || samples > maxSamples)
+    if (!notesprout::validTaskSize(samples, count))
         throw std::runtime_error(invalid);
     int previous = 0;
     for (int i = 0; i < count; ++i) {
         Note note;
         readRow(input, note.start, note.end, note.key, note.velocity, note.pianoLevel);
-        if (note.start < previous || note.end < note.start ||
-            note.end > (samples * 1000LL + sampleRate - 1) / sampleRate || note.end - note.start < 30 ||
-            note.key < 21 || note.key > 108 || note.velocity < 1 || note.velocity > 127 ||
-            note.pianoLevel < -10000 || note.pianoLevel > 0)
+        if (!notesprout::validNote(note, previous, samples))
             throw std::runtime_error(invalid);
         task.notes.push_back(note);
         previous = note.end;
@@ -81,11 +73,7 @@ Task readTask(std::istream& input) {
 }
 
 std::string analyze(Task task) {
-    std::vector<std::array<int, 3>> keys;
-    for (const auto& note : task.notes) keys.push_back({note.start, note.end, note.key});
-    const auto pitch = notesprout::checkPitch(task.voice, sampleRate, keys);
-    for (std::size_t i = 0; i < keys.size(); ++i) task.notes[i].key = pitch[i].suggested;
-    notesprout::shapePhrase(task.voice, sampleRate, task.notes);
+    notesprout::analyzeNotes(task.voice, task.notes);
     std::ostringstream result;
     result << "{\"version\":1,\"source\":\"" << task.source << "\",\"score\":\"" << task.score
            << "\",\"notes\":[";

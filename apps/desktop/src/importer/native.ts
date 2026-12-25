@@ -6,6 +6,7 @@ import { analysisVersion } from '../transcribe/version'
 import type { Definition } from './definition'
 import { pianoLevels } from './pianoLevels'
 import { fileKey } from './fileKey'
+import { runEnhancement } from './runEnhancement'
 
 export const nativeDownloads = [
   {
@@ -44,7 +45,30 @@ async function identify(data: Definition, original: Blob, signal: AbortSignal) {
   const score = await fileKey(new Blob([JSON.stringify(notes)]), signal)
   if (!source || !score)
     throw new Error('当前页面无法核对文件，请用 HTTPS 打开音芽，或继续使用原谱。')
-  return { source, score, notes, curves: data.sheet.expression }
+  return { data, source, score, notes }
+}
+
+async function prepare(data: Definition, original: Blob, backing: Blob, signal: AbortSignal) {
+  const originalScore = await identify(data, original, signal)
+  const { notes } = originalScore
+  const pcm = await recoverPcm(original, backing, signal)
+  signal.throwIfAborted()
+  if (!pcm || notes.at(-1)![1] > Math.ceil(pcm.byteLength / 2 / 22.05))
+    throw new Error('人声与伴奏时长不一致，请继续使用原谱。')
+  const levels = await pianoLevels(notes, originalScore.data.sheet.expression, signal)
+  signal.throwIfAborted()
+  return { originalScore, task: { notes, levels, pcm } }
+}
+
+export async function enhanceHere(
+  data: Definition,
+  original: Blob,
+  backing: Blob,
+  signal: AbortSignal,
+) {
+  const { originalScore, task } = await prepare(data, original, backing, signal)
+  const changes = await runEnhancement(task, signal)
+  return applyChanges(originalScore, changes, signal)
 }
 
 // v1 固定 22.05 kHz 单声道小端 PCM。文件只携带人声残差和音符，不包含原文件名、歌词或伴奏。
@@ -54,12 +78,9 @@ export async function makeTask(
   backing: Blob,
   signal: AbortSignal,
 ) {
-  const { source, score, notes, curves } = await identify(data, original, signal)
-  const pcm = await recoverPcm(original, backing, signal)
-  signal.throwIfAborted()
-  if (!pcm || notes.at(-1)![1] > Math.ceil(pcm.byteLength / 2 / 22.05))
-    throw new Error('人声与伴奏时长不一致，请继续使用原谱。')
-  const levels = await pianoLevels(notes, curves, signal)
+  const { originalScore, task } = await prepare(data, original, backing, signal)
+  const { source, score } = originalScore
+  const { notes, levels, pcm } = task
   const header = [
     'NOTESPROUT-1',
     source,
@@ -114,10 +135,20 @@ export async function applyResult(
     throw new Error(invalid)
   }
   if (result?.version !== 1) throw new Error('结果版本不匹配，请使用页面提供的工具重新处理。')
-  const { source, score, notes } = await identify(data, original, signal)
-  if (source !== result.source || score !== result.score)
+  const originalScore = await identify(data, original, signal)
+  if (originalScore.source !== result.source || originalScore.score !== result.score)
     throw new Error('这份结果与当前音频或原谱不匹配，请选择本次任务生成的结果。')
-  const phrasing = readChanges(result.notes, notes)
+  return applyChanges(originalScore, result.notes, signal)
+}
+
+// 两种方式都必须经过相同的逐音边界检查，且生成相同的增强副本标识。
+async function applyChanges(
+  { data, source, score, notes }: Awaited<ReturnType<typeof identify>>,
+  rows: unknown,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const phrasing = readChanges(rows, notes)
   const curves = data.sheet.expression as unknown[]
   let pitchChanges = 0,
     touchChanges = 0
