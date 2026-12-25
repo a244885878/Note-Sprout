@@ -78,6 +78,29 @@ test('钢琴重音按相邻字头微调，连续同音不硬加重拍，换气�
   expect(run([0.2, 0.8], 0, 44)[0]).toBeGreaterThan(-0.5)
 })
 
+test('短促的字头不压过持续重音，同键再击优先对齐相邻元音', () => {
+  function contrast(frames: number, key = 60) {
+    const notes = [
+      { start: 0, end: 0.2, velocity: 70, midi: 60 },
+      { start: 0.2, end: 0.4, velocity: 70, midi: key },
+    ]
+    const voice = new Float32Array(3200)
+    for (let j = 0; j < voice.length; j += 16)
+      voice[j] = j >= 1680 && j < 1680 + 80 * frames ? 0.3 : 0.24
+    const curves: Expression[] = notes.map(() => ({
+      step: 0.01,
+      levels: [1],
+      cents: [0],
+      brightness: [45],
+    }))
+    pianoAccents(notes, curves, voice)
+    return curves[1]!.pianoAccentDb ?? 0
+  }
+  expect(contrast(1)).toBeLessThanOrEqual(0.1)
+  expect(contrast(13)).toBeGreaterThan(1)
+  expect(contrast(13)).toBeGreaterThan(contrast(13, 62))
+})
+
 test('元音起点只收回辅音里的预留时间，不切掉弱起、短音或把换气补满', () => {
   const levels = new Float32Array(60).fill(0.04).fill(0.14, 23)
   const pitch = new Float32Array(60).fill(62, 23)

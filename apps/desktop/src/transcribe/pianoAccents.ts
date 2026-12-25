@@ -6,25 +6,40 @@ type Played = Onset & { velocity: number }
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 
 // 前 10 ms 只预热高通，不把窗口切口或瞬态齿音算成重音。
-// 比较接下来至 140 ms 的元音能量，少量保留亮度差异。
+// 比较接下来至 140 ms 的元音能量。用 10 ms 短窗的中位数收敛
+// 瞬时尖峰的影响，短到不能稳定估计时沿用整个起音的平均功率。
 function vocalAttack(voice: Float32Array, note: Onset) {
+  const size = Math.round(0.01 * analysisRate)
   const from = Math.round(note.start * analysisRate)
-  const attack = from + Math.round(0.01 * analysisRate)
+  const attack = from + size
   const end = Math.min(
     voice.length,
     Math.round(Math.min(note.end, note.start + 0.14) * analysisRate),
   )
+  const frames: number[] = []
   let previous = 0,
     high = 0,
+    local = 0,
     energy = 0
   for (let i = from; i < end; i++) {
     const sample = voice[i]!
     const change = sample - previous
     high = 0.89 * (high + change)
     previous = sample
-    if (i >= attack) energy += high * high + 0.3 * change * change
+    if (i < attack) continue
+    const power = high * high + 0.1 * change * change
+    energy += power
+    local += power
+    if ((i - attack + 1) % size === 0) {
+      frames.push(local / size)
+      local = 0
+    }
   }
-  return 10 * Math.log10(Math.max(1e-10, energy / Math.max(1, end - attack)))
+  const mean = 10 * Math.log10(Math.max(1e-10, energy / Math.max(1, end - attack)))
+  if (frames.length < 6) return mean
+  frames.sort((a, b) => a - b)
+  const center = 10 * Math.log10(Math.max(1e-10, frames[frames.length >> 1]!))
+  return mean + 0.65 * clamp(center - mean, -3, 3)
 }
 
 // 音符的力度曲线按各自的元音归一化过，无法直接比较交界处的响度。
@@ -102,7 +117,9 @@ export function pianoAccents(notes: Played[], curves: Expression[], voice: Float
         if (Math.abs(note.start - other.start) > 0.55 || gap > 0.075) break
         const neighbor = local[j]!
         const clarity = clamp((Math.min(current.sung, neighbor.sung) + 37) / 9, 0, 1)
-        const weight = clarity * (Math.abs(j - i) === 1 ? 1 : 0.45)
+        // 同键的相邻两字共用琴弦，优先保留它们之间的轻重差。
+        const adjacent = Math.abs(j - i) === 1
+        const weight = clarity * (adjacent ? (other.midi === note.midi ? 3 : 1) : 0.45)
         const change = clamp(current.sung - neighbor.sung, -8, 8)
         sum += weight * clamp(change - (current.played - neighbor.played), -4, 4)
         total += weight
