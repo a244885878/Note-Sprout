@@ -24,19 +24,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 5
       - id: source
-        run: echo "key=native-v1-$(git rev-parse HEAD:native)-$(git rev-parse HEAD:LICENSE)" >> "$GITHUB_OUTPUT"
+        run: |
+          key="native-v1-$(git rev-parse HEAD:native)-$(git rev-parse HEAD:LICENSE)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          # 只改了随包说明时，可重用已测试的两端程序。历史不足或任何其他输入变动时照常编译。
+          doc=$(git log -1 --first-parent --format=%H -- native/下载与使用.md)
+          if [ -n "$doc" ] && prior=$(git rev-parse --verify --quiet "$doc^") &&
+            git diff --quiet "$prior" HEAD -- LICENSE native ':(exclude)native/下载与使用.md'; then
+            previous="native-v1-$(git rev-parse "$prior:native")-$(git rev-parse "$prior:LICENSE")"
+            if [ "$previous" != "$key" ]; then echo "previous=$previous" >> "$GITHUB_OUTPUT"; fi
+          fi
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
           path: native-output
           key: ${{ steps.source.outputs.key }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: previous
+        if: steps.cache.outputs.cache-hit != 'true' && steps.source.outputs.previous != ''
+        with:
+          path: native-output
+          key: ${{ steps.source.outputs.previous }}
       - name: 核对与原生源码和许可完全匹配的工具包
         id: verify
-        if: steps.cache.outputs.cache-hit == 'true'
+        if: steps.cache.outputs.cache-hit == 'true' || steps.previous.outputs.cache-hit == 'true'
         working-directory: native-output
         run: |
           sha256sum -c SHA256SUMS.txt || exit 0
+          if [ "${{ steps.previous.outputs.cache-hit }}" = true ]; then
+            python3 ../tools/refresh-native-docs.py || exit 0
+          fi
           for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
             unzip -tq "$file" || exit 0
           done
