@@ -1,7 +1,7 @@
 import type { DemoEvent } from '../library/phrasing'
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { pianoEnding, pianoJoin, pianoPresence, vocalTouch } from './vocalPiano'
+import { pianoContour, pianoEnding, pianoJoin, pianoPresence, vocalTouch } from './vocalPiano'
 import { connectOutput } from './volume'
 import {
   hammerEnd,
@@ -98,7 +98,11 @@ export function createSynth(tone: Tone) {
     const ease = run ? run.density * (1 - run.weight) * pressure : 0
     const feather = run ? run.linked * run.density * (0.3 + 0.7 * pressure) : 0
     const gainDb =
-      presence + bodyLift + (vocal?.gainDb ?? 0) + (curve?.pianoAccentDb ?? 0) - 3.4 * ease ** 1.6
+      presence +
+      bodyLift +
+      (vocal ? vocal.gainDb + vocal.filterTrimDb : 0) +
+      (curve?.pianoAccentDb ?? 0) -
+      3.4 * ease ** 1.6
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (gainDb / 20)) / Math.max(1, (velocity / 84) ** 0.85)
       : withPedal && source.buffer
@@ -303,7 +307,31 @@ export function createSynth(tone: Tone) {
       envelope.connect(damper)
       taper(start, pianoNote?.offset ?? 0, speed)
     }
-    const voiceOutput = damper ?? envelope
+    const contour = vocal && pianoNote && curve ? pianoContour(curve, pianoNote, ending) : undefined
+    const touchGain = contour && context.createGain()
+    function shape(at: number, offset: number, rate: number) {
+      if (!contour || !touchGain) return
+      const param = touchGain.gain
+      param.cancelScheduledValues(at)
+      let i = 0
+      while (i < contour.length && contour[i]!.time <= offset) i++
+      const prev = contour[Math.max(0, i - 1)]!
+      const next = contour[i]
+      const db =
+        i && next
+          ? prev.db + ((next.db - prev.db) * (offset - prev.time)) / (next.time - prev.time)
+          : prev.db
+      param.setValueAtTime(10 ** (db / 20), at)
+      for (; i < contour.length; i++) {
+        const point = contour[i]!
+        param.exponentialRampToValueAtTime(10 ** (point.db / 20), at + (point.time - offset) / rate)
+      }
+    }
+    let voiceOutput: AudioNode = damper ?? envelope
+    if (touchGain) {
+      voiceOutput = voiceOutput.connect(touchGain)
+      shape(start, pianoNote?.offset ?? 0, speed)
+    }
     voiceOutput.connect(gate).connect(pianoLead ? leadRoom! : withPedal ? pianoRoom! : room)
     const nodes: AudioScheduledSourceNode[] = [source]
     // 钢琴不弯音。原唱从邻音滑进来的字头轻触，让音身接住元音，
@@ -396,6 +424,7 @@ export function createSynth(tone: Tone) {
       lift.retime = (at, offset, rate) => {
         if (at >= tail) return
         taper(at, offset, rate)
+        shape(at, offset, rate)
         envelope.gain.cancelScheduledValues(Math.max(start + rise, at) + 1e-6)
         finishAt(at, Math.max(0, (pianoNote.seconds - offset) / rate - pianoNote.advance), rate)
         source.stop(tail)

@@ -8,7 +8,13 @@ import { createPlayback } from '../src/piano/playback'
 import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 import { phraseRoom } from '../src/piano/room'
-import { pianoEnding, pianoJoin, pianoLink, vocalTouch } from '../src/piano/vocalPiano'
+import {
+  pianoContour,
+  pianoEnding,
+  pianoJoin,
+  pianoLink,
+  vocalTouch,
+} from '../src/piano/vocalPiano'
 
 function param() {
   return {
@@ -505,6 +511,68 @@ test('按有效元音决定明暗，忽略微弱辅音和后半段的噪声，�
   expect(vocalTouch(consonant, 74, 1, 0)!.cutoff).toBeCloseTo(quiet.cutoff, -1)
   expect(vocalTouch({ ...dark, backingDb: -22 }, 74, 1, 0)!.cutoff).toBeGreaterThan(quiet.cutoff)
   expect(vocalTouch(pianoCurve, 74, 1, 0)).toBeUndefined()
+  const muted = vocalTouch({ ...dark, backingDb: -22 }, 74, 1, 0)!
+  const clear = vocalTouch({ ...open, backingDb: -22 }, 74, 1, 0)!
+  expect(muted.filterTrimDb).toBeGreaterThan(0)
+  expect(clear.filterTrimDb).toBeLessThan(0)
+  expect(clear.gainDb).toBe(muted.gainDb)
+  expect(quiet.filterTrimDb).toBeCloseTo(0)
+})
+
+test('短音按元音的起伏轻触或收声，连续同键只托住交界，保护器乐与低精度谱', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(40), backingDb: -23 }
+  const left = { midi: 60, velocity: 67, start: 0, seconds: 0.2, expression: curve }
+  const right = { ...left, start: 0.2 }
+  const join = pianoJoin(left, right)
+  const soft = { ...curve, levels: curve.levels.slice().fill(0.36, 0, 5) }
+  const fade = { ...curve, levels: curve.levels.slice().fill(0.2, 13) }
+  expect(pianoContour(curve, join)).toBeUndefined()
+  expect(pianoContour(curve, pianoJoin(left))).toBeUndefined()
+  expect(pianoContour(soft, pianoJoin(left, right, true))).toBeUndefined()
+  expect(pianoContour({ ...soft, step: 0.04 }, join)).toBeUndefined()
+  expect(pianoContour(soft, { ...join, seconds: 0.08 })).toBeUndefined()
+  expect(pianoContour(soft, { ...join, seconds: 1 })).toBeUndefined()
+  const points = pianoContour(soft, { ...join, dip: 0 })!
+  expect(points[0]!.db).toBeLessThan(0)
+  expect(points[1]!.db).toBeGreaterThan(0)
+  expect(points[3]!.db).toBeGreaterThan(points[1]!.db)
+  expect(points.at(-1)!.db).toBe(0)
+  expect(pianoContour(curve, { ...join, dip: 10 })!.at(-1)!.db).toBeLessThan(0)
+  expect(pianoContour(fade, pianoJoin(left))!.at(-1)!.db).toBeLessThan(-2)
+})
+
+test('短音变速、从音身续播和照谱手弹沿用同一条力度曲线，源采样只触发一次', () => {
+  const soft = {
+    ...pianoCurve,
+    levels: pianoCurve.levels.slice().fill(0.4, 0, 5),
+    brightness: Array<number>(20).fill(44),
+    backingDb: -21,
+  }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 67],
+      [200, 400, 60, 67],
+    ],
+    [soft, soft],
+  )
+  const play = instrument('piano')
+  const release = play.synth.playDemo(track, 0, 1, 0, 0.5)
+  const gain = play.gains[4]!
+  expect(gain.setValueAtTime.mock.lastCall![0]).toBeLessThan(1)
+  expect(gain.exponentialRampToValueAtTime.mock.calls[1]![1]).toBeCloseTo(1.16)
+  release.retime!(1.1, 0.05, 1)
+  const middle = gain.setValueAtTime.mock.lastCall![0]
+  expect(gain.exponentialRampToValueAtTime.mock.calls[4]![1]).toBeCloseTo(1.13)
+  expect(play.nodes).toHaveLength(1)
+  const resumed = instrument('piano')
+  resumed.synth.playDemo(track, 0, 1, 0.05, 1)
+  expect(resumed.gains[4]!.setValueAtTime.mock.lastCall![0]).toBeCloseTo(middle)
+  const hand = instrument('piano')
+  hand.synth.playKey(60, 67, soft, 1, true, { note: track[0]!, next: track[1] })
+  expect(hand.gains[4]!.setValueAtTime.mock.lastCall![0]).toBeCloseTo(
+    gain.setValueAtTime.mock.calls[0]![0],
+  )
+  expect(hand.nodes).toHaveLength(1)
 })
 
 test('分轨的轻声应答突出琴弦中频，强奏、普通弱音和没有伴奏的谱不跟着加重', () => {
@@ -859,7 +927,8 @@ test('手弹按原唱收轻音尾但继续持键，颤音和短音不额外衰�
 test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限幅，未知响度仍按原力度', () => {
   const gain = (backingDb?: number) => {
     const { synth, gains, nodes, equalizers } = instrument('piano')
-    const curve = { ...pianoCurve, brightness: Array<number>(20).fill(45), backingDb }
+    // 用中性明暗隔离伴奏响度的作用，避免同时触发滤波补偿。
+    const curve = { ...pianoCurve, brightness: Array<number>(20).fill(32), backingDb }
     const track = demoTrack([[0, 200, 60, 80]], [curve])
     synth.playDemo(track, 0, 1)
     synth.playKey(60, 80, track[0]!.expression)

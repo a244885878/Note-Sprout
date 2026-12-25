@@ -525,6 +525,60 @@ function repeatedInput() {
   return pcm
 }
 
+test('叠唱中的同键短音须有独立谱峰和实际基频，保护真同音和原来的连续音高', () => {
+  const { map, mark } = observations()
+  const line = [note(64, 0.2, 0.45), note(64, 0.45, 0.7)]
+  const pcm = Float32Array.from(
+    { length: 8000 },
+    (_, i) => Math.sin((2 * Math.PI * 293.66 * i) / 8000) * 0.12,
+  )
+  mark(64, 0.2, 0.45, 32)
+  mark(62, 0.2, 0.45, 116, 153)
+  const curve = new Float32Array(80).fill(64)
+  curve[37] = 62.3
+  const raw = (i: number): number => (i < 27 ? 52 : 62)
+  const join = (f = raw) => joinRepeatedTakes(line, 0.2, pcm, map, f, stable, curve)
+  expect(join(() => 62)).toEqual(line)
+  expect(join((i) => (i < 27 ? 52 : 64))).toEqual(line)
+  expect(curve[30]).toBe(64)
+  expect(join()).toEqual([note(62, 0.2, 0.45), line[1]])
+  expect(curve[30]).toBeCloseTo(62, 1)
+  expect(curve[37]).toBeCloseTo(62.3)
+  expect(line[0]!.midi).toBe(64)
+  mark(64, 0.2, 0.45, 120)
+  expect(join()).toEqual(line)
+  mark(64, 0.2, 0.45, 32)
+  pcm.fill(0)
+  expect(join()).toEqual(line)
+})
+
+test('叠唱大跳前的上行短音同时核对本地起音和同次录音的两段波形', () => {
+  const { map, mark } = observations()
+  const pcm = repeatedInput()
+  for (let j = 1600; j < 3040; j++) {
+    pcm[j] = Math.sin((2 * Math.PI * 293.66 * j) / 8000) * 0.16
+    pcm[j + 16002] = pcm[j]! * 0.6
+  }
+  const input = [
+    note(62, 0.2, 0.38),
+    note(67, 0.38, 0.76),
+    note(60, 2, 2.2),
+    note(60, 2.2, 2.38),
+    note(67, 2.38, 2.76),
+  ]
+  mark(60, 2.2, 2.38, 30)
+  mark(62, 2.2, 2.38, 65, 163)
+  const join = (notes = input) =>
+    joinRepeatedTakes(notes, 0.125, pcm, map, (i) => (i < 228 ? 48 : 62), stable)
+  expect(join()[3]).toEqual(note(62, 2.2, 2.38))
+  expect(join(input.slice(2))).toEqual(input.slice(2))
+  mark(62, 2.2, 2.38, 65, 30)
+  expect(join()).toEqual(input)
+  mark(62, 2.2, 2.38, 65, 163)
+  pcm.fill(0, 3040, 6100)
+  expect(join()).toEqual(input)
+})
+
 test('叠唱只在本次字头持续含有上声部且同一录音对齐时收回低声部的误击', () => {
   const { map, mark } = observations()
   const pcm = repeatedInput()

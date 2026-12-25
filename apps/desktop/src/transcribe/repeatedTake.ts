@@ -1,5 +1,6 @@
 import { keyEvidence } from './keyEvidence'
 import { analysisRate, type Onset } from './pitch'
+import { peak } from './unison'
 
 // 同一次录音叠上另一声部，响度和基频都可能变了。比较原波形和
 // 一阶差分，要求字头、音身在同一个采样偏移上都能对齐。
@@ -48,6 +49,105 @@ export function repeatedAttack(pcm: Float32Array, note: Onset, other: Onset, ste
   return false
 }
 
+// 叠唱交接时，低声部可能让连续几个字被记成同一个键。只复核
+// 已有短音。先在本次录音找出稳定的上方谱峰，再核对低声部和起音。
+function layeredRepeat(
+  notes: Onset[],
+  index: number,
+  step: number,
+  pcm: Float32Array,
+  model: Uint8Array,
+  raw: (tick: number) => number,
+  confidence: (tick: number) => number,
+  pitch?: Float32Array,
+) {
+  const note = notes[index]!,
+    next = notes[index + 1],
+    prev = notes[index - 1]
+  const key = note.midi
+  const length = note.end - note.start
+  if (
+    !next ||
+    next.start - note.end > 0.04 ||
+    key < 39 ||
+    key > 83 ||
+    length < 0.14 ||
+    length > Math.min(0.35, step * 1.6)
+  )
+    return note
+  const pickup =
+    prev?.midi === key &&
+    note.start - prev.end < 0.04 &&
+    next.midi - key >= 5 &&
+    next.midi - key <= 9
+  if (!pickup && key !== next.midi) return note
+  const current = keyEvidence(model, key, note.start, note.end)
+  if (!current || current.mean > 0.2) return note
+  const a = Math.round(note.start * 100),
+    b = Math.round(note.end * 100)
+  let low = 0,
+    original = 0
+  for (let i = a; i < b; i++) {
+    if (confidence(i) < 0.37) continue
+    if (Math.abs(raw(i) - key + 12) < 2) low++
+    if (Math.abs(raw(i) - key) < 0.55) original++
+  }
+  if (low < 2 || original > (b - a) * 0.25) return note
+  const peaks = Array.from({ length: b - a }, (_, j) => peak(pcm, a + j, key - 3, key + 3, 0.12))
+  const measured = peaks.filter(Boolean).sort((x, y) => x - y)
+  if (measured.length < (b - a) * 0.6) return note
+  const target = Math.round(measured[measured.length >> 1]!)
+  if (
+    target === key ||
+    Math.abs(target - key) > 2 ||
+    peaks.filter((p) => Math.abs(p - target) < 0.62).length < 0.55 * (b - a)
+  )
+    return note
+  const lead = keyEvidence(model, target, note.start, note.end)
+  if (!lead || lead.mean < current.mean + 0.05) return note
+  let voiced = 0
+  for (let i = a; i < b; i++) {
+    if (confidence(i) > 0.37 && Math.abs(raw(i) - target) < 0.55) voiced++
+  }
+  if (!pickup) {
+    if (voiced < Math.max(6, 2 * original) || lead.peak < 0.4 || lead.mean < 0.23) return note
+  } else {
+    // 大跳前两人同时发声时，短音单独几帧不足以作决定。
+    // 要求短音与之后的长音能在同一个采样偏移对齐另一遍录音。
+    if (target < key || voiced < 3 || lead.onset < 0.48 || next.end - next.start < step * 1.5)
+      return note
+    const bar = step * 8
+    const confirmed = notes.some((other, j) => {
+      const following = notes[j + 1]
+      if (other.midi !== target || following?.midi !== next.midi) return false
+      const bars = Math.round((other.start - note.start) / bar)
+      const shift = bars * bar
+      if (
+        Math.abs(bars) < 2 ||
+        Math.abs(other.start - note.start - shift) > 0.065 ||
+        Math.abs(following.start - next.start - shift) > 0.05
+      )
+        return false
+      const offset = Math.round(shift * analysisRate)
+      for (let i = offset - 3; i <= offset + 3; i++) {
+        if (matches(pcm, next, i, 0.72) && matches(pcm, note, i, 0.32)) return true
+      }
+      return false
+    })
+    if (!confirmed) return note
+  }
+  // 同步弓弦与管乐用的连续曲线。保留原来唱准的帧，冲突处仅采用
+  // 当前录音的实测上声部，缺乏依据时不追着低声部弯音。
+  if (pitch) {
+    for (let i = a; i < b; i++) {
+      if (Math.abs(pitch[i]! - target) < 0.7) continue
+      const value = peaks[i - a]!
+      pitch[i] = Math.abs(value - target) < 1.1 ? value : 0
+    }
+  }
+  return { ...note, midi: target }
+}
+
 // 只撤回本次录音没有独立音高的短键，不从其他段落增补旋律。
 // 在原始列表上找参照，避免一次合并成为下一次合并的依据。
 export function joinRepeatedTakes(
@@ -57,6 +157,7 @@ export function joinRepeatedTakes(
   model: Uint8Array,
   raw: (tick: number) => number,
   confidence: (tick: number) => number,
+  pitch?: Float32Array,
 ) {
   const bar = 8 * step
   const byKey = new Map<number, Onset[]>()
@@ -184,5 +285,5 @@ export function joinRepeatedTakes(
     }
     output.push(left)
   }
-  return output
+  return output.map((_, i) => layeredRepeat(output, i, step, pcm, model, raw, confidence, pitch))
 }

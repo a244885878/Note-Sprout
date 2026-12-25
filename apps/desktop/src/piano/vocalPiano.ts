@@ -137,14 +137,61 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
   // 做小幅修正，避免把逐帧颤动或很短的辅音当成新的重音。
   const accent =
     backingDb === undefined ? 0 : Math.max(-1.1, Math.min(1.2, 4 * (Math.sqrt(power) - 1)))
+  // 乐队较响时，统一提亮会让同键连击几乎同色。按元音能量加权的
+  // 明暗拉开滤波差异，同时补偿开合滤波器带来的响度变化。
+  const pressure = Math.min(1, Math.max(0, ((backingDb ?? -29) + 29) / 8))
+  const shade = 1.5 * pressure * Math.min(0.3, Math.max(-0.28, light - 0.32))
   return {
-    cutoff,
+    cutoff: cutoff * 2 ** shade,
+    // 滤波补偿与滤波器一起使用，避免转谱时再次把它算进相邻键的重音。
+    filterTrimDb: -1.6 * shade,
     gainDb: 1.2 - 0.1 * hammerDb + accent + 1.6 * backing * reply,
     midDb: backing * (4.4 + 1.8 * reply),
     rise: 0.002 * entry,
     hammerDb: hammerDb * (1 + 0.22 * backing),
     colorShift,
   }
+}
+
+// 一个短音只取字头、音身和字尾三处能量，避免把原唱的颤动变成反复触键。
+// 返回原速秒数上的分贝折点，续播、变速都可从当前进度接上。
+export function pianoContour(
+  curve: Expression,
+  join: ReturnType<typeof pianoJoin>,
+  ending?: ReturnType<typeof pianoEnding>,
+) {
+  const { seconds, recorded, gap, dip } = join
+  const { levels, step } = curve
+  if (!recorded || seconds < 0.12 || seconds > 0.55 || step > 0.02 || levels.length < 6) return
+  if (dip === undefined && levels.every((v) => v === levels[0])) return
+  const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+  function power(from: number, to: number) {
+    const a = Math.round(levels.length * from)
+    const b = Math.round(levels.length * to)
+    let total = 0
+    for (let i = a; i < b; i++) total += levels[i]! ** 2
+    return 10 * Math.log10(Math.max(0.025, total / (b - a)))
+  }
+  const body = power(0.28, 0.65)
+  const head = seconds >= 0.18 ? clamp((power(0, 0.26) - body) * 0.64, -3, 1.2) : 0
+  const open = gap > 0.12
+  // 句末扣掉琴弦自然衰减和已有制音。连唱只在交界前按实测换气
+  // 轻托或收弦，不延长音符，也不改动下一次击键的时间。
+  const taper = ending ? clamp(-20 * Math.log10(ending.gain), 0, 5) : 0
+  const tail = open ? clamp((power(0.68, 0.94) - body + 0.65) * 0.8 + taper * 0.55, -5, 1) : 0
+  const link =
+    dip === undefined ? 0 : 1.7 * clamp(1 - dip / 1.6, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
+  if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link)) < 0.05) return
+  // 用三段的大致时长做功率补偿，让轻重变化尽量留在本键内部。
+  const trim = -10 * Math.log10(0.28 * 10 ** (head / 10) + 0.43 + 0.29 * 10 ** (tail / 10))
+  const points = [
+    { time: 0.1 * seconds, db: trim + head },
+    { time: 0.4 * seconds, db: trim },
+    { time: (open ? 0.58 : 0.81) * seconds, db: trim },
+    { time: (open ? 0.93 : 0.98) * seconds, db: open ? trim + tail : link },
+  ]
+  if (!open && link > 0) points.push({ time: seconds + 0.06, db: 0 })
+  return points
 }
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。

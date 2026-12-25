@@ -530,6 +530,6 @@ export function settleVowels(
   }
   if (!voiceModel) return output
   const raw = (i: number) => detected[model(i)]!
-  const joined = joinRepeatedTakes(output, step, pcm, voiceModel, raw, q)
+  const joined = joinRepeatedTakes(output, step, pcm, voiceModel, raw, q, pitch)
   return alignEntries(joined, step, voiceModel, raw, q, pitch, pcm, scale)
 }
