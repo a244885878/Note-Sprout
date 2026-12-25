@@ -46,7 +46,7 @@ export function createSynth(tone: Tone) {
   let vocalRoom: AudioNode | undefined
   const dampers = new Map<
     number,
-    { until: number; gain: AudioParam; pedal: 'chord' | 'lead' | undefined }
+    { until: number; gain: AudioParam; pedal: 'chord' | 'lead' | undefined; repeatAt?: number }
   >()
   let lastPress = 0
   const vocalTracks = new WeakMap<DemoTrack, boolean>()
@@ -358,7 +358,10 @@ export function createSynth(tone: Tone) {
       for (const [key, previous] of dampers) {
         if (previous.until <= start) dampers.delete(key)
         else if (key === midi && (phrased || previous.pedal)) {
-          previous.gain.setTargetAtTime(0, start, 0.004)
+          // 准时再击时，前一键已按同键曲线制音，不再叠加一次快速截断。
+          // 抢拍、错键和自由弹奏仍须及时收住旧弦。
+          if (!restrike || previous.repeatAt === undefined || start + 1e-6 < previous.repeatAt)
+            previous.gain.setTargetAtTime(0, start, 0.004)
           dampers.delete(key)
         } else if (previous.pedal === 'lead') {
           previous.gain.setTargetAtTime(0, start, 0.027)
@@ -514,6 +517,10 @@ export function createSynth(tone: Tone) {
           until,
           gain: gate.gain,
           pedal: withPedal ? 'chord' : connect ? 'lead' : undefined,
+          repeatAt:
+            connect && pianoNote.repeat && pianoNote.recordedNext && pianoNote.gap < 0.025
+              ? until - release
+              : undefined,
         })
       nodes.forEach((node) => node.stop(now < start ? now : until))
     }

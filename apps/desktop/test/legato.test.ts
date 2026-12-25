@@ -1559,6 +1559,43 @@ test('同键再击、级进和协和换指的旧弦依次放长，遇到长休�
   }
 })
 
+test.each([0.5, 1, 1.25])('%s 倍速跟练同键再击只制音一次，提前按键仍收弦', (speed) => {
+  const curve = {
+    ...pianoCurve,
+    brightness: Array<number>(20).fill(43),
+    backingDb: -27,
+    pianoDipDb: 0,
+  }
+  const [first, second] = demoTrack(
+    [
+      [0, 200, 60, 72],
+      [200, 400, 60, 66],
+    ],
+    [curve, curve],
+  )
+  function repeat(early: number, guided = true, paired = true) {
+    const { synth, context, gains, nodes } = instrument('piano')
+    const lift = synth.playKey(60, 72, curve, speed, true, {
+      note: first!,
+      next: paired ? second : undefined,
+    })
+    context.currentTime = 0.16 / speed
+    lift()
+    const gate = gains[3]!
+    context.currentTime = 0.2 / speed - early
+    if (guided) synth.playKey(60, 66, curve, speed, true, { note: second!, next: undefined })
+    else synth.playKey(60)
+    expect(nodes).toHaveLength(2)
+    expect(nodes[0]!.stop.mock.lastCall![0]).toBeCloseTo(0.2 / speed + 0.38)
+    return gate.setTargetAtTime
+  }
+  expect(repeat(0)).not.toHaveBeenCalled()
+  expect(repeat(-0.025)).not.toHaveBeenCalled()
+  expect(repeat(0.02)).toHaveBeenCalledWith(0, expect.closeTo(0.2 / speed - 0.02), 0.004)
+  expect(repeat(0, false)).toHaveBeenCalledTimes(1)
+  expect(repeat(0, true, false)).toHaveBeenCalledTimes(1)
+})
+
 test('跟弹连续同键只收掉刚松开的同音余振，不影响其他手指或自由琴键', () => {
   const { synth, context, gains } = instrument('piano')
   const first = synth.playKey(60, 80, pianoCurve)
