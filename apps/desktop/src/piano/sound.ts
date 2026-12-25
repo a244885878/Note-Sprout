@@ -158,7 +158,7 @@ export function createSynth(tone: Tone) {
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = pianoLead
-      ? 0.002 + 0.004 * touch + (vocal?.rise ?? 0)
+      ? 0.002 + 0.004 * touch + (vocal?.rise ?? 0) + 0.002 * feather
       : withPedal
         ? 0.004 + 0.005 * soft
         : attack
@@ -216,11 +216,15 @@ export function createSynth(tone: Tone) {
       // 两端的元音都清晰时才贴键，保留换气、辅音和旧谱原有的抬指。
       const connected = repeat && vocal ? link ** 2 : 0
       const repeatLift = vocal ? 0.022 * (1 - connected) : 0.022 - 0.01 * link
+      // 换键两侧元音都在持续时，旧弦托到琴槌起音。同键仍然要抬指，
+      // 大跳仍然快速制音，防止两根弦相叠听成低八度。
+      const connectedVowel =
+        vocal && pianoNote?.dip !== undefined ? Math.max(0, 1 - pianoNote.dip / 2) : 0
       const liftTime = repeat
         ? Math.min(repeatLift, remaining * 0.2)
         : leap
           ? Math.min((0.021 - 0.007 * link) * pianoNote.leapLift, remaining * 0.18)
-          : Math.min(0.014 - 0.01 * link, remaining * 0.18)
+          : Math.min(0.014 - (0.01 + 0.004 * connectedVowel) * link, remaining * 0.18)
       const damp =
         pianoNote && pianoNote.gap < 0.32
           ? Math.max(start + rise, at, end - Math.min(ring, pianoNote.overlap / rate) - liftTime)
@@ -245,7 +249,7 @@ export function createSynth(tone: Tone) {
             ? vocal
               ? 0.21 - 0.11 * connected
               : 0.21 + 0.025 * link
-            : 0.2 + 0.05 * link + 0.42 * breath + 0.24 * shared
+            : 0.2 + 0.05 * link + 0.09 * connectedVowel + 0.42 * breath + 0.24 * shared
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat

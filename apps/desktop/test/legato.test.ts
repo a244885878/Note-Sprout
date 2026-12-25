@@ -648,6 +648,30 @@ test('人声同键连唱时轻抬指，真实停顿才额外收弦，变速续�
   expect(nodes).toHaveLength(1)
 })
 
+test('分轨快句按实际收声深度抬指，保留连唱和换气，低精度与器乐不套用', () => {
+  const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44), backingDb: -23 }
+  const left = { midi: 60, velocity: 67, start: 0, seconds: 0.2, expression: curve }
+  const right = { ...left, start: 0.2, midi: 62 }
+  function ending(pianoDipDb: number, midi = 62) {
+    const note = { ...left, expression: { ...curve, pianoDipDb } }
+    return pianoEnding(note.expression, pianoJoin(note, { ...right, midi }))
+  }
+  expect(ending(0)).toBeUndefined()
+  for (const key of [60, 62, 67]) {
+    expect(ending(11, key)!.gain).toBeLessThan(ending(6, key)!.gain)
+    expect(ending(16, key)!.gain).toBeGreaterThan(0.2)
+    expect(ending(11, key)!.from).toBeGreaterThanOrEqual(0.1)
+    expect(ending(11, key)!.end).toBeLessThan(0.2)
+  }
+  const fade = { ...curve, levels: curve.levels.slice().fill(0.15, 16) }
+  const pause = { ...right, start: 0.5 }
+  const breath = pianoEnding(fade, pianoJoin(left, pause))!
+  expect(breath.gain).toBeLessThan(0.5)
+  expect(pianoEnding(fade, pianoJoin(left, pause, true))).toEqual(pianoEnding(fade))
+  const coarse = { ...fade, step: 0.04, levels: [1, 1, 1, 1, 0.15] }
+  expect(pianoEnding(coarse, pianoJoin(left, pause))).toEqual(pianoEnding(coarse))
+})
+
 test('级进只在收声处放轻，大跳只推迟抬指，旧谱与器乐保持原有时值', () => {
   const curve = { ...pianoCurve, brightness: Array<number>(20).fill(44) }
   function join(midi: number, pianoDipDb?: number, instrumental = false) {
