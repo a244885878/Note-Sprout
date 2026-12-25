@@ -5,6 +5,7 @@ import { arrangeBand } from '../src/band/parts'
 import { recordedBand } from '../src/band/recorded'
 import { createBand, createPracticeBand, type PlayBand } from '../src/band/transport'
 import { createPlayback } from '../src/piano/playback'
+import { transpose } from '../src/piano/fingering'
 
 const song = arrange({
   title: '测试',
@@ -373,6 +374,63 @@ test('正式演奏从中间开始，预备四拍不提前发声，静音、暂�
   expect(play.mock.results.at(-1)?.value).toHaveBeenCalledOnce()
   expect(main).not.toHaveBeenCalled()
 })
+test('移调后示范主音、贝斯与和声一起变化，鼓组与原谱不变', () => {
+  const { band, clock, play } = setup()
+  const main = vi.fn(() => vi.fn())
+  const run = createPlayback(
+    'demo',
+    0,
+    1,
+    { context: clock, play: main },
+    vi.fn(),
+    transpose(song.solo, 0, 2),
+    band,
+  )
+  expect(main.mock.calls[0]).toEqual([62, 0.03, 1.5, 78, 0.6])
+  const first = track[0]!
+  expect(play.mock.calls.map(([hit]) => hit)).toEqual(
+    first.map((hit) =>
+      hit.part === 'bass' || hit.part === 'chord' ? { ...hit, midi: hit.midi + 2 } : hit,
+    ),
+  )
+  play.mockClear()
+  run.retune(song.solo)
+  expect(play.mock.calls.map(([hit]) => hit)).toEqual(first)
+  run.stop()
+})
+
+test('录音处理器初次加载期间，主旋律和歌词等待伴奏，首拍完整播放', () => {
+  const { clock, tick } = setup()
+  const { audio, band } = recording()
+  const play = vi.fn(() => vi.fn())
+  const time = vi.fn()
+  let waiting = true
+  const run = createPlayback(
+    'demo',
+    0,
+    1,
+    { context: clock, play },
+    vi.fn(),
+    transpose(song.solo, 1),
+    {
+      ...band,
+      preparing: () => waiting,
+      startDelay: () => 0.08,
+    },
+    time,
+  )
+  tick(0.45)
+  expect(play).not.toHaveBeenCalled()
+  expect(audio.play).not.toHaveBeenCalled()
+  expect(time).toHaveBeenLastCalledWith(0)
+  waiting = false
+  tick(0.6)
+  expect(play).toHaveBeenCalledWith(72, expect.closeTo(0.68), 1.5, 78, 0.6)
+  expect(audio.currentTime).toBe(0)
+  expect(audio.play).toHaveBeenCalledOnce()
+  run.stop()
+})
+
 test('示范按原谱和鼓点同步变速，暂停时所有已排声部同时停下', () => {
   const { band, clock, play, tick } = setup()
   const main = vi.fn(() => vi.fn())

@@ -93,6 +93,31 @@ main:has(.keyboard[data-split='true']) .sheet {
 .metadata .bpm svg {
   vertical-align: -0.15em;
 }
+.metadata .song-key {
+  align-items: center;
+  flex: none;
+  width: fit-content;
+  border: 1px solid #49684833;
+  border-radius: 0.6rem;
+  background: #f8faf2e0;
+}
+.metadata .song-key .ant-btn {
+  padding: 0;
+  height: max(30px, 2rem);
+  font-size: inherit;
+  min-width: 3.35em;
+  font-weight: 600;
+}
+.metadata .song-key .ant-btn:not(:disabled) {
+  color: var(--accent);
+}
+.metadata .song-key .ant-btn-icon-only {
+  min-width: max(30px, 2rem);
+  font-size: 0.88em;
+}
+.song .metadata:has(.song-key) {
+  column-gap: 0.48rem;
+}
 .actions {
   gap: 0.95rem;
 }
@@ -262,6 +287,10 @@ main:has(.keyboard[data-split='true']) .sheet {
     align-content: center;
     margin: 0.3rem 0 0.72rem;
   }
+  .song .metadata:has(.song-key) {
+    grid-template-columns: auto auto auto auto 1fr;
+    column-gap: 0.25rem;
+  }
   .metadata .edition {
     grid-column: 1 / -1;
     justify-self: start;
@@ -321,6 +350,13 @@ main:has(.keyboard[data-split='true']) .sheet {
   }
 }
 @media (max-width: 470px) {
+  .song .metadata:has(.song-key) {
+    grid-template-columns: auto auto auto 1fr;
+  }
+  .metadata:has(.song-key) > span:first-child,
+  .metadata:has(.song-key) > span:nth-child(2)::before {
+    display: none;
+  }
   .actions .ant-btn .anticon:not(.anticon-loading),
   .song .song-author:not([data-preset]) {
     display: none;
@@ -350,6 +386,12 @@ main:has(.keyboard[data-split='true']) .sheet {
   }
   .piece .count-in {
     padding-inline: 0.58rem;
+  }
+}
+@media (max-width: 390px) {
+  .metadata:has(.song-key) .tempo-prefix,
+  .metadata:has(.song-key) .bpm svg {
+    display: none;
   }
 }
 @media (max-width: 370px) {

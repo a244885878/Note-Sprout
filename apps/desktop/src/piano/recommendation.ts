@@ -1,5 +1,6 @@
 import { keyboardMap, pianoKeys, minOctave, maxOctave } from '@notesprout/music-theory'
 import { fits } from './fingering'
+import type { Song } from '../library/catalog'
 import type { ScoreData } from '../library/score'
 import { toneLabels, type Tone } from './timbres'
 
@@ -16,6 +17,7 @@ export function recommend(
   chords = false,
   singing = false,
   register = 0,
+  preset?: Song['preset'],
 ) {
   // 按实际发声时长选取最常用的音区。覆盖率相同时让主要音符尽量靠近键盘中央。
   let duration = 0,
@@ -52,21 +54,29 @@ export function recommend(
   const low = percentile(0.05),
     high = percentile(0.95)
   const melody = low === high ? low : low + '–' + high
-  function pick(tone: Tone, reason: string) {
+  function pick(tone: Tone, reason: string, range = best) {
     return {
       tone,
       reason,
       melody,
       register,
-      octave: best.octave,
-      range: best.label,
+      octave: range.octave,
+      range: range.label,
       label:
         toneLabels[tone] +
         ' · ' +
         ['低八度', '原音高', '高八度'][register + 1] +
         ' · ' +
-        best.label,
+        range.label,
     }
+  }
+  if (preset === 'fingerstyle') {
+    // 《晴天》默认映射 C4–E6，保留原音高和实测常用音域。低音沿用谱面换区。
+    return pick(
+      'acoustic',
+      '民谣吉他拨弦清晰，前奏的分解和弦粒粒分明，指弹时也容易听清旋律和低音。',
+      ranges[1 - minOctave]!,
+    )
   }
   if (chords) return pick('acoustic', '分解和弦适合清晰的拨弦声，能为歌声留出空间。')
   if (!singing && fast > notes.length * 0.52)
@@ -87,36 +97,43 @@ export function recommend(
   return pick('saxophone', '中音区的旋律有长有短，萨克斯能兼顾起音和延音。')
 }
 
-export function recommendScore(score: ScoreData, chords = false) {
+export function recommendScore(score: ScoreData, chords = false, preset?: Song['preset']) {
   const notes =
     score.demo ??
     score.notes.filter((n) => !n.rest).map((n) => ({ midi: n.key.midi, seconds: n.seconds }))
   // 保持正常人声原调。只有整体过低或过高的器乐谱才移入更易听清的音域。
   const seconds = notes.reduce((sum, n) => sum + n.seconds, 0)
   const center = notes.reduce((sum, n) => sum + n.seconds * n.midi, 0) / seconds
-  const shift = chords || score.demo ? 0 : center < 40 ? 1 : center > 88 ? -1 : 0
+  const shift = preset || chords || score.demo ? 0 : center < 40 ? 1 : center > 88 ? -1 : 0
   const register = shift && fits(score, shift) ? shift : 0
   return recommend(
     register ? notes.map((n) => ({ ...n, midi: n.midi + register * 12 })) : notes,
     chords,
     !!score.demo && !score.instrumental,
     register,
+    preset,
   )
 }
 
 export type Recommendation = ReturnType<typeof recommend>
-export type RangeChoice = { octave: number; register?: number }
+export type RangeChoice = { octave: number; register?: number; semitones?: number }
 const storageKey = (id: string) => 'notesprout.instrument.' + id
 export function readChoice(id: string): RangeChoice | undefined {
   try {
     const data = JSON.parse(localStorage.getItem(storageKey(id)) ?? 'null') as RangeChoice | null
-    // 旧版把音色和音区一起保存。读取时只取音区，避免切歌带回之前的乐器。
+    // 忽略旧版保存的音色，避免切歌带回之前的乐器。
     if (
       data &&
+      (data.semitones === undefined ||
+        (Number.isInteger(data.semitones) && Math.abs(data.semitones) <= 6)) &&
       (data.register === undefined || [-1, 0, 1].includes(data.register)) &&
       ranges.some((r) => r.octave === data.octave)
     )
-      return { octave: data.octave, register: data.register }
+      return {
+        octave: data.octave,
+        register: data.register,
+        ...(data.semitones ? { semitones: data.semitones } : {}),
+      }
   } catch {
     /* 存储不可用时自动匹配当前乐谱。 */
   }

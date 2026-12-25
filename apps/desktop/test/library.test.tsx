@@ -5,6 +5,9 @@ import { arrange } from '../src/library/arrangement'
 import { catalog, matches } from '../src/library/catalog'
 import { position, playNote, scoreVelocity } from '../src/piano/session'
 import SongPicker from '../src/library/SongPicker'
+import TonePicker from '../src/piano/TonePicker'
+import { useInstrument } from '../src/piano/useInstrument'
+import { qingtian } from '../src/library/qingtian'
 import MusicStand from '../src/score/MusicStand'
 
 // 只用合成的测试资料，不依赖开发者的私人曲库。
@@ -17,6 +20,28 @@ const input = {
   sections: [part, { name: '尾声', bars: ['G 5-432---', 'C 1-------'] }],
 }
 const song = arrange(input)
+test('公开指弹曲目显示原作者标签，原调推荐民谣吉他并映射到 C4–E6', () => {
+  function Probe() {
+    const view = useInstrument(qingtian.solo, undefined, false, qingtian.preset)
+    expect(view.recommendation).toMatchObject({
+      label: '民谣吉他 · 原音高 · C4 – E6',
+      reason: expect.stringContaining('指弹'),
+      register: 0,
+      octave: 1,
+    })
+    expect(view.score.demo).toBe(qingtian.solo.demo)
+    expect(view.score.notes[0]?.key.midi).toBe(52)
+    return (
+      <TonePicker tone={view.tone} onChange={view.setTone} recommendation={view.recommendation} />
+    )
+  }
+  expect(renderToStaticMarkup(<Probe />)).toContain('<small>推荐音色</small>')
+  const title = renderToStaticMarkup(
+    <SongPicker song={qingtian} choose={() => {}} manage={() => {}} />,
+  )
+  expect(title).toMatch(/ant-tag[^"]*song-author/)
+  expect(title).toContain('原作者</span> 周杰伦')
+})
 test.each([
   ['示例 - 雨点', '示例', '雨点'],
   ['示例—雨点-重奏', '示例', '雨点-重奏'],

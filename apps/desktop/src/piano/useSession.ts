@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { lyricClock } from '../lyrics/timeline'
 import type { ScoreData } from '../library/score'
 import { recordedBand } from '../band/recorded'
@@ -16,6 +16,9 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
   const sessionRef = useRef<Session>(idle)
   const [speed, setSpeed] = useState<Speed>(1)
   const playback = useRef<ReturnType<typeof createPlayback> | null>(null)
+  useLayoutEffect(() => {
+    if (sessionRef.current.mode === 'demo') playback.current?.retune(score)
+  }, [score])
 
   // 滑奏可能在同一个指针事件中先松开再按下。发声要立即读到松键后的谱位。
   const setSession = useCallback((next: Session) => {
@@ -88,9 +91,10 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
     let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
     const band = recording
-      ? recordedBand(recording, score.eighth)
+      ? recordedBand(recording, score.eighth, audio.context)
       : track && createBand(track, audio.playBand, true)
     if (mode === 'practice') {
+      band?.setPitch(score.transposition ?? 0)
       // 翻页或选中跨小节的延音时，从同一个音的按键位置开始跟练。
       while (from > 0 && notes[from]?.tied) from--
       const index = notes.findIndex((n, i) => i >= from && !n.rest && !n.tied)

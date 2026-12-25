@@ -58,7 +58,9 @@ export default function Lyrics({
         {fingering
           ? words.length
             ? fingering.replaceAll('、', '\n')
-            : '吉他指法'
+            : score.transposition
+              ? '原谱指法'
+              : '吉他指法'
           : raw && raw === song.practiceText
             ? '原创练唱词'
             : row?.aligned

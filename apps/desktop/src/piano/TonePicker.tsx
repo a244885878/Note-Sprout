@@ -107,7 +107,7 @@ export default function TonePicker({
                   </strong>
                   <p>
                     {recommendation.reason}常用音域 <span>{recommendation.melody}</span>。
-                    箭头只换键位，切换八度会改变音高。
+                    映射区箭头调八度，曲名下的 − 和 ＋ 调半音。
                   </p>
                 </div>
                 <Button
@@ -180,6 +180,7 @@ export default function TonePicker({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={'选择音色，当前' + toneLabels[tone]}
+          aria-description={recommendation?.tone === tone ? '推荐音色' : undefined}
         >
           <InstrumentIcon tone={tone} />
           <span className="tone-label">

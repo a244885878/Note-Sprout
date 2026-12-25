@@ -1,5 +1,6 @@
-import { keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
-import { compileScore, type Bar, type ScoreData } from '../library/score'
+import { keyboardMap, minOctave, maxOctave, planOctaves } from '@notesprout/music-theory'
+import type { DemoEvent } from '../library/phrasing'
+import { scoreNote, type ScoreData } from '../library/score'
 import type { Session } from './session'
 
 const maps = Array.from({ length: maxOctave - minOctave + 1 }, (_, i) => {
@@ -8,32 +9,55 @@ const maps = Array.from({ length: maxOctave - minOctave + 1 }, (_, i) => {
   return { octave, keys: new Map(keys.map((k) => [k.midi, k])) }
 })
 
-export function fits(score: ScoreData, register: number) {
-  const valid = (midi: number) => midi + register * 12 >= 21 && midi + register * 12 <= 108
+export function fits(score: ScoreData, register: number, semitones = 0) {
+  const shift = register * 12 + semitones
+  const valid = (midi: number) => midi + shift >= 21 && midi + shift <= 108
   return (
     [-1, 0, 1].includes(register) &&
+    Number.isInteger(semitones) &&
     score.notes.every((n) => n.rest || valid(n.key.midi)) &&
     (score.demo?.every((n) => valid(n.midi)) ?? true)
   )
 }
 
-export function transpose(score: ScoreData, register: number) {
-  if (!register || !fits(score, register)) return score
-  const shift = register * 12
-  const bars: Bar[] = score.measures.map((measure) => {
-    const pitches = Array<number | null>(8).fill(null)
-    for (const note of measure) pitches[note.offset] = note.rest ? 0 : note.key.midi + shift
-    return [pitches, measure.map((note) => note.velocity)]
-  })
-  const shifted: ScoreData = compileScore(
-    bars,
-    score.bpm,
-    score.phrasing?.map(([a, b, m, v]) => [a, b, m + shift, v]),
-    score.demo?.map((n) => n.expression),
+export function transpose(score: ScoreData, register: number, semitones = 0): ScoreData {
+  const shift = register * 12 + semitones
+  if (!shift || !fits(score, register, semitones)) return score
+  // 只重算音高和键位。沿用原来的索引与时值，保留十六分音符、跨线延音和同拨弦。
+  const move = (event: DemoEvent) => ({ ...event, midi: event.midi + shift })
+  const groups = score.precise ? [score.notes] : score.measures
+  const octaves = planOctaves(
+    groups.map((bar) => bar.filter((n) => !n.rest).map((n) => n.key.midi + shift)),
   )
-  if (score.instrumental) shifted.instrumental = true
-  if (score.pianoPedal) shifted.pianoPedal = score.pianoPedal
-  return shifted
+  let played = 0
+  const notes = score.notes.map((n) =>
+    n.rest
+      ? n
+      : scoreNote(
+          n.key.midi + shift,
+          octaves[played++]!,
+          n.velocity,
+          n.index,
+          n.measure,
+          n.offset,
+          n.duration,
+          score.eighth,
+          n.tied,
+        ),
+  )
+  const picking: ScoreData['picking'] = score.picking && new Map()
+  if (picking && score.picking) {
+    for (const [index, pick] of score.picking) {
+      picking.set(index, { ...pick, strings: pick.strings.map(move) })
+    }
+  }
+  return {
+    ...replaceNotes(score, notes),
+    transposition: shift,
+    phrasing: score.phrasing?.map(([a, b, m, v]) => [a, b, m + shift, v]),
+    demo: score.demo?.map(move),
+    picking,
+  }
 }
 
 // 调整的是物理键位，绝不改变示范的 MIDI 音高。超出键盘时沿用原谱的自动换区。
@@ -44,10 +68,13 @@ export function applyRange(score: ScoreData, octave: number): ScoreData {
     const key = preferred.keys.get(note.key.midi)
     return key ? { ...note, key, octave } : note
   })
+  return { ...replaceNotes(score, notes), preferredOctave: octave }
+}
+
+function replaceNotes(score: ScoreData, notes: ScoreData['notes']): ScoreData {
   const measures = score.measures.map((bar) => bar.map((note) => notes[note.index]!))
   return {
     ...score,
-    preferredOctave: octave,
     notes,
     measures,
     nextNote(index) {

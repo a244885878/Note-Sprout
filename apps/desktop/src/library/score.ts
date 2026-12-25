@@ -111,6 +111,7 @@ export function compileScore(
 }
 
 export type ScoreData = ReturnType<typeof compileScore> & {
+  transposition?: number
   picking?: Map<number, { section: string; fingering: string; strings: DemoEvent[] }>
   preferredOctave?: number
   precise?: boolean

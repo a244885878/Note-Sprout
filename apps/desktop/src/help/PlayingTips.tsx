@@ -123,6 +123,11 @@ export function PlayingTip({ pressedKeys }: { pressedKeys: string[] }) {
       <dl>
         <dt>选起点</dt>
         <dd>点音符选起点，点「回到开头」重置。</dd>
+        <dt>全曲移调</dt>
+        <dd>
+          曲名下的 − 和 ＋
+          每次调一个半音，点中间恢复原调。键盘映射两侧的箭头可升降八度，播放示范时也能调。
+        </dd>
         <dt>跟谱练习</dt>
         <dd>按住亮键，进度条满就松手。单排练习时，点「双排」旁的展开按钮可查看全部 88 键。</dd>
         <dt>正式演奏</dt>

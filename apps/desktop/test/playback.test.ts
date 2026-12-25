@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { eighth, notes, totalSlots } from '../src/piano/demo'
+import { eighth, notes, totalSlots, original } from '../src/piano/demo'
+import { transpose } from '../src/piano/fingering'
 import { createPlayback, speeds, type Speed } from '../src/piano/playback'
 import type { Session, TimedMode } from '../src/piano/session'
 
@@ -30,6 +31,26 @@ function setup(mode: TimedMode, from = 0, speed: Speed = 1) {
   }
   return { player, play, events, frames, tick }
 }
+
+test('示范中升八度并移调，立即撤销原音，暂停改调后按原速度从原位置续播', () => {
+  const { player, play, tick, frames } = setup('demo', 0, 0.5)
+  tick(2.5 * eighth)
+  const previous = play.mock.results.slice()
+  play.mockClear()
+  player.retune(transpose(original, 1, 1))
+  expect(previous.at(-1)!.value).toHaveBeenCalled()
+  expect(play.mock.calls[0]![0]).toBe(notes[1]!.key.midi + 13)
+  expect(play.mock.calls[0]![2]).toBeCloseTo(1.5 * eighth + 0.9)
+  expect(frames.size).toBe(1)
+  player.pause()
+  play.mockClear()
+  player.retune(transpose(original, 0, -1))
+  expect(play).not.toHaveBeenCalled()
+  player.resume()
+  expect(play.mock.calls[0]![0]).toBe(notes[1]!.key.midi - 1)
+  expect(play.mock.calls[0]![2]).toBeCloseTo(1.5 * eighth + 0.9)
+  player.stop()
+})
 
 test.each(speeds)('示范 %s 倍速按原音高排音，跨页后准时回到完成状态', (speed) => {
   const { play, tick, frames } = setup('demo', 0, speed)

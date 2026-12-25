@@ -1,5 +1,6 @@
 import type { ScoreData } from '../library/score'
-import type { Harmony } from '../library/arrangement'
+import { voicings, type Chord, type Harmony } from '../library/arrangement'
+import { pianoKeys } from '@notesprout/music-theory'
 import { NumberedNote, NumberedSignature } from './NumberedSymbols'
 import { numberedBar, type Notation, type PrintedNote } from './numbered'
 import './score.css'
@@ -20,6 +21,13 @@ function spaceNotes(bar: ScoreData['notes']) {
     const duration = Math.max(1, Math.round(Math.min(note.duration, 8 - note.offset)))
     return { ...note, offset, duration }
   })
+}
+
+function chordLabel(name: Chord, steps = 0) {
+  if (steps % 12 === 0) return name
+  const root = voicings[name][0] + (steps % 12)
+  const pitch = pianoKeys[root - 21]!.note.slice(0, -1).replace('♯', '#')
+  return name.endsWith('m') ? pitch + 'm' : pitch
 }
 
 function chordAt(measure: PrintedNote[], i: number) {
@@ -220,7 +228,7 @@ export default function Score({
                 y="22"
                 textAnchor="middle"
               >
-                {name}
+                {chordLabel(name, score.transposition)}
               </text>
             ) : null,
           )}

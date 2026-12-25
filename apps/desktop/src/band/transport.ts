@@ -7,6 +7,7 @@ export type PlayBand = (hit: Hit, start: number, slotSeconds: number) => () => v
 export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
   const voices = new Map<number, { at: number; end: number; release: () => void }>()
   let next = 0
+  let pitch = 0
   function cancel(after = -Infinity) {
     voices.forEach((voice, slot) => {
       if (voice.at > after) {
@@ -32,7 +33,10 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
       if (at > now + 0.22) break
       const hits = track[next]!
       const start = Math.max(now, at)
-      const releases = hits.map((hit) => play(hit, start, seconds))
+      const releases = hits.map((hit) => {
+        const pitched = pitch && (hit.part === 'bass' || hit.part === 'chord')
+        return play(pitched ? { ...hit, midi: hit.midi + pitch } : hit, start, seconds)
+      })
       const end = start + Math.max(0.25, ...hits.map((hit) => hit.slots * seconds + hit.delay))
       voices.set(next++, {
         at: start,
@@ -50,6 +54,11 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
     cancel,
     reset,
     switchBand,
+    setPitch(steps: number) {
+      if (pitch === steps) return
+      pitch = steps
+      cancel()
+    },
     setSpeed: (_rate: number, now: number) => cancel(now),
   }
 }

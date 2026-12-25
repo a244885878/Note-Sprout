@@ -81,6 +81,13 @@ export default function App() {
             title="暂时无法发声，请检查浏览器的声音权限，再轻触琴键试试。"
           />
         )}
+        {piano.pitchError && (
+          <Alert
+            type="warning"
+            showIcon
+            title="录音伴奏变调失败，当前只播放主旋律。恢复原调和原八度可听到伴奏。"
+          />
+        )}
         <section className="instrument" aria-label="演奏键盘">
           <Flex align="center" justify="space-between" className="rail">
             <div className="instruments">
@@ -92,7 +99,7 @@ export default function App() {
                 register={piano.register}
                 bounds={piano.bounds}
                 changeRegister={piano.changeRegister}
-                locked={piano.locked}
+                locked={piano.pitchLocked}
               />
               <div className="dynamics">
                 <label htmlFor="auto-dynamics">自动力度</label>
@@ -140,8 +147,9 @@ export default function App() {
                 mapping={piano.mapping}
                 shift={piano.shift}
                 melody={automaticRange ? recommendation?.melody : undefined}
-                octave={piano.octave}
-                locked={piano.locked}
+                register={piano.register}
+                bounds={piano.bounds}
+                locked={piano.pitchLocked}
               />
               <div className="hints">
                 {!split && (piano.locked || piano.target) && (

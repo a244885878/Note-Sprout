@@ -16,7 +16,8 @@
     "antd": "catalog:",
     "music-metadata": "13.6.4",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "signalsmith-stretch": "1.3.2"
   },
   "devDependencies": {
     "@types/node": "catalog:",

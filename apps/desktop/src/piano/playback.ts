@@ -28,11 +28,15 @@ export function createPlayback(
   audio: Audio,
   notify: (state: Snapshot) => void,
   score: ScoreData = original,
-  band?: ReturnType<typeof createBand> & { startDelay?: (rate: number) => number },
+  band?: ReturnType<typeof createBand> & {
+    startDelay?: (rate: number) => number
+    preparing?: () => boolean
+  },
   publishTime?: (seconds: number) => void,
   initiallyPaused = false,
 ) {
-  const { notes, eighth, demo } = score
+  const { eighth } = score
+  let { notes, demo } = score
   // 分轨示范的录音和 Web Audio 都独立于画面播放。渲染卡住时，
   // 给音频线程留出约三秒的短音。只预排声音，谱面、歌词仍读当前时间。
   const recorded =
@@ -46,15 +50,17 @@ export function createPlayback(
   // 示范开始或续播时，录音先从当前落点启动，给保调留出准备时间。
   // 合成伴奏按绝对时间预排，正式演奏保留完整预备拍。
   const startDelay = () => (mode === 'demo' ? (band?.startDelay?.(speed) ?? 0) : 0)
+  band?.setPitch(score.transposition ?? 0)
   let anchor = audio.context.currentTime + Math.max(0.03, startDelay())
   let elapsed = 0
   let paused = initiallyPaused
   let stopped = false
+  let buffering = false
   let frame = 0
   let previous: Extract<Snapshot, { mode: TimedMode }> | undefined
 
   function progress(now: number) {
-    return paused ? elapsed : elapsed + Math.max(0, now - anchor) * speed
+    return paused || buffering ? elapsed : elapsed + Math.max(0, now - anchor) * speed
   }
 
   function silence() {
@@ -110,6 +116,17 @@ export function createPlayback(
   function update() {
     if (stopped) return
     const now = audio.context.currentTime
+    // 首次给录音移调需要加载处理器。等待时冻结两条时间轴，避免跳过第一拍。
+    if (mode === 'demo' && band?.preparing?.()) {
+      if (!buffering) {
+        elapsed = progress(now)
+        buffering = true
+        band.cancel()
+      }
+    } else if (buffering) {
+      buffering = false
+      anchor = now + startDelay()
+    }
     const played = progress(now)
     const state = position(mode, played, firstSlot, score)
     const countIn = mode === 'perform' ? slotsPerBar * eighth : 0
@@ -138,6 +155,10 @@ export function createPlayback(
       notify(state)
     }
     if (paused) return
+    if (buffering) {
+      frame = requestAnimationFrame(update)
+      return
+    }
     if (mode === 'demo') schedule(now, state.index)
     if (band) {
       const bandTime = band.startDelay ? played : elapsed + (now - anchor) * speed
@@ -195,6 +216,21 @@ export function createPlayback(
     update()
   }
 
+  // 保留播放时钟、速度和选点。移调时清掉已预排的旧音，从当前音剩余的时值续播。
+  function retune(next: ScoreData) {
+    if (stopped || mode !== 'demo' || next === score) return
+    score = next
+    notes = next.notes
+    demo = next.demo
+    band?.setPitch(next.transposition ?? 0)
+    if (paused) return
+    cancelAnimationFrame(frame)
+    voices.forEach(({ release }) => release())
+    voices.clear()
+    pending = initial
+    update()
+  }
+
   band?.reset(firstSlot)
   update()
   return {
@@ -202,6 +238,7 @@ export function createPlayback(
     pause,
     resume,
     setSpeed,
+    retune,
     switchBand(enabled: boolean) {
       band?.switchBand(enabled)
       if (!enabled) band?.reset(firstSlot)

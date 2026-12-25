@@ -11,6 +11,7 @@ import { qingtian } from '../../src/library/qingtian'
 import { embeddedText, savedText } from '../../src/lyrics/source'
 import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
 import { playNote, position } from '../../src/piano/session'
+import { transpose } from '../../src/piano/fingering'
 
 // 只使用临时目录和测试音，不连接私人曲库。
 function fixture() {
@@ -51,6 +52,29 @@ test('公开曲库无需本机文件，直达链接选用独奏谱并保留同�
   expect(new Set(cues.map((cue) => cue.line)).size).toBe(27)
   const attacks = solo.notes.filter((n) => !n.rest && !n.tied).map((n) => n.start * solo.eighth)
   expect(cues.every((cue) => attacks.some((t) => Math.abs(t - cue.at) < 0.0011))).toBe(true)
+})
+
+test.each([
+  [-1, 0],
+  [0, 1],
+  [1, -2],
+])('指弹谱移调 %i 八度、%i 半音保留每次拨弦的时值和位置', (register, steps) => {
+  const { solo } = qingtian
+  const shift = register * 12 + steps
+  const moved = transpose(solo, register, steps)
+  expect(moved.demo).toEqual(solo.demo!.map((n) => ({ ...n, midi: n.midi + shift })))
+  expect(moved.notes.map((n) => [n.start, n.duration, n.rest ? 0 : n.key.midi])).toEqual(
+    solo.notes.map((n) => [n.start, n.duration, n.rest ? 0 : n.key.midi + shift]),
+  )
+  expect(moved.nextNote(0)).toBe(moved.notes[1])
+  expect(moved.measures.flat()).toEqual(moved.notes)
+  expect(moved.picking?.size).toBe(solo.picking?.size)
+  for (const [index, pick] of solo.picking!) {
+    expect(moved.picking?.get(index)?.strings).toEqual(
+      pick.strings.map((n) => ({ ...n, midi: n.midi + shift })),
+    )
+  }
+  expect(solo.demo![0]!.midi).toBe(52)
 })
 
 test('本机定名指弹谱只替换一次，损坏时使用公开版，普通同名文件不覆盖内置谱', ({

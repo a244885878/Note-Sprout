@@ -27,12 +27,7 @@ export function usePiano() {
   const melody = backing.restored?.solo ?? song.solo
   const raw = arrangement === 'solo' ? melody : (backing.restored?.vocal ?? song.vocal ?? melody)
   const preferenceId = song.localId && song.localId + '.' + arrangement
-  const instrument = useInstrument(
-    raw,
-    preferenceId,
-    arrangement === 'vocal',
-    song.preset === 'fingerstyle' ? 'acoustic' : undefined,
-  )
+  const instrument = useInstrument(raw, preferenceId, arrangement === 'vocal', song.preset)
   const {
     score,
     recommendation,
@@ -62,6 +57,7 @@ export function usePiano() {
   const [autoDynamics, setAutoDynamics] = useState(true)
   // 曲谱使用预排的动态指法，退出后恢复自由弹奏的设置。
   const locked = session.mode !== 'idle' && session.mode !== 'complete'
+  const pitchLocked = locked && session.mode !== 'demo'
   const withRecording = locked && bandEnabled && !!backing.audio
   useLayoutEffect(() => {
     synth.current?.setRecording(withRecording)
@@ -76,11 +72,10 @@ export function usePiano() {
   const mapping = useMemo(() => keyboardMap(octave), [octave])
   const shift = useCallback(
     (direction: number) => {
-      if (locked) return
-      if (preview !== undefined) stop()
-      shiftKeys(octave, direction)
+      if (pitchLocked) return
+      shiftKeys(direction)
     },
-    [locked, preview, octave, stop, shiftKeys],
+    [pitchLocked, shiftKeys],
   )
 
   const releaseKeys = useCallback(() => {
@@ -232,14 +227,12 @@ export function usePiano() {
   }
 
   function changeRegister(next: number) {
-    if (locked || !preferenceId || !bounds.includes(next)) return
-    if (preview !== undefined) stop()
+    if (pitchLocked || !bounds.includes(next)) return
     instrument.setRegister(next)
   }
 
   function applyRecommendation() {
-    if (locked || !recommendation || !preferenceId) return
-    if (preview !== undefined) stop()
+    if (pitchLocked || !recommendation) return
     instrument.applyRecommendation()
   }
 
@@ -309,9 +302,12 @@ export function usePiano() {
     shift,
     octave,
     locked,
+    pitchLocked,
+    pitchError: backing.pitchError && !!score.transposition && bandEnabled,
     session,
     browse,
     controls: {
+      tuning: instrument.tuning,
       unavailable: !!unavailable,
       preparing: !!unavailable && backing.preparing,
       oldScore:

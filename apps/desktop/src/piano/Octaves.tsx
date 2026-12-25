@@ -1,24 +1,25 @@
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { Button, Space, Tooltip } from 'antd'
-import { type keyboardMap, minOctave, maxOctave } from '@notesprout/music-theory'
+import type { keyboardMap } from '@notesprout/music-theory'
 
 interface Props {
   mapping: ReturnType<typeof keyboardMap>
-  octave: number
+  register: number
+  bounds: number[]
   locked: boolean
   melody?: string
   shift: (direction: number) => void
 }
 
-export default function Octaves({ mapping, octave, locked, shift, melody }: Props) {
+export default function Octaves({ mapping, register, bounds, locked, shift, melody }: Props) {
   return (
     <div className="octaves">
       <Space.Compact>
-        <Tooltip title="降八度（1）">
+        <Tooltip title="全曲降八度（1）">
           <Button
             aria-label="降八度"
             icon={<LeftOutlined />}
-            disabled={locked || octave <= minOctave}
+            disabled={locked || !bounds.includes(register - 1)}
             onClick={() => shift(-1)}
           />
         </Tooltip>
@@ -32,15 +33,19 @@ export default function Octaves({ mapping, octave, locked, shift, melody }: Prop
             <span className="mapped">键盘映射</span>
             <span className="range-values">
               {mapping[0]!.note} – {mapping.at(-1)!.note}
-              {melody && <small>常用 {melody}</small>}
+              {register !== 0 ? (
+                <small>{register > 0 ? '高八度' : '低八度'}</small>
+              ) : (
+                melody && <small>常用 {melody}</small>
+              )}
             </span>
           </Button>
         </Tooltip>
-        <Tooltip title="升八度（8）">
+        <Tooltip title="全曲升八度（8）">
           <Button
             aria-label="升八度"
             icon={<RightOutlined />}
-            disabled={locked || octave >= maxOctave}
+            disabled={locked || !bounds.includes(register + 1)}
             onClick={() => shift(1)}
           />
         </Tooltip>

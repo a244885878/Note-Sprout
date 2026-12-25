@@ -1,0 +1,72 @@
+import type createStretch from 'signalsmith-stretch'
+
+// 一个媒体元素只能创建一次音源节点。复用到切歌，原调直接输出，移调才加载处理器。
+const routes = new WeakMap<HTMLAudioElement, ReturnType<typeof createRoute>>()
+function createRoute(player: HTMLAudioElement, context: AudioContext) {
+  const source = context.createMediaElementSource(player)
+  let node: Awaited<ReturnType<typeof createStretch>> | undefined
+  let steps = 0
+  let latency = 0
+  let released = false
+  let failed = false
+  function fail() {
+    if (released || failed) return
+    failed = true
+    node?.disconnect()
+    player.dispatchEvent(new Event('pitcherror'))
+  }
+  function connect() {
+    source.disconnect()
+    node?.disconnect()
+    if (!steps) source.connect(context.destination)
+    else if (node && !failed) {
+      void node.schedule({ active: true, semitones: steps })
+      source.connect(node).connect(context.destination)
+    }
+  }
+  void import('signalsmith-stretch')
+    .then(async ({ default: stretch }) => {
+      if (released) return
+      const worklet = await stretch(context)
+      await worklet.configure({ blockMs: 50, intervalMs: 12.5 })
+      latency = await worklet.latency()
+      if (released || failed) return worklet.disconnect()
+      node = worklet
+      node.onprocessorerror = fail
+      connect()
+    })
+    .catch(fail)
+  const timeout = setTimeout(() => {
+    if (!node) fail()
+  }, 8000)
+  return {
+    setPitch(value: number) {
+      if (steps === value) return
+      steps = value
+      connect()
+    },
+    delay: () => (steps ? latency : 0),
+    preparing: () => !!steps && !node && !failed && !released,
+    dispose() {
+      clearTimeout(timeout)
+      released = true
+      source.disconnect()
+      node?.disconnect()
+    },
+  }
+}
+
+export function setRecordingPitch(player: HTMLAudioElement, context: AudioContext, steps: number) {
+  let route = routes.get(player)
+  if (steps && !route) {
+    route = createRoute(player, context)
+    routes.set(player, route)
+  }
+  route?.setPitch(steps)
+  return route
+}
+
+export function releaseRecording(player: HTMLAudioElement) {
+  routes.get(player)?.dispose()
+  routes.delete(player)
+}

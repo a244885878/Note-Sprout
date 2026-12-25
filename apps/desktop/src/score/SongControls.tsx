@@ -6,9 +6,12 @@ import {
   CustomerServiceOutlined,
   DownOutlined,
   PauseOutlined,
+  MinusOutlined,
+  PlusOutlined,
   ShrinkOutlined,
 } from '@ant-design/icons'
 import { Button, Dropdown, Flex, Space, Segmented, Switch, Tooltip } from 'antd'
+import { pianoKeys } from '@notesprout/music-theory'
 import type { usePiano } from '@/piano/usePiano'
 import type { View } from '../collection/LibraryDialog'
 import SongPicker from '../library/SongPicker'
@@ -30,10 +33,11 @@ function scoreLabel(song: Selection['song']) {
   if (song.preset === 'fingerstyle') return '吉他指弹'
   if (song.draft) return '简化练习谱'
   if (song.solo.instrumental) return song.backing ? '主奏分轨' : '器乐谱'
-  return song.backing ? '人声分轨' : 'C 大调'
+  return song.backing ? '人声分轨' : song.source === 'original' ? '独奏' : '旋律谱'
 }
 
 export interface Controls {
+  tuning?: ReturnType<typeof usePiano>['controls']['tuning']
   immersion?: ReturnType<typeof useImmersion>
   unavailable?: boolean
   oldScore?: boolean
@@ -46,6 +50,59 @@ export interface Controls {
   changeSpeed: (rate: Speed) => void
   toggle: (mode: Mode) => void
   togglePause: () => void
+}
+
+function KeyControl({
+  song,
+  tuning,
+  locked,
+}: {
+  song: Selection['song']
+  tuning: NonNullable<Controls['tuning']>
+  locked: boolean
+}) {
+  const { semitones, change, canLower, canRaise } = tuning
+  const root = song.preset === 'fingerstyle' ? 67 : song.source === 'original' ? 60 : undefined
+  const offset = semitones > 0 ? '+' + semitones : String(semitones)
+  const label = root
+    ? pianoKeys[root + semitones - 21]!.note.slice(0, -1) + ' 调'
+    : semitones
+      ? offset + ' 半音'
+      : '原调'
+  return (
+    <Space.Compact className="song-key" role="group" aria-label="全曲移调">
+      <Tooltip title="降半音">
+        <Button
+          type="text"
+          aria-label="降半音"
+          icon={<MinusOutlined />}
+          disabled={locked || !canLower}
+          onClick={() => change(semitones - 1)}
+        />
+      </Tooltip>
+      <Tooltip title={semitones ? `已移调 ${offset} 半音，点击恢复原调` : '原调，左右各调一个半音'}>
+        <Button
+          type="text"
+          aria-label="恢复原调"
+          aria-description={label}
+          aria-live="polite"
+          disabled={locked}
+          onClick={() => change(0)}
+        >
+          {label}
+        </Button>
+      </Tooltip>
+      <Tooltip title="升半音">
+        <Button
+          type="text"
+          aria-label="升半音"
+          icon={<PlusOutlined />}
+          disabled={locked || !canRaise}
+          onClick={() => change(semitones + 1)}
+        />
+      </Tooltip>
+    </Space.Compact>
+  )
 }
 
 export function ImmersiveActions({ session, controls }: { session: Session; controls: Controls }) {
@@ -152,9 +209,20 @@ export default function SongControls({
               aria-label={`速度 ${speed} 倍`}
               aria-haspopup="menu"
             >
-              速度 {speed}× <DownOutlined />
+              <span>
+                <span className="tempo-prefix">速度 </span>
+                {speed}×
+              </span>
+              <DownOutlined />
             </Button>
           </Dropdown>
+          {controls.tuning && (
+            <KeyControl
+              song={song}
+              tuning={controls.tuning}
+              locked={playing && session.mode !== 'demo'}
+            />
+          )}
           {song.vocal && (
             <Segmented<Arrangement>
               className="edition"

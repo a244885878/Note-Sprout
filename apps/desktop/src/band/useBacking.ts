@@ -2,6 +2,7 @@ import { restoreScore, type Recovered } from '../transcribe/restore'
 import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
 import { originalFile } from '../collection/cache'
+import { releaseRecording } from './recordingPitch'
 
 function volumeOf(audio: HTMLAudioElement, volume: number) {
   audio.volume = volume / 100
@@ -10,6 +11,7 @@ export function useBacking(song: Song, volume: number) {
   const id = song.backing ? song.localId : undefined
   // 切离又切回同一首时，不能复用已释放 URL 的旧播放器。
   const selection = useMemo(() => ({ song }), [song])
+  const [pitchError, setPitchError] = useState<HTMLAudioElement>()
   const [state, setState] = useState<{
     selection: typeof selection
     audio?: HTMLAudioElement
@@ -21,6 +23,7 @@ export function useBacking(song: Song, volume: number) {
     let active = true,
       url = ''
     const player = new Audio()
+    player.addEventListener('pitcherror', () => setPitchError(player))
     // 命中本地缓存时通常很快就绪，避免加载图标和准备提示一闪而过。
     const preparing = window.setTimeout(() => {
       if (active) setState({ selection })
@@ -55,6 +58,7 @@ export function useBacking(song: Song, volume: number) {
       window.clearTimeout(preparing)
       abort.abort()
       player.pause()
+      releaseRecording(player)
       player.removeAttribute('src')
       player.load()
       if (url) URL.revokeObjectURL(url)
@@ -64,5 +68,9 @@ export function useBacking(song: Song, volume: number) {
     if (state?.audio) volumeOf(state.audio, volume)
   }, [state, volume])
   const current = state?.selection === selection ? state : undefined
-  return { ...current, preparing: !!current && !current.audio && !current.error }
+  return {
+    ...current,
+    pitchError: !!current?.audio && current.audio === pitchError,
+    preparing: !!current && !current.audio && !current.error,
+  }
 }
