@@ -960,6 +960,103 @@ test('字头和元音相对强弱只控制一次触键，压缩曲线按时间�
   }
 })
 
+test('密集乐队里的弱音只收突出的槌声，明亮的元音和低精度谱不额外变暗', () => {
+  const curve = {
+    ...pianoCurve,
+    backingDb: -21,
+    levels: pianoCurve.levels.slice().fill(0.4, 5),
+    brightness: Array<number>(20).fill(65).fill(12, 0, 4),
+  }
+  const soft = vocalTouch(curve, 55, 1, 0)!
+  expect(soft.hammerTrimDb).toBeGreaterThan(0)
+  expect(soft.hammerTrimDb).toBeLessThan(soft.hammerDb)
+  expect(soft.headShade).toBeGreaterThan(soft.bodyShade)
+  expect(vocalTouch(curve, 78, 1, 0)!.hammerTrimDb).toBe(0)
+  expect(vocalTouch({ ...curve, backingDb: -35 }, 55, 1, 0)!.hammerTrimDb).toBe(0)
+  expect(
+    vocalTouch({ ...curve, brightness: curve.brightness.slice().fill(70) }, 55, 1, 0)!.bodyShade,
+  ).toBe(0)
+  for (const old of [
+    { ...curve, step: 0.04 },
+    { ...curve, backingDb: undefined },
+  ]) {
+    expect(vocalTouch(old, 55, 1, 0)).toMatchObject({ hammerTrimDb: 0, headShade: 0, bodyShade: 0 })
+  }
+})
+
+test('同键重音随元音明暗改变槌声，示范、手弹和续播保留相同的琴键和音身', () => {
+  function pair(light: number, edited = false) {
+    const curve = {
+      ...pianoCurve,
+      brightness: Array<number>(20).fill(light),
+      backingDb: -22,
+      pianoDipDb: 2,
+    }
+    const track = demoTrack(
+      [
+        [0, 200, 60, 60],
+        [200, 400, 60, 84],
+      ],
+      [edited ? undefined : curve, curve],
+    )
+    const player = instrument('piano')
+    player.synth.playDemo(track, 1, 1)
+    return { ...player, note: track[1]! }
+  }
+  const dark = pair(16),
+    bright = pair(55)
+  const body = dark.filters[0]!
+  const attack = body.setValueAtTime.mock.calls[0]![0]
+  expect(body.value).toBeLessThan(bright.filters[0]!.value)
+  expect(attack).toBeLessThan(body.value)
+  expect(dark.rates[0]!.value).toBe(bright.rates[0]!.value)
+  expect(pair(16, true).filters[0]!.value).toBe(pair(55, true).filters[0]!.value)
+  dark.synth.playKey(60, 84, dark.note.expression, 1, true, { note: dark.note, next: undefined })
+  expect(dark.filters[1]!.setValueAtTime).toHaveBeenCalledWith(attack, 0)
+  dark.synth.playDemo([dark.note], 0, 2, 0.1)
+  expect(dark.filters[2]!.value).toBe(body.value)
+  expect(dark.filters[2]!.setValueAtTime).not.toHaveBeenCalled()
+  expect(dark.nodes).toHaveLength(3)
+})
+
+test.each([0.01, 0.02])(
+  '同键中间音按 %s 秒元音曲线自然渐弱，快弹和断开的乐句保留原来的衔接',
+  (step) => {
+    function contour(ms: number, edited = false) {
+      const count = ms / (step * 1000)
+      const levels = Array<number>(count)
+        .fill(1)
+        .fill(0.55, Math.round(count * 0.4), Math.round(count * 0.65))
+      const curve = {
+        levels,
+        step,
+        brightness: levels.map(() => 35),
+        cents: levels.map(() => 0),
+        backingDb: -24,
+        pianoDipDb: 0.5,
+      }
+      const [a, b, c] = demoTrack(
+        [
+          [0, ms, 62, 71],
+          [ms, 2 * ms, 62, 76],
+          [2 * ms, 3 * ms, 62, 66],
+        ],
+        [edited ? undefined : curve, curve, curve],
+      )
+      expect(pianoJoin(a!, b, true).nextStrike).toBeUndefined()
+      return pianoContour(curve, pianoJoin(b!, c))!
+    }
+    const line = contour(400),
+      isolated = contour(400, true)
+    expect(line[2]!.db).toBeLessThan(line[1]!.db)
+    expect(line[2]!.time).toBeGreaterThan(line[1]!.time)
+    expect(line[2]!.time).toBeLessThan(line[3]!.time)
+    expect(line.slice(0, 2)).toEqual(isolated.slice(0, 2))
+    expect(line[4]!.db).toBeLessThan(isolated[3]!.db)
+    expect(contour(200)).toEqual(contour(200, true))
+  },
+)
+
 test('人声钢琴示范与手弹的弱起相同，长音中间续播不再敲一次琴槌', () => {
   const curve = {
     ...pianoCurve,

@@ -144,12 +144,14 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
   const { power, light } = measure(0, Math.min(brightness.length, Math.ceil(140 / (step * 1000))))
   if (!power) return
   let hammerDb = 0,
-    colorShift = 0
+    colorShift = 0,
+    headLight = light
   const width = Math.round(0.04 / step)
   const middle = Math.round(0.06 / step)
   const end = Math.min(brightness.length, Math.round(0.12 / step))
   if (width >= 2 && end >= middle + width) {
     const head = measure(0, width)
+    headLight = head.light
     const vowel = measure(middle, end)
     const change = 10 * Math.log10((head.power + 0.01) / (vowel.power + 0.01))
     hammerDb = Math.max(-3.7, Math.min(3, 0.95 * change))
@@ -178,14 +180,27 @@ export function vocalTouch(curve: Expression, velocity: number, entry: number, p
   // 明暗拉开滤波差异，同时补偿开合滤波器带来的响度变化。
   const pressure = Math.min(1, Math.max(0, ((backingDb ?? -29) + 29) / 8))
   const shade = 1.5 * pressure * Math.min(0.3, Math.max(-0.28, light - 0.32))
+  const strikeDb = hammerDb * (1 + 0.22 * backing)
+  const unit = (v: number) => Math.max(0, Math.min(1, v))
+  // 实录钢琴本身已有槌击。弱音在密集伴奏里另有音身补偿，短元音的
+  // 字头若又被当成强击，会显得突兀。只扣去过强的起音，保留后续力度。
+  const detailed = backingDb !== undefined && step <= 0.02
+  const hammerTrimDb = detailed
+    ? 2.7 * unit((strikeDb - 1.2) / 2.1) * unit((70 - velocity) / 14) * unit((backingDb + 28) / 6)
+    : 0
+  // 分别观察字头和整个元音。弱起已经放轻，避免在入音处再次削弱。
+  const shadeAmount = detailed ? unit(1 + strikeDb / 4.5) : 0
   return {
+    hammerTrimDb,
+    headShade: shadeAmount * unit((0.38 - headLight) / 0.23),
+    bodyShade: shadeAmount * unit((0.41 - light) / 0.23),
     cutoff: cutoff * 2 ** shade,
     // 滤波补偿与滤波器一起使用，避免转谱时再次把它算进相邻键的重音。
     filterTrimDb: -1.6 * shade,
     gainDb: 1.2 - 0.1 * hammerDb + accent + 1.6 * backing * reply,
     shelfDb: backing ? Math.min(1, backing * 2) * (-3.2 + 0.76 * backing + 0.45 * reply) : 0,
     rise: 0.002 * entry,
-    hammerDb: hammerDb * (1 + 0.22 * backing),
+    hammerDb: strikeDb,
     colorShift,
   }
 }
@@ -230,7 +245,7 @@ export function pianoContour(
   const lift = join.repeatRelease
     ? Math.min(recovery * support, Math.max(0, drop - 0.8))
     : recovery * support
-  const link = ending?.early
+  const supportDb = ending?.early
     ? lift * clamp(1 - (dip ?? 0) / 2, 0, 1)
     : dip === undefined
       ? 0
@@ -240,12 +255,30 @@ export function pianoContour(
     join.repeatCarry && !ending?.early && seconds >= 0.26
       ? clamp((power(0.59, 0.82) - body) * 0.62, -3, 1.8)
       : 0
-  if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link), Math.abs(slope)) < 0.05) return
+  // 三次以上同键，只有中间的慢音再看一次元音的走势。保留起音和
+  // 收弦的时刻，渐弱之后不把托音全部补回来，以免吞掉下一击。
+  const middle =
+    join.restrike && join.nextStrike
+      ? clamp(Math.min((seconds - 0.25) / 0.08, (0.6 - seconds) / 0.08), 0, 1)
+      : 0
+  const change = middle
+    ? middle * clamp((power(0.43, 0.64) - power(0.06, 0.31)) * 1.16, -3.5, 1.4)
+    : 0
+  const link =
+    change < 0 && supportDb > 0 && !ending?.early
+      ? Math.max(0, supportDb + 0.5 * change)
+      : supportDb
+  if (
+    Math.max(Math.abs(head), Math.abs(tail), Math.abs(link), Math.abs(slope), Math.abs(change)) <
+    0.05
+  )
+    return
   // 用三段的大致时长做功率补偿，让轻重变化尽量留在本键内部。
   const trim = -10 * Math.log10(0.28 * 10 ** (head / 10) + 0.43 + 0.29 * 10 ** (tail / 10))
   const points = [
     { time: 0.1 * seconds, db: trim + head },
     { time: 0.4 * seconds, db: trim },
+    ...(change ? [{ time: 0.575 * seconds, db: trim + change }] : []),
     { time: (open ? 0.58 : slope ? 0.71 : 0.81) * seconds, db: trim + slope },
     { time: (open ? 0.93 : 0.98) * seconds, db: open ? trim + tail : link },
   ]

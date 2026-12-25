@@ -111,6 +111,17 @@ export function createSynth(tone: Tone) {
     const restrike = layer ? pianoNote?.restrike : undefined
     const depth = restrike?.touch ?? 0
     const quick = restrike?.quick ?? 0
+    // 同键连唱时让琴槌和音身分别跟随原字的明暗。普通快句只轻带，
+    // 轻击采样本身已暗，避免再把经过音压到乐队下面。
+    const color =
+      layer && vocal
+        ? restrike || pianoNote?.nextStrike
+          ? 1
+          : 0.35 * (pianoNote?.run?.density ?? 0)
+        : 0
+    const bodyShade =
+      color * (vocal?.bodyShade ?? 0) * (layer === 'firm' ? 1 : layer === 'normal' ? 0.69 : 0.1)
+    const headShade = color * (vocal?.headShade ?? 0) * (layer === 'gentle' ? 0.18 : 1)
     const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
@@ -157,7 +168,13 @@ export function createSynth(tone: Tone) {
       0.55 * (restrike?.softer ?? 0) -
       0.82 * quick * Math.min(1, Math.max(0, accent + 0.35))
     const leadDb = layer
-      ? gainDb + 0.08 + 0.265 * pressure + 0.17 * contact + repeatDb - 0.68 * excess
+      ? gainDb +
+        0.08 +
+        0.265 * pressure +
+        0.17 * contact +
+        repeatDb +
+        0.36 * bodyShade -
+        0.68 * excess
       : gainDb
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (leadDb / 20)) / ceilingGain
@@ -180,16 +197,24 @@ export function createSynth(tone: Tone) {
       // 三档琴槌已经带有明暗差，减少滤波扫动，保留录音里的击弦声。
       const normal = limit(
         layer
-          ? 3180 + 1180 * (velocity / 90) ** 2
+          ? (3180 + 1180 * (velocity / 90) ** 2) * 2 ** -bodyShade
           : recorded
             ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2)
             : cutoff,
       )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
-      if (vocal && (vocal.colorShift || repeated || contact || depth) && !pianoNote?.offset) {
+      if (
+        vocal &&
+        (vocal.colorShift || repeated || contact || depth || headShade) &&
+        !pianoNote?.offset
+      ) {
         const tilt = layer
-          ? 0.3 * vocal.colorShift - 0.33 * repeated - 0.8 * contact - 0.71 * depth
+          ? 0.3 * vocal.colorShift -
+            0.33 * repeated -
+            0.8 * contact -
+            0.71 * depth -
+            0.6 * headShade
           : recorded
             ? 0.72 * vocal.colorShift - 0.5 * repeated
             : vocal.colorShift
@@ -445,7 +470,12 @@ export function createSynth(tone: Tone) {
     const hammerDb = vocal?.hammerDb ?? 0
     const strikeDb =
       (layer
-        ? 0.84 * hammerDb + 0.5 - 0.85 * repeated - 0.3 * contact - 0.14 * depth
+        ? 0.84 * hammerDb +
+          0.5 -
+          0.85 * repeated -
+          0.3 * contact -
+          0.14 * depth -
+          (vocal?.hammerTrimDb ?? 0)
         : recorded
           ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
           : hammerDb) -
