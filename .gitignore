@@ -162,3 +162,8 @@ vite.config.ts.timestamp-*
 .pnpm-store/
 
 /apps/desktop/public/engine/
+
+# 本机分析任务、个人谱面结果和本机编译包
+*.nsjob
+*.nsresult
+/native-output/

@@ -24,7 +24,10 @@ export function buildSong(data: Definition, localId?: string): Song {
       ...arranged,
       backing: data.backing,
       legacyVoice:
-        automatic && !arranged.solo.instrumental && data.sheet.vocalAnalysis !== analysisVersion,
+        automatic &&
+        !arranged.solo.instrumental &&
+        !data.sheet.nativeVersion &&
+        data.sheet.vocalAnalysis !== analysisVersion,
       legacyInstrumental:
         automatic &&
         !!arranged.solo.instrumental &&

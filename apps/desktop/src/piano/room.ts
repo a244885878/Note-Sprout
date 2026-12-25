@@ -1,7 +1,7 @@
 // 示范和手动琴键共用短室内反射，气口不突然变成数字静音。原曲伴奏保持直通。
 // 每个播放上下文只创建一次，无反馈路径。固定种子让每次试听的空间感一致。
 export function phraseRoom(
-  context: AudioContext,
+  context: BaseAudioContext,
   output: AudioNode,
   mode: 'key' | 'pedal' | 'lead' | 'vocal' = 'key',
 ) {

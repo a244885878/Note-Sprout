@@ -33,7 +33,10 @@ export { toneLabels, type Tone } from './timbres'
 const instrumentalAhead = 0.013
 
 export function createSynth(tone: Tone) {
-  const context = new AudioContext({ latencyHint: 'interactive' })
+  return createPlayer(tone, new AudioContext({ latencyHint: 'interactive' }))
+}
+
+export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T) {
   const output = context.createGain()
   const mix = connectOutput(context, output)
   const playBand = createRhythmSection(context, output)

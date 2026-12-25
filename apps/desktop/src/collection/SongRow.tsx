@@ -5,10 +5,12 @@ import {
   DeleteOutlined,
   EditOutlined,
   SoundOutlined,
+  SlidersOutlined,
   RedoOutlined,
   ReadOutlined,
 } from '@ant-design/icons'
 import sprout from '@/assets/sprout.svg'
+import { canEnhance } from '../importer/native'
 import { originalFile } from './cache'
 import {
   useCollection,
@@ -69,7 +71,7 @@ export default function SongRow({
   selected,
   listening,
   toggleOriginal,
-  recognize,
+  openSource,
   choose,
   edit,
 }: {
@@ -77,7 +79,7 @@ export default function SongRow({
   selected: boolean
   listening: boolean
   toggleOriginal: () => void
-  recognize: () => void
+  openSource: (action: 'recognize' | 'enhance') => void
   choose: () => void
   edit: () => void
 }) {
@@ -261,9 +263,21 @@ export default function SongRow({
               icon={<RedoOutlined aria-hidden="true" />}
               disabled={!ready || saving}
               aria-label={'重新识别 ' + song.title}
-              onClick={recognize}
+              onClick={() => openSource('recognize')}
             >
               重新识别
+            </Button>
+          )}
+          {entry.data && canEnhance(entry.data) && (
+            <Button
+              type="link"
+              size="small"
+              icon={<SlidersOutlined aria-hidden="true" />}
+              disabled={!ready || saving}
+              aria-label={'本机增强 ' + song.title}
+              onClick={() => openSource('enhance')}
+            >
+              本机增强
             </Button>
           )}
           {listening && <Original id={entry.id} />}

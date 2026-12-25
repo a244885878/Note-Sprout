@@ -20,7 +20,9 @@ import {
   readWords,
   sample,
 } from '../importer/read'
-import { buildSong, type Definition } from '../importer/definition'
+import { buildSong, copyTitle, type Definition } from '../importer/definition'
+import { enhancedKey } from '../importer/fileKey'
+import { canEnhance } from '../importer/native'
 import type { Song } from '../library/catalog'
 import { useCollection, type Entry } from './context'
 import { originalFile } from './cache'
@@ -28,14 +30,16 @@ import { byTitle, inspectImport } from './duplicate'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
+import NativeEnhance from './NativeEnhance'
 import AlignLyrics, { type Alignment } from '../lyrics/alignment/AlignLyrics'
 import ImportLyrics from '../lyrics/ImportLyrics'
 import { savedText } from '../lyrics/source'
 import sprout from '@/assets/sprout.svg'
 import './import.css'
 
+export type ImportSource = Entry & { action: 'recognize' | 'enhance' }
 type Props = {
-  source?: Entry
+  source?: ImportSource
   back: () => void
   select: (song: Song) => void
   busy: boolean
@@ -43,6 +47,7 @@ type Props = {
 }
 export default function ImportForm({ back, select, busy, setBusy, source }: Props) {
   const { add, ready, entries } = useCollection()
+  const cached = source?.action === 'enhance'
   const attempt = useRef<AbortController | null>(null)
   const fileBlock = useRef<HTMLDivElement>(null)
   const previousHeight = useRef(0)
@@ -53,14 +58,24 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     file: File
     fileKey?: string
     preview: Song
+    enhanced?: { data: Definition; preview: Song }
+    previewRevision?: number
     backing?: Blob
     original: boolean
     audioLyrics?: string[]
   }>()
+  const [enhancing, setEnhancing] = useState(false)
   const [progress, setProgress] = useState<number>()
   const [mode, setMode] = useState<AudioMode>('auto')
-  const [title, setTitle] = useState('')
-  const [author, setAuthor] = useState('')
+  const [title, setTitle] = useState(() =>
+    cached
+      ? copyTitle(
+          source.song.title,
+          entries.map((row) => row.song.title),
+        )
+      : '',
+  )
+  const [author, setAuthor] = useState(cached ? source.song.author : '')
   const [raw, setRaw] = useState<string | undefined>(source?.raw)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<File[]>()
@@ -71,17 +86,51 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const checking = loading && !item && !source && progress === undefined
   const showOptions = !item && (!loading || checking)
   const [drag, setDrag] = useState(false)
-  const preview = item?.preview
+  const preview = item?.enhanced?.preview ?? item?.preview
   const existing = duplicate && entries.find((row) => row.id === duplicate.id)
   const otherVersion = duplicate?.otherVersion
   const sameFile = !source && item?.fileKey && entries.find((row) => row.fileKey === item.fileKey)
-  const conflict = sameFile || (item && byTitle(entries, title))
+  const nativeKey = enhancedKey(item?.enhanced?.data)
+  const sameResult = nativeKey && entries.find((row) => enhancedKey(row.data) === nativeKey)
+  const conflict = sameResult || sameFile || (item && byTitle(entries, title))
   const recommendation = preview && recommendScore(preview.solo)
   const words = useMemo(
     () => (item ? importWords(item.preview, item.audioLyrics, raw) : (raw ?? '')),
     [item, raw],
   )
   useEffect(() => () => attempt.current?.abort(), [])
+  useEffect(() => {
+    if (source?.action !== 'enhance') return
+    let current = true
+    // 只读已入库的两条音轨。不能走重新识别的 inspectImport，也不允许更换音源。
+    void Promise.all([originalFile(source.id), originalFile('backing:' + source.id)])
+      .then(([audio, backing]) => {
+        if (!current) return
+        if (!audio?.size || !backing?.size) {
+          const missing = !audio?.size ? (!backing?.size ? '原音频和伴奏' : '原音频') : '伴奏'
+          setError('本机缺少这首曲子的' + missing + '，无法增强。曲库里的原谱仍可使用。')
+          return
+        }
+        if (!source.data || !canEnhance(source.data)) {
+          setError('这份曲谱不支持本机增强，请返回曲库选用原谱。')
+          return
+        }
+        setItem({
+          data: source.data,
+          file: new File([audio], source.song.title, { type: audio.type }),
+          fileKey: source.fileKey,
+          backing,
+          preview: source.song,
+          original: true,
+        })
+      })
+      .catch(() => {
+        if (current) setError('无法读取本机音轨，请检查浏览器存储权限后重试。原谱未改动。')
+      })
+    return () => {
+      current = false
+    }
+  }, [source])
   useLayoutEffect(() => {
     const block = fileBlock.current
     const from = previousHeight.current
@@ -106,6 +155,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     return () => motion.cancel()
   }, [existing, duplicate])
   function clearFile() {
+    setEnhancing(false)
     setRaw(source?.raw)
     setItem(undefined)
     setTitle('')
@@ -113,7 +163,11 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     setError('')
   }
   async function read(files: File[], original = false, version = false) {
-    if ((!files.length && !original) || busy || loading) return
+    if ((!files.length && !original) || busy || loading || enhancing) return
+    if (files.some((file) => /\.ns(job|result)$/i.test(file.name))) {
+      setError('请在「本机增强」中点击「导入结果」，选择 .nsresult 文件。')
+      return
+    }
     setRetry(undefined)
     if (!ready) {
       setError('请等待曲库载入后再添加。')
@@ -121,6 +175,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     }
     const tunes = files.filter((file) => !isLyric(file))
     const words = files.filter(isLyric)
+    if (cached && (original || tunes.length)) return
     if (tunes.length > 1 || words.length > 1) {
       setError('每次选择一首曲子，可同时选择一份歌词。')
       return
@@ -195,19 +250,31 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       if (!request.signal.aborted) setReading(undefined)
     }
   }
+  const disabled = busy || loading || enhancing
+  const canSave =
+    ready && !!item && !disabled && !!title.trim() && !conflict && (!cached || !!item.enhanced)
   async function submit() {
-    if (!ready || !item || loading || busy || saving.current || !title.trim() || conflict) return
+    if (!canSave || !item || saving.current) return
     saving.current = true
     setBusy(true)
     setError('')
     try {
-      const data = { ...item.data, title: title.trim(), author: author.trim() || '作者未知' }
+      const data = {
+        ...(item.enhanced?.data ?? item.data),
+        title: title.trim(),
+        author: author.trim() || '作者未知',
+      }
       const text = savedText(item.preview, words)
       const prior =
         item.original && source?.raw === text && alignment.current?.automatic
           ? source.aligned
           : undefined
-      const aligned = text ? (prior ?? (await alignment.current?.forSave())) : undefined
+      const aligned =
+        cached && source.raw === text
+          ? source.aligned
+          : text
+            ? (prior ?? (await alignment.current?.forSave()))
+            : undefined
       select(
         await add(data, text, {
           audio: data.format === '音频' || item.backing ? item.file : undefined,
@@ -223,18 +290,28 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       setBusy(false)
     }
   }
-  const disabled = busy || loading
+  if (cached && !item)
+    return (
+      <div className="import-form">
+        <Alert
+          showIcon
+          type={error ? 'warning' : 'info'}
+          title={error || '正在读取本机原音和伴奏…'}
+          action={<Button onClick={back}>返回曲库</Button>}
+        />
+      </div>
+    )
   return (
     <Form className="import-form" onFinish={submit}>
       <div
         ref={fileBlock}
         className="file-block"
         data-drag={drag}
-        data-matched={!!existing}
+        data-matched={!!existing || cached}
         data-checking={checking}
         onDragOver={(e) => {
           e.preventDefault()
-          if (!disabled) setDrag(true)
+          if (!disabled && !cached) setDrag(true)
         }}
         onDragLeave={(e) => {
           if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
@@ -307,24 +384,29 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
                     {preview.format} · {preview.solo.measures.length} 小节 · {preview.solo.bpm} BPM
                   </small>
                 </div>
-                <Preview song={preview} />
-                <LocalUpload
-                  disabled={busy}
-                  multiple
-                  accept={(source ? audioFiles : musicFiles) + ',' + lyricFiles}
-                  onFiles={read}
-                >
-                  <Button disabled={busy}>更换</Button>
-                </LocalUpload>
-                <Button
-                  type="text"
-                  icon={<CloseOutlined aria-hidden="true" />}
-                  disabled={busy}
-                  aria-label="移除文件"
-                  onClick={clearFile}
-                >
-                  移除
-                </Button>
+                <Preview key={item.previewRevision ?? 0} song={preview} reference={item.preview} />
+                {!cached && (
+                  <>
+                    <LocalUpload
+                      disabled={disabled}
+                      multiple
+                      accept={(source ? audioFiles : musicFiles) + ',' + lyricFiles}
+                      onFiles={read}
+                    >
+                      <Button disabled={disabled}>更换</Button>
+                    </LocalUpload>
+                    <Button
+                      type="text"
+                      icon={<CloseOutlined aria-hidden="true" />}
+                      disabled={busy}
+                      className="remove-file"
+                      aria-label="移除文件"
+                      onClick={clearFile}
+                    >
+                      移除
+                    </Button>
+                  </>
+                )}
               </div>
             ) : source ? (
               <div className="parsed-file saved-audio">
@@ -413,12 +495,30 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           <p>
             <Tag variant="filled">音频</Tag>
             <b>MP3、WAV、M4A、FLAC 等</b>
-            <span>最长 6 分钟，最大 64 MB。</span>
+            <span>最长 6 分钟，最大 64 MB。人声分轨后可选「本机增强（试用）」。</span>
           </p>
         </div>
       )}
       {item && (
         <>
+          {item.backing && canEnhance(item.data) && (
+            <NativeEnhance
+              cached={cached}
+              data={item.data}
+              original={item.file}
+              backing={item.backing}
+              disabled={busy || loading}
+              enhanced={!!item.enhanced}
+              lock={setEnhancing}
+              select={(enhanced) => {
+                setItem((current) =>
+                  current?.file === item.file
+                    ? { ...current, enhanced, previewRevision: (current.previewRevision ?? 0) + 1 }
+                    : current,
+                )
+              }}
+            />
+          )}
           {recommendation && (
             <p className="draft-note">
               <strong>自动推荐 · {recommendation.label}</strong> 常用音域 {recommendation.melody}。
@@ -502,7 +602,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
               : '选填 · 推荐带时间标记的 LRC'}
           </small>
         </label>
-        {item?.backing && !item.preview.solo.instrumental && (
+        {item?.backing && !item.preview.solo.instrumental && (!cached || words !== source.raw) && (
           <AlignLyrics
             ref={alignment}
             key={item.file.name + item.file.lastModified}
@@ -531,7 +631,13 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         <Alert
           type="warning"
           showIcon
-          title={sameFile ? '这个文件已在曲库中。' : '曲库里已有同名曲目，请修改曲名。'}
+          title={
+            sameResult
+              ? '这份增强谱已保存为《' + sameResult.song.title + '》。'
+              : sameFile
+                ? '这个文件已在曲库中。'
+                : '曲库里已有同名曲目，请修改曲名。'
+          }
           action={
             <Button size="small" disabled={disabled} onClick={() => select(conflict.song)}>
               选用已有曲目
@@ -541,16 +647,15 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       )}
       {error && !retry && <Alert type="error" title={error} showIcon />}
       <div className="import-actions">
-        <small>文件仅保存在本机，请使用有权用于学习的曲目。</small>
+        <small>
+          {cached
+            ? '选中增强谱后可另存为新曲目，原谱和歌词会保留。'
+            : '文件仅保存在本机，请使用有权用于学习的曲目。'}
+        </small>
         <Button disabled={busy} onClick={back}>
           取消
         </Button>
-        <Button
-          type="primary"
-          loading={busy}
-          disabled={!ready || !item || loading || !title.trim() || !!conflict}
-          htmlType="submit"
-        >
+        <Button type="primary" loading={busy} disabled={!canSave} htmlType="submit">
           {source ? '另存并选用' : '添加并选用'}
         </Button>
       </div>

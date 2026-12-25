@@ -1,3 +1,4 @@
+import { enhancedKey } from '../importer/fileKey'
 import type { Definition } from '../importer/definition'
 
 // 曲谱与歌词在同一条记录内。音频另存，打开曲库不读取大文件。
@@ -99,11 +100,19 @@ export async function commit(
       }
       // 两个标签页可能同时通过选文件时的检查。写入前在同一事务里复核，
       // 仅读取谱面记录，编辑歌词和删除曲目仍只查一条。
-      if (change.fileKey && change.revision === 1 && !reanalyze && !remove) {
+      const key = enhancedKey(change.data)
+      if ((key || (change.fileKey && !reanalyze)) && change.revision === 1 && !remove) {
         const query = scores.getAll()
         query.onsuccess = () => {
           const rows = query.result as Saved[]
-          if (rows.some((row) => !row.deleted && row.fileKey === change.fileKey)) {
+          if (
+            rows.some(
+              (row) =>
+                !row.deleted &&
+                ((key && enhancedKey(row.data) === key) ||
+                  (!reanalyze && change.fileKey && row.fileKey === change.fileKey)),
+            )
+          ) {
             reject(new Error(duplicate))
             tx.abort()
             return

@@ -6,7 +6,7 @@ export async function recover(
   file: Blob,
   backing: Blob,
   signal: AbortSignal,
-  rate: 8000 | 16000 = 8000,
+  rate: 8000 | 16000 | 22050 = 8000,
 ) {
   const mix = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await file.arrayBuffer())
   signal.throwIfAborted()

@@ -35,7 +35,7 @@ function recordingLimit(volume?: number) {
   return pianoLimits[Math.max(0, Math.min(index, pianoLimits.length - 1))]!
 }
 
-export function connectOutput(context: AudioContext, output: GainNode) {
+export function connectOutput(context: BaseAudioContext, output: GainNode) {
   const drive = context.createGain()
   const compressor = context.createDynamicsCompressor()
   const lead = context.createGain()

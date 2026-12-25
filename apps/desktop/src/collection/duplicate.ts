@@ -1,3 +1,4 @@
+import { fileKey } from '../importer/fileKey'
 import { readAudioInfo } from '../importer/audioInfo'
 import { copyTitle, normalizeTitle, type Definition } from '../importer/definition'
 import { isAudio, readAudio, readMusic } from '../importer/read'
@@ -9,16 +10,6 @@ import type { Entry } from './context'
 export function byTitle(entries: Entry[], title: string) {
   const name = normalizeTitle(title)
   return entries.find((row) => normalizeTitle(row.song.title) === name)
-}
-
-// 只保存文件内容摘要。文件名、修改时间、用户改过的曲名和歌词都不参与。
-async function fileKey(file: Blob, signal: AbortSignal) {
-  if (!crypto.subtle) return
-  const bytes = await file.arrayBuffer()
-  signal.throwIfAborted()
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  signal.throwIfAborted()
-  return Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join('')
 }
 
 // 旧库只存原音，不存摘要。逐首核对，避免一次加载所有原音或读入伴奏。

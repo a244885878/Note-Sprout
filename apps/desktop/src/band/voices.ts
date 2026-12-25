@@ -2,7 +2,7 @@ import { frequency } from '@notesprout/music-theory'
 import type { Hit } from './parts'
 
 // 鼓皮的音高快速下滑，军鼓和踩镲用不同频段的短噪声。缓存一份噪声供所有拍子使用。
-export function createRhythmSection(context: AudioContext, output: AudioNode) {
+export function createRhythmSection(context: BaseAudioContext, output: AudioNode) {
   const noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.25), context.sampleRate)
   const samples = noise.getChannelData(0)
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1

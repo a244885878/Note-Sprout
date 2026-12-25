@@ -11,7 +11,7 @@ import { matches, type Song } from '../library/catalog'
 import LyricEditor from '../lyrics/LyricEditor'
 import { useCollection, canRemove, hasWords, type Entry } from './context'
 import SongRow from './SongRow'
-import ImportForm from './ImportForm'
+import ImportForm, { type ImportSource } from './ImportForm'
 import './library.css'
 
 export type View = 'list' | 'add'
@@ -26,7 +26,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [open, setOpen] = useState(true)
   const [listeningId, setListeningId] = useState<string>()
   const [editing, setEditing] = useState<Entry>()
-  const [source, setSource] = useState<Entry>()
+  const [source, setSource] = useState<ImportSource>()
   const [view, setView] = useState(initial)
   const list = useRef<HTMLDivElement>(null)
   const addButton = useRef<ComponentRef<typeof Button>>(null)
@@ -34,6 +34,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [filter, setFilter] = useState('全部')
   const [busy, setBusy] = useState(false)
   const adding = view === 'add'
+  const heading = !source ? '添加曲子' : source.action === 'enhance' ? '本机增强' : '重新识别'
   useLayoutEffect(() => {
     // 取消添加后原按钮随表单卸载，焦点留在弹窗内，Esc 才能继续关闭曲库。
     if (!adding && document.activeElement === document.body)
@@ -71,7 +72,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
           ) : (
             <ReadOutlined aria-hidden="true" />
           )}
-          {adding ? (source ? '重新识别' : '添加曲子') : '我的曲库'}
+          {adding ? heading : '我的曲库'}
           {!adding && <small>{entries.length} 首</small>}
         </div>
       }
@@ -143,9 +144,9 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                   toggleOriginal={() =>
                     setListeningId((id) => (id === entry.id ? undefined : entry.id))
                   }
-                  recognize={() => {
+                  openSource={(action) => {
                     setListeningId(undefined)
-                    setSource(entry)
+                    setSource({ ...entry, action })
                     setView('add')
                   }}
                   edit={() => {

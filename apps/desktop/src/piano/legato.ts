@@ -16,7 +16,7 @@ function valueAt(samples: number[], frame: number) {
 }
 
 // 每个乐句共用一根持续振荡的弦或气柱，换音时保留相位。真休止和大跳重新起音。
-export function createLegato(context: AudioContext, output: AudioNode) {
+export function createLegato(context: BaseAudioContext, output: AudioNode) {
   function open(track: DemoTrack, tone: Tone, start: number, index: number, joined: boolean) {
     const note = track[index]!
     const {
