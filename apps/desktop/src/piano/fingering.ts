@@ -1,4 +1,11 @@
-import { keyboardMap, minOctave, maxOctave, planOctaves } from '@notesprout/music-theory'
+import {
+  keyboardMap,
+  minOctave,
+  maxOctave,
+  octaveSpan,
+  planOctaves,
+  playableMidi,
+} from '@notesprout/music-theory'
 import type { DemoEvent } from '../library/phrasing'
 import { scoreNote, type ScoreData } from '../library/score'
 import type { Session } from './session'
@@ -13,28 +20,48 @@ export function fits(score: ScoreData, register: number, semitones = 0) {
   const shift = register * 12 + semitones
   const valid = (midi: number) => midi + shift >= 21 && midi + shift <= 108
   return (
-    [-1, 0, 1].includes(register) &&
+    Number.isInteger(register) &&
     Number.isInteger(semitones) &&
     score.notes.every((n) => n.rest || valid(n.key.midi)) &&
     (score.demo?.every((n) => valid(n.midi)) ?? true)
   )
 }
 
-export function transpose(score: ScoreData, register: number, semitones = 0): ScoreData {
+// 电脑键盘始终能走到两端。少数曲目在映射到顶或到底后还能整体移调，保留这些档位。
+export function availableRegisters(score: ScoreData, base: number) {
+  let low = minOctave - base
+  let high = maxOctave - base
+  while (low > -octaveSpan && fits(score, low - 1)) low--
+  while (high < octaveSpan && fits(score, high + 1)) high++
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i)
+}
+
+export function transpose(
+  score: ScoreData,
+  register: number,
+  semitones = 0,
+  edges: 'strict' | 'fold' = 'strict',
+): ScoreData {
   const shift = register * 12 + semitones
-  if (!shift || !fits(score, register, semitones)) return score
+  if (
+    !shift ||
+    !Number.isInteger(shift) ||
+    (edges === 'strict' && !fits(score, register, semitones))
+  )
+    return score
   // 只重算音高和键位。沿用原来的索引与时值，保留十六分音符、跨线延音和同拨弦。
-  const move = (event: DemoEvent) => ({ ...event, midi: event.midi + shift })
+  const pitch = (midi: number) => playableMidi(midi + shift)
+  const move = (event: DemoEvent) => ({ ...event, midi: pitch(event.midi) })
   const groups = score.precise ? [score.notes] : score.measures
   const octaves = planOctaves(
-    groups.map((bar) => bar.filter((n) => !n.rest).map((n) => n.key.midi + shift)),
+    groups.map((bar) => bar.filter((n) => !n.rest).map((n) => pitch(n.key.midi))),
   )
   let played = 0
   const notes = score.notes.map((n) =>
     n.rest
       ? n
       : scoreNote(
-          n.key.midi + shift,
+          pitch(n.key.midi),
           octaves[played++]!,
           n.velocity,
           n.index,
@@ -54,7 +81,7 @@ export function transpose(score: ScoreData, register: number, semitones = 0): Sc
   return {
     ...replaceNotes(score, notes),
     transposition: shift,
-    phrasing: score.phrasing?.map(([a, b, m, v]) => [a, b, m + shift, v]),
+    phrasing: score.phrasing?.map(([a, b, m, v]) => [a, b, pitch(m), v]),
     demo: score.demo?.map(move),
     picking,
   }

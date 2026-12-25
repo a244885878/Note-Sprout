@@ -11,7 +11,27 @@ import { qingtian } from '../../src/library/qingtian'
 import { embeddedText, savedText } from '../../src/lyrics/source'
 import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
 import { playNote, position } from '../../src/piano/session'
-import { transpose } from '../../src/piano/fingering'
+import { availableRegisters, transpose } from '../../src/piano/fingering'
+
+test('从指弹默认音区连续升降可到达琴面两端，低音越界不阻止其余弦移调', () => {
+  const { solo } = qingtian
+  expect(availableRegisters(solo, 1)).toEqual([-4, -3, -2, -1, 0, 1, 2, 3])
+  expect(transpose(solo, 3).notes[0]!.key.midi).toBe(88)
+  const down = transpose(solo, -2, 0, 'fold')
+  expect(down.notes[0]!.key.midi).toBe(28)
+  expect(Math.min(...down.demo!.map((n) => n.midi))).toBeGreaterThanOrEqual(21)
+  for (const register of availableRegisters(solo, 1)) {
+    const shifted = transpose(solo, register, -7, 'fold')
+    expect(shifted.demo).toHaveLength(solo.demo!.length)
+    expect(shifted.demo!.every((n) => n.midi >= 21 && n.midi <= 108)).toBe(true)
+    expect(shifted.notes.every((n) => n.rest || (n.key.midi >= 21 && n.key.midi <= 108))).toBe(true)
+    expect(
+      [...shifted.picking!.values()].every((p) =>
+        p.strings.every((n) => n.midi >= 21 && n.midi <= 108),
+      ),
+    ).toBe(true)
+  }
+})
 
 // 只使用临时目录和测试音，不连接私人曲库。
 function fixture() {

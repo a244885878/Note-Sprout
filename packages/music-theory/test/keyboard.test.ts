@@ -1,7 +1,19 @@
 import { expect, test } from 'vitest'
-import { frequency, keyboardMap, pianoKeys } from '../src'
+import { frequency, keyboardMap, pianoKeys, playableMidi } from '../src'
 
 const mapping = keyboardMap()
+
+test('跨越两端时只折回超出琴面的音，音名不变', () => {
+  for (let midi = -75; midi <= 204; midi++) {
+    const moved = playableMidi(midi)
+    expect(moved).toBeGreaterThanOrEqual(21)
+    expect(moved).toBeLessThanOrEqual(108)
+    expect(Number.isInteger((moved - midi) / 12)).toBe(true)
+    if (midi < 21) expect(moved).toBeLessThan(33)
+    else if (midi > 108) expect(moved).toBeGreaterThan(96)
+    else expect(moved).toBe(midi)
+  }
+})
 
 test('A0 到 C8 全部 88 键，可通过七档移区覆盖', () => {
   expect(pianoKeys.at(0)?.note).toBe('A0')

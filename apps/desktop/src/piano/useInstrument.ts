@@ -5,7 +5,7 @@ import { performanceScore } from '../library/performanceScore'
 import type { ScoreData } from '../library/score'
 import { recommendScore, readChoice, saveChoice, type RangeChoice } from './recommendation'
 import type { Tone } from './timbres'
-import { applyRange, fits, transpose } from './fingering'
+import { applyRange, availableRegisters, transpose } from './fingering'
 
 const clamp = (n: number) => Math.max(minOctave, Math.min(maxOctave, n))
 
@@ -25,17 +25,15 @@ export function useInstrument(
   const [presetTone, setPresetTone] = useState<Tone>()
   const [manual, setManual] = useState<RangeChoice>()
   const home = recommendation?.register ?? 0
+  const base = clamp((recommendation?.octave ?? 0) - home)
+  const bounds = useMemo(() => availableRegisters(raw, base), [raw, base])
   const requested = manual?.register ?? home
-  const semitones = useMemo(() => {
-    const steps = manual?.semitones ?? 0
-    return fits(raw, requested, steps) ? steps : 0
-  }, [manual, raw, requested])
-  const bounds = useMemo(() => [-1, 0, 1].filter((n) => fits(raw, n, semitones)), [raw, semitones])
   const register = bounds.includes(requested) ? requested : home
+  const semitones = manual?.semitones ?? 0
   const octave = manual?.octave ?? recommendation?.octave ?? 0
   const score = useMemo(() => {
     // 始终从原谱移调，不叠加上一次操作，也不改动原曲或歌词时间。
-    const view = performanceScore(transpose(raw, register, semitones))
+    const view = performanceScore(transpose(raw, register, semitones, manual ? 'fold' : 'strict'))
     return recommendation || manual ? applyRange(view, octave) : view
   }, [recommendation, manual, raw, register, octave, semitones])
   const update = useCallback(
@@ -46,16 +44,19 @@ export function useInstrument(
     [id],
   )
   const tune = useCallback(
-    (next: number, steps: number) => {
-      if (Math.abs(steps) > 6 || !fits(raw, next, steps)) return
+    (target: number, amount: number) => {
+      // 连点半音键时，满十二个半音自然进到下一八度。
+      const next = target + Math.trunc(amount / 12)
+      const steps = amount % 12
+      if (!bounds.includes(next)) return
       if (next === home && !steps) return update()
       update({
         register: next,
-        octave: clamp((recommendation?.octave ?? 0) + next - home),
+        octave: clamp(base + next),
         ...(steps ? { semitones: steps } : {}),
       })
     },
-    [raw, recommendation, home, update],
+    [bounds, base, home, update],
   )
   const shift = useCallback(
     (direction: number) => tune(direction ? register + direction : home, semitones),
@@ -64,11 +65,11 @@ export function useInstrument(
   const tuning = useMemo(
     () => ({
       semitones,
-      canLower: semitones > -6 && fits(raw, register, semitones - 1),
-      canRaise: semitones < 6 && fits(raw, register, semitones + 1),
+      canLower: semitones > -11 || bounds.includes(register - 1),
+      canRaise: semitones < 11 || bounds.includes(register + 1),
       change: (steps: number) => tune(register, steps),
     }),
-    [semitones, register, raw, tune],
+    [semitones, register, bounds, tune],
   )
   return {
     score,

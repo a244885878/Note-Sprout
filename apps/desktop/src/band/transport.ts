@@ -1,3 +1,4 @@
+import { playableMidi } from '@notesprout/music-theory'
 import type { BandTrack, Hit } from './parts'
 
 export type PlayBand = (hit: Hit, start: number, slotSeconds: number) => () => void
@@ -35,7 +36,11 @@ export function createBand(track: BandTrack, play: PlayBand, enabled: boolean) {
       const start = Math.max(now, at)
       const releases = hits.map((hit) => {
         const pitched = pitch && (hit.part === 'bass' || hit.part === 'chord')
-        return play(pitched ? { ...hit, midi: hit.midi + pitch } : hit, start, seconds)
+        return play(
+          pitched ? { ...hit, midi: playableMidi(hit.midi + pitch) } : hit,
+          start,
+          seconds,
+        )
       })
       const end = start + Math.max(0.25, ...hits.map((hit) => hit.slots * seconds + hit.delay))
       voices.set(next++, {

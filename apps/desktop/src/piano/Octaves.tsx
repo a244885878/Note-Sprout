@@ -1,6 +1,7 @@
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { Button, Space, Tooltip } from 'antd'
 import type { keyboardMap } from '@notesprout/music-theory'
+import { registerLabel } from './recommendation'
 
 interface Props {
   mapping: ReturnType<typeof keyboardMap>
@@ -34,7 +35,7 @@ export default function Octaves({ mapping, register, bounds, locked, shift, melo
             <span className="range-values">
               {mapping[0]!.note} – {mapping.at(-1)!.note}
               {register !== 0 ? (
-                <small>{register > 0 ? '高八度' : '低八度'}</small>
+                <small>{registerLabel(register)}</small>
               ) : (
                 melody && <small>常用 {melody}</small>
               )}

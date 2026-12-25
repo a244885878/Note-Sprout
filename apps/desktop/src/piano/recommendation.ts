@@ -1,4 +1,4 @@
-import { keyboardMap, pianoKeys, minOctave, maxOctave } from '@notesprout/music-theory'
+import { keyboardMap, pianoKeys, minOctave, maxOctave, octaveSpan } from '@notesprout/music-theory'
 import { fits } from './fingering'
 import type { Song } from '../library/catalog'
 import type { ScoreData } from '../library/score'
@@ -11,6 +11,12 @@ const ranges = Array.from({ length: maxOctave - minOctave + 1 }, (_, i) => {
     high = keys.at(-1)!
   return { octave, low: low.midi, high: high.midi, label: low.note + ' – ' + high.note }
 })
+
+export function registerLabel(register: number) {
+  if (register === 0) return '原音高'
+  const amount = Math.abs(register)
+  return (register < 0 ? '低' : '高') + (amount === 1 ? '' : ' ' + amount + ' 个') + '八度'
+}
 
 export function recommend(
   notes: readonly { midi: number; seconds: number }[],
@@ -62,12 +68,7 @@ export function recommend(
       register,
       octave: range.octave,
       range: range.label,
-      label:
-        toneLabels[tone] +
-        ' · ' +
-        ['低八度', '原音高', '高八度'][register + 1] +
-        ' · ' +
-        range.label,
+      label: toneLabels[tone] + ' · ' + registerLabel(register) + ' · ' + range.label,
     }
   }
   if (preset === 'fingerstyle') {
@@ -125,8 +126,9 @@ export function readChoice(id: string): RangeChoice | undefined {
     if (
       data &&
       (data.semitones === undefined ||
-        (Number.isInteger(data.semitones) && Math.abs(data.semitones) <= 6)) &&
-      (data.register === undefined || [-1, 0, 1].includes(data.register)) &&
+        (Number.isInteger(data.semitones) && Math.abs(data.semitones) < 12)) &&
+      (data.register === undefined ||
+        (Number.isInteger(data.register) && Math.abs(data.register) <= octaveSpan)) &&
       ranges.some((r) => r.octave === data.octave)
     )
       return {

@@ -17,6 +17,17 @@ export const pianoKeys = Array.from({ length: 88 }, (_, index) => {
 
 export const minOctave = -3
 export const maxOctave = 3
+export const octaveSpan = Math.floor((pianoKeys.length - 1) / 12)
+
+// 只把超出琴面的音向内移整八度，保留音名，避免多个音被截成同一个边界键。
+export function playableMidi(midi: number) {
+  const low = pianoKeys[0]!.midi
+  const high = pianoKeys.at(-1)!.midi
+  if (midi < low) return midi + 12 * Math.ceil((low - midi) / 12)
+  if (midi > high) return midi - 12 * Math.ceil((midi - high) / 12)
+  return midi
+}
+
 const keycaps = 'ZSXDCVGBHNJMQ2W3ER5T6Y7UI9O0P'
 
 export function keyboardMap(octave = 0) {

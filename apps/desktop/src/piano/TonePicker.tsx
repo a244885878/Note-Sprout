@@ -1,4 +1,4 @@
-import type { Recommendation } from './recommendation'
+import { registerLabel, type Recommendation } from './recommendation'
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
 import { CheckOutlined, DownOutlined } from '@ant-design/icons'
 import { Button, Dropdown, Segmented, Tag } from 'antd'
@@ -107,7 +107,7 @@ export default function TonePicker({
                   </strong>
                   <p>
                     {recommendation.reason}常用音域 <span>{recommendation.melody}</span>。
-                    映射区箭头调八度，曲名下的 − 和 ＋ 调半音。
+                    箭头调八度，− 和 ＋ 调半音。超出琴面的音会自动移回最近的八度。
                   </p>
                 </div>
                 <Button
@@ -123,16 +123,22 @@ export default function TonePicker({
                 </Button>
               </div>
               <div className="tone-register">
-                <span>{locked ? '停止后可换音域' : '演奏音域'}</span>
+                <span>{locked ? '停止后可换音域' : '演奏音域（八度）'}</span>
                 <Segmented
                   aria-label="演奏音域"
                   disabled={locked}
                   value={register}
                   onChange={changeRegister}
-                  options={['低八度', '原音高', '高八度'].map((label, i) => ({
-                    label,
-                    value: i - 1,
-                    disabled: !bounds?.includes(i - 1),
+                  options={(bounds ?? [0]).map((value) => ({
+                    value,
+                    label: (
+                      <span aria-label={registerLabel(value)}>
+                        <span className="register-label">{registerLabel(value)}</span>
+                        <span className="register-compact">
+                          {value === 0 ? '原音高' : value > 0 ? '+' + value : value}
+                        </span>
+                      </span>
+                    ),
                   }))}
                 />
               </div>
