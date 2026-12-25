@@ -13,7 +13,57 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      reuse: ${{ steps.verify.outputs.reuse }}
+      key: ${{ steps.source.outputs.key }}
+      hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: source
+        run: echo "key=native-v1-$(git rev-parse HEAD:native)-$(git rev-parse HEAD:LICENSE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: native-output
+          key: ${{ steps.source.outputs.key }}
+      - name: 核对与原生源码和许可完全匹配的工具包
+        id: verify
+        env:
+          SOURCE_KEY: ${{ steps.source.outputs.key }}
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          mkdir -p native-output
+          cd native-output
+          if [[ "$HIT" != true ]]; then
+            # 首次启用缓存时，仅信任 2c64f23 已发布且在此固定校验值的两个包。
+            [[ "$SOURCE_KEY" == native-v1-cc9c057ed31e6075f817fc2a747a7e5613e4a222-c59a51a2514ae5993082b93ec5ce291bccbe5be2 ]] || exit 0
+            for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
+              curl -fsS --max-time 25 --retry 1 "https://a244885878.github.io/Note-Sprout/downloads/$file" -o "$file" || exit 0
+            done
+            echo 'aaf9e17685cd5d9abe2b4c68edbff75650310b1399cf322038c544204a507fe1  NoteSprout-Native-macOS.zip' > SHA256SUMS.txt
+            echo '19154fced1ebe10f38bf357a69e0c54f832149288f89e219ba7de7db087eca12  NoteSprout-Native-Windows-x64.zip' >> SHA256SUMS.txt
+          fi
+          sha256sum -c SHA256SUMS.txt || exit 0
+          for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
+            unzip -tq "$file" || exit 0
+          done
+          echo "reuse=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.verify.outputs.reuse == 'true'
+        with:
+          name: native-reused
+          path: native-output/NoteSprout-Native-*.zip
+          if-no-files-found: error
+          retention-days: 1
+
   native:
+    needs: packages
+    if: needs.packages.outputs.reuse != 'true'
     strategy:
       matrix:
         os: [macos-15, windows-2022]
@@ -43,7 +93,8 @@ jobs:
           retention-days: 1
 
   build:
-    needs: native
+    needs: [packages, native]
+    if: ${{ !cancelled() && needs.packages.result == 'success' && (needs.native.result == 'success' || needs.packages.outputs.reuse == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -77,14 +128,21 @@ jobs:
         with:
           pattern: native-*
           merge-multiple: true
-          path: apps/desktop/dist/downloads
+          path: native-output
       - name: 核验本机工具包并生成校验清单
-        working-directory: apps/desktop/dist/downloads
+        working-directory: native-output
         run: |
           for file in NoteSprout-Native-{macOS,Windows-x64}.zip; do
             unzip -tq "$file"
             sha256sum "$file" >> SHA256SUMS.txt
+            cp "$file" ../apps/desktop/dist/downloads/
           done
+          cp SHA256SUMS.txt ../apps/desktop/dist/downloads/
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.packages.outputs.hit != 'true'
+        with:
+          path: native-output
+          key: ${{ needs.packages.outputs.key }}
       - name: 核对站点、转谱工具和模型
         working-directory: apps/desktop/dist
         run: |
@@ -104,6 +162,7 @@ jobs:
 
   deploy:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

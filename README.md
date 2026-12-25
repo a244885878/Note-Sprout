@@ -80,7 +80,7 @@ pnpm dev
 
 分轨后的谱面、示范、跟谱练习和正式演奏共用逐音起止时间（`phrasing`）。跨小节的延音只按一次。人声谱的示范还会让持续音色跟随原唱的音高、响度和明暗曲线（`expression`）。自己弹对目标键时，持续音色跟随该音的滑音，松键和下一音仍由你控制。
 
-**可选的本机增强（试用）**　人声分轨完成后，在「本机增强」中下载 [macOS 工具](https://a244885878.github.io/Note-Sprout/downloads/NoteSprout-Native-macOS.zip) 或 [Windows x64 工具](https://a244885878.github.io/Note-Sprout/downloads/NoteSprout-Native-Windows-x64.zip)。点「下载任务」，用工具打开 .nsjob，再点网页的「导入结果」选择同目录里的 .nsresult。切换原谱和增强谱试听，选好后保存。当前版自动人声谱也可从「我的曲库」直接增强，另存副本，无需重复分轨。任务含人声数据，保留在本机。工具尚无发布者签名，系统阻止运行时可以继续使用普通导入。详见[下载与使用](native/下载与使用.md)。
+**可选的本机增强**　人声分轨完成后，在「本机增强」中下载 [macOS 工具](https://a244885878.github.io/Note-Sprout/downloads/NoteSprout-Native-macOS.zip) 或 [Windows x64 工具](https://a244885878.github.io/Note-Sprout/downloads/NoteSprout-Native-Windows-x64.zip)。点「下载任务」，用工具打开 .nsjob，再点网页的「导入结果」选择同目录里的 .nsresult。切换原谱和增强谱试听，选好后保存。当前版自动人声谱也可从「我的曲库」直接增强，另存副本，无需重复分轨。任务含人声数据，保留在本机。工具尚无发布者签名，系统阻止运行时可以继续使用普通导入。详见[下载与使用](native/下载与使用.md)。
 
 分轨仍由浏览器完成。本机工具会复核人声的音高，比较原唱和网页钢琴的实际强弱，调整主旋律的触键和部分衔接。伴奏、调性、音量设置和弹唱编配保持原样。工具不会更换网页钢琴音源，叠唱也可能判断不准。
 

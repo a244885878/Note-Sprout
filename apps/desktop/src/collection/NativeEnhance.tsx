@@ -127,7 +127,7 @@ export default function NativeEnhance({
           label: (
             <span className="native-heading">
               <SlidersOutlined aria-hidden="true" />
-              <strong>本机增强（试用）</strong>
+              <strong>本机增强</strong>
               <small>{hint}</small>
             </span>
           ),
@@ -156,7 +156,7 @@ export default function NativeEnhance({
                   </li>
                 )}
                 <li>
-                  <span>下载这首曲子的 .nsjob 任务，用本机工具打开。</span>
+                  <span>用工具打开下载的 .nsjob 任务，保留当前窗口。</span>
                   <Button
                     onClick={() => void run()}
                     disabled={blocked}
@@ -186,7 +186,7 @@ export default function NativeEnhance({
                 </li>
               </ol>
               <p className="native-privacy">
-                请保留此窗口。任务含音频数据，仅在本机处理，请勿分享。工具尚未签名，如系统阻止运行，可继续使用原谱。
+                仅调整人声主旋律，叠唱可能有误，保存前可对比试听。任务含人声，请勿分享。工具暂无发布者签名，如系统阻止运行，可继续使用原谱。
               </p>
               {busy && (
                 <Button type="link" onClick={cancel}>

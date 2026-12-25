@@ -1,7 +1,7 @@
 import { readExpression } from '../library/expression'
 import { readPhrasing, type Phrasing } from '../library/phrasing'
 import { maxAudioBytes, maxAudioSeconds } from '../transcribe/audio'
-import { recover } from '../transcribe/residual'
+import { recoverPcm } from '../transcribe/residual'
 import { analysisVersion } from '../transcribe/version'
 import type { Definition } from './definition'
 import { pianoLevels } from './pianoLevels'
@@ -55,24 +55,20 @@ export async function makeTask(
   signal: AbortSignal,
 ) {
   const { source, score, notes, curves } = await identify(data, original, signal)
-  const track = await recover(original, backing, signal, 22050)
+  const pcm = await recoverPcm(original, backing, signal)
   signal.throwIfAborted()
-  if (!track || notes.at(-1)![1] > Math.ceil(track.voice.length / 22.05))
+  if (!pcm || notes.at(-1)![1] > Math.ceil(pcm.byteLength / 2 / 22.05))
     throw new Error('人声与伴奏时长不一致，请继续使用原谱。')
-  const pcm = new DataView(new ArrayBuffer(track.voice.length * 2))
-  track.voice.forEach((sample, i) =>
-    pcm.setInt16(2 * i, Math.max(-32768, Math.min(32767, Math.round(sample * 32768))), true),
-  )
   const levels = await pianoLevels(notes, curves, signal)
   const header = [
     'NOTESPROUT-1',
     source,
     score,
-    [notes.length, track.voice.length].join(' '),
+    [notes.length, pcm.byteLength / 2].join(' '),
     ...notes.map((row, i) => [...row, levels[i]].join(' ')),
     '',
   ].join('\n')
-  return new Blob([header, pcm.buffer], { type: 'application/octet-stream' })
+  return new Blob([header, pcm], { type: 'application/octet-stream' })
 }
 
 const invalid = '增强结果不完整或超出调整范围，请重新处理任务。'

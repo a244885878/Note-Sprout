@@ -495,7 +495,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           <p>
             <Tag variant="filled">音频</Tag>
             <b>MP3、WAV、M4A、FLAC 等</b>
-            <span>最长 6 分钟，最大 64 MB。人声分轨后可选「本机增强（试用）」。</span>
+            <span>最长 6 分钟，最大 64 MB。人声分轨后可选「本机增强」。</span>
           </p>
         </div>
       )}

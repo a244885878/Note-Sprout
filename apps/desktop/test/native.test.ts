@@ -6,9 +6,12 @@ import { demoTrack, readPhrasing } from '../src/library/phrasing'
 import { analysisVersion } from '../src/transcribe/version'
 
 vi.mock('../src/transcribe/residual', () => ({
-  recover: async () => ({
-    voice: Float32Array.from({ length: 6615 }, (_, i) => (i === 0 ? 2 : -0.25)),
-  }),
+  recoverPcm: async () => {
+    const pcm = new DataView(new ArrayBuffer(6615 * 2))
+    pcm.setInt16(0, 32767, true)
+    pcm.setInt16(2, -8192, true)
+    return pcm.buffer
+  },
 }))
 vi.mock('../src/importer/pianoLevels', () => ({ pianoLevels: async () => [-1800, -2000] }))
 
