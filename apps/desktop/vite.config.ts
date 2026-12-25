@@ -1,30 +1,8 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { converter } from './converter.ts'
-
-// 只在本机开发和显式的个人构建中读取指定曲谱。不要向浏览器开放整个私人目录。
-function readScores() {
-  const directory = new URL('../../local-resources/scores/', import.meta.url)
-  try {
-    return readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && /^[a-zA-Z0-9_-]+\.notes\.json$/.test(entry.name))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(({ name }) => {
-        try {
-          const file = new URL(name, directory)
-          if (statSync(file).size > 256 * 1024) return null
-          return JSON.parse(readFileSync(file, 'utf8'))
-        } catch {
-          return null
-        }
-      })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
-}
+import { readScores } from './personalScores.ts'
 
 export default defineConfig(({ command, mode }) => ({
   define: {

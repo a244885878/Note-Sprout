@@ -151,6 +151,7 @@ export function entryPrompt(song: Song) {
 
 // 不同谱版共用旋律的落字位置。歌词字数和音符数不一致时，按当前句分配。
 export function lyricTimeline(song: Song, raw: string, melody = song.solo) {
+  if (!raw && song.syncedLyrics) raw = song.syncedLyrics
   const { eighth, totalSlots, measures, notes } = melody
   const partial = !raw && embedded(song)
   const lines: Line[] = raw

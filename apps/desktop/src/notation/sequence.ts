@@ -1,5 +1,11 @@
 // 两种乐谱先统一到四分音符拍数，再通过全曲速度表换算成秒。
-export type BeatNote = { midi: number; start: number; end: number; velocity?: number }
+export type BeatNote = {
+  midi: number
+  start: number
+  end: number
+  velocity?: number
+  tab?: { section: string; fingering: string } | '+'
+}
 export type Track = { name: string; notes: BeatNote[] }
 export type Sequence = {
   tracks: Track[]

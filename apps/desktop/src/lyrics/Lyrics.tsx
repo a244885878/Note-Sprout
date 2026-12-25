@@ -43,6 +43,7 @@ export default function Lyrics({
   const gap = hasLyrics && cue ? lyricGap(cues, cue) : undefined
   const paused = (session.mode === 'demo' || session.mode === 'perform') && session.paused
   const words = cue?.words ?? []
+  const fingering = score.picking?.get(index)?.fingering
   const section = sectionLabel(timing, score.notes[index]!.measure)
   const preview = !playing || (session.mode === 'perform' && session.countIn > 0)
   const prompt = useMemo(
@@ -53,17 +54,23 @@ export default function Lyrics({
   const entry = useSyncExternalStore(clock.subscribe, readPrompt, readPrompt)
   return (
     <div className="lyrics">
-      <span>
-        {raw && raw === song.practiceText
-          ? '原创练唱词'
-          : row?.aligned
-            ? '歌词 · 已对齐'
-            : song.backing && raw && !/\[\d+:/.test(raw)
-              ? '歌词 · 估算'
-              : '歌词'}
+      <span className={fingering && words.length ? 'string-hint' : undefined}>
+        {fingering
+          ? words.length
+            ? fingering.replaceAll('、', '\n')
+            : '吉他指法'
+          : raw && raw === song.practiceText
+            ? '原创练唱词'
+            : row?.aligned
+              ? '歌词 · 已对齐'
+              : song.backing && raw && !/\[\d+:/.test(raw)
+                ? '歌词 · 估算'
+                : '歌词'}
       </span>
       <p aria-label={words.length ? words.join('') : undefined}>
-        {entry ? (
+        {fingering && !words.length ? (
+          <span>{fingering}</span>
+        ) : entry ? (
           <span className="sing">{entry}</span>
         ) : gap ? (
           <span className="lyric-gap">

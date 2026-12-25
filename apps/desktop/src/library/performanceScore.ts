@@ -1,13 +1,18 @@
 import { planOctaves } from '@notesprout/music-theory'
+import type { DemoEvent } from './phrasing'
 import { scoreNote, slotsPerBar, type ScoreData } from './score'
 
 // 只投影到演奏室，转谱工具和存储仍使用可编辑的八分格。start、duration 以八分音符为
 // 单位但不取整，现有的翻页、选点、预备拍、跟练伴奏都能沿用同一时钟。
 export function performanceScore(score: ScoreData): ScoreData {
   if (!score.demo?.length || score.precise) return score
-  const { demo, eighth, totalSlots } = score
+  return { ...score, ...projectNotes(score.demo, score.eighth, score.measures.length) }
+}
+
+export function projectNotes(demo: DemoEvent[], eighth: number, bars: number) {
+  const totalSlots = bars * slotsPerBar
   const notes: ScoreData['notes'] = []
-  const measures = score.measures.map(() => [] as ScoreData['notes'])
+  const measures = Array.from({ length: bars }, () => [] as ScoreData['notes'])
   const octaves = planOctaves([demo.map((note) => note.midi)])
   const snap = (seconds: number) => {
     const slots = seconds / eighth
@@ -50,16 +55,16 @@ export function performanceScore(score: ScoreData): ScoreData {
     return head
   })
   return {
-    ...score,
+    totalSlots,
     precise: true,
     notes,
     measures,
     slotIndex,
-    pageFor(index, perPage) {
+    pageFor(index: number, perPage: number) {
       const page = Math.floor(notes[index]!.measure / perPage)
       return { page, first: page * perPage, total: Math.ceil(measures.length / perPage) }
     },
-    nextNote(index) {
+    nextNote(index: number) {
       while (notes[++index]?.rest || notes[index]?.tied) continue
       return notes[index]
     },

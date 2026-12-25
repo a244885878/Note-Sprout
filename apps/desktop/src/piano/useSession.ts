@@ -64,6 +64,8 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
       const lift = score.pianoPedal?.[target.index]
       return {
         velocity: target.velocity,
+        strings: score.picking?.get(target.index)?.strings,
+        at,
         expression: note?.expression,
         guide: lift
           ? { seconds: target.seconds, lift }

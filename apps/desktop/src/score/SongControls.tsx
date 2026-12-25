@@ -26,6 +26,13 @@ const actions = [
 ] as const
 const tempoNames = { 0.5: '半速', 0.75: '慢速', 1: '原速', 1.25: '加速' }
 
+function scoreLabel(song: Selection['song']) {
+  if (song.preset === 'fingerstyle') return '吉他指弹'
+  if (song.draft) return '简化练习谱'
+  if (song.solo.instrumental) return song.backing ? '主奏分轨' : '器乐谱'
+  return song.backing ? '人声分轨' : 'C 大调'
+}
+
 export interface Controls {
   immersion?: ReturnType<typeof useImmersion>
   unavailable?: boolean
@@ -108,17 +115,7 @@ export default function SongControls({
       <div className="song">
         <SongPicker song={song} choose={choose} manage={controls.openLibrary} />
         <div className="metadata">
-          <span>
-            {song.draft
-              ? '简化练习谱'
-              : song.solo.instrumental
-                ? song.backing
-                  ? '主奏分轨'
-                  : '器乐谱'
-                : song.backing
-                  ? '人声分轨'
-                  : 'C 大调'}
-          </span>
+          <span>{scoreLabel(song)}</span>
           <span>4/4 拍</span>
           <span className="bpm">
             <svg viewBox="0 0 24 24" width="16" height="19" fill="currentColor" aria-hidden="true">

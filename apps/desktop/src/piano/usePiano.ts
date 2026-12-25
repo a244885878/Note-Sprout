@@ -17,10 +17,11 @@ type Voice = { midi: number; release: () => void }
 export function usePiano() {
   const synth = useRef<ReturnType<typeof createSynth> | null>(null)
   const playing = useRef(new Map<string, Voice>())
+  const ringing = useRef(new Map<number, () => void>())
   const [song, setSong] = useState(sprout)
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
   const [volume, setVolume] = useState(65)
-  const bandEnabled = arrangement === 'solo'
+  const bandEnabled = !!song.vocal && arrangement === 'solo'
   const output = performanceVolume(volume, !!song.backing && bandEnabled)
   const backing = useBacking(song, output)
   const melody = backing.restored?.solo ?? song.solo
@@ -80,6 +81,8 @@ export function usePiano() {
   const releaseKeys = useCallback(() => {
     playing.current.forEach((voice) => voice.release())
     playing.current.clear()
+    ringing.current.forEach((stop) => stop())
+    ringing.current.clear()
     synth.current?.releasePedal()
     setKeys([])
   }, [])
@@ -100,7 +103,10 @@ export function usePiano() {
         : undefined
     stopAll()
     clock.publish(0)
-    instrument.select(next.localId && next.localId + '.' + version)
+    instrument.select(
+      next.localId && next.localId + '.' + version,
+      next.preset === 'fingerstyle' ? 'acoustic' : undefined,
+    )
     setSong(next)
     setArrangement(version)
   }
@@ -167,6 +173,8 @@ export function usePiano() {
         const audio = enable()
         if (audio) {
           const target = press(source, midi)
+          ringing.current.get(midi)?.()
+          ringing.current.delete(midi)
           const release = audio.playKey(
             midi,
             autoDynamics ? target?.velocity : undefined,
@@ -176,6 +184,15 @@ export function usePiano() {
             autoDynamics ? target?.guide : undefined,
           )
           playing.current.set(source, { midi, release })
+          // 松开主音时允许同拨的低音、琶音按谱自然收尾。重拨、暂停或切歌时收弦。
+          if (target?.strings?.length) {
+            const now = audio.context.currentTime
+            for (const n of target.strings) {
+              ringing.current.get(n.midi)?.()
+              const start = now + Math.max(0, n.start - target.at) / speed
+              ringing.current.set(n.midi, audio.play(n.midi, start, n.seconds / speed, n.velocity))
+            }
+          }
         }
       }
       setKeys(Array.from(playing.current.values(), (voice) => voice.midi))

@@ -12,6 +12,10 @@
   font-size: 0.86rem;
   color: var(--muted);
 }
+.lyrics .string-hint {
+  white-space: pre-line;
+  line-height: 1.3;
+}
 .lyrics p {
   text-align: center;
   text-wrap: balance;

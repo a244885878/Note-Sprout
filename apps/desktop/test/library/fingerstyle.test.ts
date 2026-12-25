@@ -1,0 +1,173 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import { readScores } from '../../personalScores'
+import { canRemove, restoreEntries } from '../../src/collection/context'
+import { catalog, matches, sprout } from '../../src/library/catalog'
+import { fingerstyleScore } from '../../src/library/fingerstyle'
+import { performanceScore } from '../../src/library/performanceScore'
+import { embeddedText, savedText } from '../../src/lyrics/source'
+import { cueAt, lyricTimeline } from '../../src/lyrics/timeline'
+import { playNote, position } from '../../src/piano/session'
+
+// 只使用临时目录和测试音，不连接私人曲库。
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'notesprout-scores-'))
+  return {
+    write: (name: string, data: string | Uint8Array) => writeFileSync(join(dir, name), data),
+    load: () => catalog(readScores(dir)),
+    clear: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test('有有效文件才加入本机默认曲目。损坏、重复和无关文件不影响普通曲谱', ({ onTestFinished }) => {
+  const files = fixture()
+  onTestFinished(files.clear)
+  files.write('other.mid', '无关文件')
+  expect(files.load()).toEqual({ songs: [sprout], invalid: 0 })
+  const sheet = {
+    title: '测试',
+    author: '音芽',
+    bpm: 120,
+    sections: [{ name: '前奏', bars: ['C 1-------'] }],
+  }
+  files.write('a.notes.json', JSON.stringify(sheet))
+  files.write('qingtian.mid', '截断')
+  expect(files.load().songs.map((s) => s.title)).toEqual([sprout.title, sheet.title])
+  expect(files.load().invalid).toBe(1)
+  files.write('晴天.notes.json', JSON.stringify(sheet))
+  const { songs, invalid } = files.load()
+  expect(invalid).toBe(1)
+  expect(songs).toHaveLength(3)
+  const song = songs[1]!
+  expect(song).toMatchObject({
+    source: 'personal',
+    title: '晴天',
+    author: '周杰伦',
+    preset: 'fingerstyle',
+    solo: { instrumental: true },
+  })
+  expect(song.harmony?.[0]?.section).toBe('前奏')
+  expect(song.vocal).toBeUndefined()
+  expect(song.backing).toBeUndefined()
+  expect(songs[2]?.vocal).toBeDefined()
+  expect(matches(song, 'Qing Tian')).toBe(true)
+  const row = { id: 'test', revision: 0, raw: '', song }
+  expect(canRemove(row)).toBe(false)
+  expect(
+    restoreEntries([row], [{ id: row.id, revision: 1, raw: '', deleted: true }]).rows,
+  ).toHaveLength(1)
+  files.write('qingtian.notes.json', JSON.stringify(sheet))
+  expect(files.load().invalid).toBe(2)
+  expect(catalog([{ ...sheet, title: '晴天' }]).songs[1]?.preset).toBeUndefined()
+})
+
+test('本机 MIDI 指弹谱按源文件保留同时起音和不同的松弦时间', ({ onTestFinished }) => {
+  const files = fixture()
+  onTestFinished(files.clear)
+  // 复用 notation.test.ts 的同拍双音 MIDI 事件。
+  const marker = (kind: number, name: string) => {
+    const data = new TextEncoder().encode(name)
+    return [0, 255, kind, data.length, ...data]
+  }
+  const events = [
+    ...marker(6, '前奏'),
+    ...marker(7, 'TAB 双音'),
+    ...[0, 144, 60, 90, 0, 64, 85, 96, 64, 0, 129, 64, 60, 0, 0, 255, 47, 0],
+  ]
+  files.write(
+    'qingtian.mid',
+    Uint8Array.from([
+      77,
+      84,
+      104,
+      100,
+      0,
+      0,
+      0,
+      6,
+      0,
+      0,
+      0,
+      1,
+      0,
+      96,
+      77,
+      84,
+      114,
+      107,
+      0,
+      0,
+      0,
+      events.length,
+      ...events,
+    ]),
+  )
+  const lyrics = '[00:00.000]甲<00:00.250>乙'
+  files.write('qingtian.lrc', lyrics)
+  const song = files.load().songs[1]!
+  const { solo } = song
+  expect(embeddedText(song)).toBe(lyrics)
+  expect(savedText(song, lyrics)).toBe('')
+  expect(cueAt(lyricTimeline(song, ''), 0.25)).toMatchObject({ active: 1, words: ['甲', '乙'] })
+  expect(cueAt(lyricTimeline(song, '[00:00.000]改'), 0.25)?.words).toEqual(['改'])
+  files.write('qingtian.lrc', '[99:00.00]越界')
+  expect(embeddedText(files.load().songs[1]!)).toBe('')
+  expect(solo.demo).toEqual([
+    { midi: 64, start: 0, seconds: 0.5, velocity: 85 },
+    { midi: 60, start: 0, seconds: 1.5, velocity: 90 },
+  ])
+  expect(solo.notes.filter((n) => !n.rest).map((n) => n.key.midi)).toEqual([64])
+  expect(solo.picking?.get(0)).toEqual({
+    section: '前奏',
+    fingering: '双音',
+    strings: [solo.demo![1]],
+  })
+  expect(solo.picking?.size).toBe(1)
+  expect(performanceScore(solo)).toBe(solo)
+})
+
+test('标有琶音的额外弦归入同一次按键，休止和跨小节延音不挤占指法提示', () => {
+  const tab = { section: '测试', fingering: '琶音' }
+  const note = { midi: 60, start: 3, end: 5, tab }
+  const score = fingerstyleScore({
+    tracks: [
+      {
+        name: '',
+        notes: [
+          note,
+          { ...note, midi: 64, start: 3.05, tab: '+' },
+          { ...note, start: 5, end: 6 },
+          { ...note, start: 5.05, end: 6 },
+        ],
+      },
+    ],
+    tempos: [],
+  })
+  expect(score.demo).toHaveLength(4)
+  expect(score.notes[0]?.rest).toBe(true)
+  expect(score.picking?.get(1)?.strings).toEqual([score.demo![1]])
+  expect(score.notes[2]?.tied).toBe(true)
+  expect([...score.picking!.keys()]).toEqual([1, 3, 4])
+})
+
+test('仅衔接前奏和主旋律，保留密集起音、休止和跨线延长。跟练不重复按延音', () => {
+  const note = { midi: 60, start: 0, end: 1 }
+  const tracks = [
+    { name: 'Guitar', notes: [note, { ...note, start: 0.125 }, { ...note, start: 2, end: 3 }] },
+    { name: 'Melody', notes: [{ ...note, start: 2, end: 5, velocity: 99 }] },
+    { name: 'Bass', notes: [{ ...note, midi: 36 }] },
+  ]
+  const score = fingerstyleScore({ tracks, tempos: [] })
+  expect(score.demo?.map((n) => n.start)).toEqual([0, 0.0625, 1])
+  expect(score.demo?.[0]?.seconds).toBe(0.5)
+  expect(score.notes[0]?.seconds).toBe(0.0625)
+  expect(position('demo', 0.063, 0, score)).toMatchObject({ index: 1 })
+  expect(score.notes[2]?.rest).toBe(true)
+  expect(score.notes[3]).toMatchObject({ velocity: 99, seconds: 1.5 })
+  expect(score.notes[4]?.tied).toBe(true)
+  const held = playNote({ mode: 'practice', index: 3 }, 'key', note.midi, score)
+  expect(playNote(held, 'key', undefined, score)).toMatchObject({ mode: 'complete' })
+  expect(() => fingerstyleScore({ tracks: tracks.slice(1), tempos: [] })).toThrow('单轨')
+})

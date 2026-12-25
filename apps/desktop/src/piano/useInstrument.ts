@@ -8,13 +8,14 @@ import { applyRange, fits, transpose } from './fingering'
 
 const clamp = (n: number) => Math.max(minOctave, Math.min(maxOctave, n))
 
-// 音区跟随曲目和声部。乐器只在本次演奏室里由用户选择，不随切歌或旧谱恢复而改变。
+// 普通曲目共用本次演奏室的音色。指定乐器的预设单独保存本次选曲期间的手动调整。
 export function useInstrument(raw: ScoreData, id: string | undefined, chords: boolean) {
   const recommendation = useMemo(
     () => (id ? recommendScore(raw, chords) : undefined),
     [raw, chords, id],
   )
   const [tone, setTone] = useState<Tone>('piano')
+  const [presetTone, setPresetTone] = useState<Tone>()
   const [defaults, setDefaults] = useState<RangeChoice>({ octave: 0 })
   const [manual, setManual] = useState<RangeChoice>()
   const choice = manual ?? recommendation ?? defaults
@@ -49,10 +50,13 @@ export function useInstrument(raw: ScoreData, id: string | undefined, chords: bo
     bounds,
     register,
     octave,
-    tone,
+    tone: presetTone ?? tone,
     shift,
-    select: (nextId?: string) => setManual(nextId ? readChoice(nextId) : undefined),
-    setTone,
+    select(nextId?: string, preferredTone?: Tone) {
+      setManual(nextId ? readChoice(nextId) : undefined)
+      setPresetTone(preferredTone)
+    },
+    setTone: presetTone ? setPresetTone : setTone,
     applyRecommendation() {
       if (!recommendation) return
       setTone(recommendation.tone)

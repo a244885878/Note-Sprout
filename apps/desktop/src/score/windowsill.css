@@ -322,7 +322,7 @@ main:has(.keyboard[data-split='true']) .sheet {
 }
 @media (max-width: 470px) {
   .actions .ant-btn .anticon:not(.anticon-loading),
-  .song .song-author {
+  .song .song-author:not([data-preset]) {
     display: none;
   }
   /* 窄屏用文字左侧的留白显示加载图标，切歌时保持标签原位。 */

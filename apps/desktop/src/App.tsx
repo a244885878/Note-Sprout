@@ -119,7 +119,7 @@ export default function App() {
                   onChange={piano.setAutoDynamics}
                 />
               </div>
-              {piano.selection.song.harmony && (
+              {piano.selection.song.vocal && (
                 <div className="band-switch">
                   <label htmlFor="band">乐队伴奏</label>
                   <BandHelp

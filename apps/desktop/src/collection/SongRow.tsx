@@ -151,6 +151,7 @@ export default function SongRow({
               </Tag>
             </span>
             <small>
+              {song.preset && '原作者 '}
               {song.author || '作者未知'} · {song.format ?? (original ? '自己作曲' : '本地谱')}{' '}
               {song.draft ? '· 简化谱' : ''}
             </small>

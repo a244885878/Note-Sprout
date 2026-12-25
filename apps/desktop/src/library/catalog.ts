@@ -1,9 +1,11 @@
 import { original } from '../piano/demo'
 import { arrange, type Harmony } from './arrangement'
+import { fingerstyleSong } from './fingerstyle'
 import type { ScoreData } from './score'
 
 export interface Song {
   localId?: string
+  preset?: 'fingerstyle'
   backing?: boolean
   legacyVoice?: boolean
   legacyInstrumental?: boolean
@@ -18,6 +20,7 @@ export interface Song {
   vocal?: ScoreData
   harmony?: Harmony[]
   lyricPage?: string
+  syncedLyrics?: string
   practiceText?: string
   phraseSizes?: number[]
 }
@@ -36,7 +39,7 @@ export function catalog(data: unknown) {
   if (Array.isArray(data)) {
     for (const item of data) {
       try {
-        const song = arrange(item)
+        const song = item?.fingerstyle ? fingerstyleSong(item) : arrange(item)
         if (songs.some((s) => s.title === song.title)) throw new Error('重名曲谱')
         songs.push(song)
       } catch {

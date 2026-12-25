@@ -52,6 +52,8 @@ export function readMidi(input: ArrayBuffer): Sequence {
     let ticks = 0,
       running = 0,
       name = ''
+    let section = ''
+    let cue: { tick: number; tab: NonNullable<BeatNote['tab']> } | undefined
     const channels = new Map<number, BeatNote[]>()
     const active = new Map<number, BeatNote>()
     while (cursor < limit) {
@@ -72,13 +74,24 @@ export function readMidi(input: ArrayBuffer): Sequence {
           if (length !== 3) invalid()
           const micros = bytes[pos]! * 65536 + view.getUint16(pos + 1)
           if (!micros) invalid()
-          sequence.tempos.push({ beat, bpm: 60000000 / micros })
+          // 整数 BPM 存成整微秒后有舍入误差，避免小节首音提前落入上一小节。
+          const bpm = 60000000 / micros
+          const rounded = Math.round(bpm)
+          sequence.tempos.push({
+            beat,
+            bpm: Math.round(60000000 / rounded) === micros ? rounded : bpm,
+          })
         }
-        if (kind === 3 || kind === 1) {
+        if (kind === 3 || kind === 1 || kind === 6 || kind === 7) {
           const text = decoder.decode(bytes.subarray(pos, pos + Math.min(length, 200))).trim()
           if (kind === 3) name = text
           if (kind === 1 && text.startsWith('@T') && !sequence.title)
             sequence.title = text.slice(2).trim()
+          if (kind === 6) section = text
+          // 同一拍点的指法提示。TAB+ 标记同一次琶音里稍后响起的弦。
+          if (kind === 7 && text.startsWith('TAB '))
+            cue = { tick: ticks, tab: { section, fingering: text.slice(4).trim() } }
+          if (kind === 7 && text === 'TAB+') cue = { tick: ticks, tab: '+' }
         }
         continue
       }
@@ -101,7 +114,8 @@ export function readMidi(input: ArrayBuffer): Sequence {
         active.delete(key)
       }
       if (kind === 9 && velocity) {
-        const note = { midi, velocity, start: beat, end: beat }
+        const note: BeatNote = { midi, velocity, start: beat, end: beat }
+        if (cue?.tick === ticks) note.tab = cue.tab
         active.set(key, note)
         if (!channels.has(channel)) channels.set(channel, [])
         channels.get(channel)!.push(note)

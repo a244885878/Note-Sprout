@@ -67,6 +67,7 @@ export default function MusicStand({
   const label = paused
     ? '已暂停'
     : bar?.section ||
+      score.picking?.get(index)?.section ||
       {
         idle: current === undefined ? '全曲' : '已选起点',
         practice: '练习中',

@@ -204,7 +204,11 @@ export default function SongPicker({
           </Button>
         </Popover>
       </Typography.Title>
-      {author && <span className="song-author">{author}</span>}
+      {author && (
+        <span className="song-author" data-preset={song.preset}>
+          {author}
+        </span>
+      )}
       {song.source === 'original' ? (
         <Tooltip title="音芽原创 · 自己作曲" trigger={['hover', 'click']}>
           <span className="seal">

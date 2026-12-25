@@ -43,6 +43,14 @@ test('跨轨换速时音长包含两段节拍，主旋律优先于鼓点和伴�
   expect(result.notes).toEqual([{ midi: 47, start: 0, end: 1.5, velocity: 72 }])
 })
 
+test('整微秒的速度舍入不会把第二小节首音挪到第一小节', async () => {
+  const micros = Math.round(60000000 / 69)
+  const tempo = [0, 255, 81, 3, micros >> 16, (micros >> 8) & 255, micros & 255]
+  const single = [131, 0, 144, 60, 90, 96, 60, 0]
+  const score = await readNotation(midi([[...tempo, ...single, ...end]]))
+  expect(score.notes[0]?.start).toBe(240 / 69)
+})
+
 test('KAR 提取曲名和非鼓声道，不读取歌词事件', async () => {
   const title = [0, 255, 1, 5, ...new TextEncoder().encode('@TABC')]
   const lyric = [0, 255, 5, 2, 97, 98]

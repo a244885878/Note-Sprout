@@ -1,4 +1,4 @@
-import { demoTrack, type Phrasing } from './phrasing'
+import { demoTrack, type DemoEvent, type Phrasing } from './phrasing'
 import { keyboardMap, pianoKeys, planOctaves } from '@notesprout/music-theory'
 
 export type Bar = readonly [readonly (number | null)[], readonly number[]]
@@ -111,6 +111,7 @@ export function compileScore(
 }
 
 export type ScoreData = ReturnType<typeof compileScore> & {
+  picking?: Map<number, { section: string; fingering: string; strings: DemoEvent[] }>
   preferredOctave?: number
   precise?: boolean
   instrumental?: boolean

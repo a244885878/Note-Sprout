@@ -9,7 +9,7 @@ import type { Saved } from './cache'
 export interface Entry extends Saved {
   song: Song
 }
-export const canRemove = (row: Entry) => row.song.source === 'personal'
+export const canRemove = (row: Entry) => row.song.source === 'personal' && !row.song.preset
 export const hasWords = (row: Entry) => !!row.raw || embedded(row.song)
 export function removalNote(row: Entry) {
   if (!row.data) {
