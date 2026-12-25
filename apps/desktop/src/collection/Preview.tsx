@@ -8,7 +8,7 @@ import { PreviewSettings } from './context'
 import type { Song } from '../library/catalog'
 
 // 预听至多十二秒，离开表单或重新选曲时停止并释放资源。
-export default function Preview({ song, reference = song }: { song: Song; reference?: Song }) {
+export default function Preview({ song }: { song: Song }) {
   const { volume, tone } = useContext(PreviewSettings)
   const playing = useRef<AudioContext | null>(null)
   const [active, setActive] = useState(false)
@@ -45,9 +45,7 @@ export default function Preview({ song, reference = song }: { song: Song; refere
         notes
           .filter((n) => !n.rest)
           .map((n) => ({ ...n, midi: n.key.midi + 12 * register, start: n.start * eighth }))
-      // 对比增强结果时锚定原谱的同一句，避免触键调整让试听从另一处开始。
-      const original = reference.solo.demo
-      const offset = (original && leadSection(original)[0]?.start) ?? track[0]?.start ?? 0
+      const offset = (demo && leadSection(demo)[0]?.start) ?? track[0]?.start ?? 0
       for (const [index, note] of track.entries()) {
         const start = note.start - offset
         if (start < 0) continue

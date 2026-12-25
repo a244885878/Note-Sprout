@@ -61,18 +61,25 @@ async function standalone(local: boolean) {
     return Buffer.from(asset.source).toString('utf8')
   })
   const code = script.code
-  return read('index.html')
-    .replace('data-local="false"', 'data-local="' + local + '"')
-    .replace(
-      '/* css */',
-      () =>
-        embeddedFonts() +
-        styles.join('\n') +
-        read('style.css').replace('WINDOWSILL', () =>
-          readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
-        ),
-    )
-    .replace('/* js */', () => code.replace(/<\/script/gi, '<\\/script'))
+  return (
+    read('index.html')
+      // 工具链许可中含有以 */ 结尾的路径模式，不能放进 CSS 注释。
+      .replace('</head>', () => {
+        const notice = readFileSync(join(root, 'apps/desktop/public/Enhance-LICENSE.txt'), 'utf8')
+        return `<script type="text/plain" id="enhance-license">${notice.replace(/<\/script/gi, '<\\/script')}</script>\n</head>`
+      })
+      .replace('data-local="false"', 'data-local="' + local + '"')
+      .replace(
+        '/* css */',
+        () =>
+          embeddedFonts() +
+          styles.join('\n') +
+          read('style.css').replace('WINDOWSILL', () =>
+            readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
+          ),
+      )
+      .replace('/* js */', () => code.replace(/<\/script/gi, '<\\/script'))
+  )
 }
 
 export function converter(readScores: () => unknown[], local: boolean): Plugin {

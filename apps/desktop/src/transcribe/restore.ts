@@ -1,21 +1,32 @@
 import { analysisVersion } from './version'
 import { originalFile } from '../collection/cache'
+import type { Definition } from '../importer/definition'
+import { canEnhance, enhanceHere } from '../importer/native'
 import type { Song } from '../library/catalog'
 import { arrange } from '../library/arrangement'
+import { demoTrack } from '../library/phrasing'
 import { recover } from './residual'
 import { maxAudioBytes } from './audio'
 import VocalWorker from './vocal.worker?worker&inline'
 
 type VocalTake = { sheet: ReturnType<typeof import('./vocalScore').vocalScore> }
 export type Recovered = Pick<Song, 'solo' | 'vocal' | 'harmony'>
+type ReviewSource = { data: Extract<Definition, { format: 'JSON' }>; score: Recovered }
 
 const restored = new WeakMap<Song, Recovered>()
+const sources = new WeakMap<Song, ReviewSource>()
 
-export async function restoreScore(song: Song, backing: Blob, signal: AbortSignal) {
-  const hit = restored.get(song)
-  if (hit) return hit
-  const file = song.localId && (await originalFile(song.localId))
-  if (!file || file.size > maxAudioBytes || signal.aborted) return
+// 只关联从曲库读回的自动谱。新导入时若增强失败，不在随后的选用中马上重试。
+export function rememberVocal(song: Song, data: Definition) {
+  if (song.backing && !song.preset && !song.solo.instrumental && canEnhance(data))
+    sources.set(song, { data, score: song })
+}
+
+export function needsVoiceReview(song: Song) {
+  return !!song.legacyVoice || sources.has(song) || restored.has(song)
+}
+
+async function rebuildVoice(song: Song, file: Blob, backing: Blob, signal: AbortSignal) {
   const recovered = await recover(file, backing, signal)
   if (!recovered || signal.aborted) return
   const { voice, band } = recovered
@@ -49,13 +60,45 @@ export async function restoreScore(song: Song, backing: Blob, signal: AbortSigna
     )
   })
   if (!take || signal.aborted || take.sheet.vocalAnalysis !== analysisVersion) return
-  const { solo, vocal, harmony } = arrange({
-    ...take.sheet,
-    title: song.title,
-    author: song.author,
-  })
+  const { title, author } = song
+  const data = { format: 'JSON' as const, backing: true, sheet: take.sheet, title, author }
+  const { solo, vocal, harmony } = arrange({ ...data.sheet, title, author })
   if (solo.totalSlots !== song.solo.totalSlots) return
+  return { data, score: { solo, vocal, harmony } }
+}
+
+export async function restoreScore(song: Song, backing: Blob, signal: AbortSignal) {
+  if (signal.aborted || !song.localId || !needsVoiceReview(song)) return
+  const hit = restored.get(song)
+  if (hit) return hit
+  const file = await originalFile(song.localId)
+  if (!file?.size || file.size > maxAudioBytes || signal.aborted) return
+  let source = sources.get(song)
+  if (!source && song.legacyVoice) source = await rebuildVoice(song, file, backing, signal)
+  if (signal.aborted) return
+  if (!source) return restored.get(song)
+  const { data } = source
+  const { solo, vocal, harmony } = source.score
   const score = { solo, vocal, harmony }
+  // 只缓存已还原的输入。复核失败时本次仍可演奏，切回时只重试复核。
+  if (canEnhance(data)) {
+    sources.set(song, source)
+    try {
+      const result = await enhanceHere(data, file, backing, signal)
+      if (signal.aborted) return
+      if (result.data.sheet.sections !== data.sheet.sections) {
+        const next = arrange({ ...result.data.sheet, title: song.title, author: song.author })
+        if (next.solo.totalSlots !== solo.totalSlots) return score
+        score.solo = next.solo
+      } else if (result.pitchChanges || result.touchChanges) {
+        const { phrasing, expression } = result.data.sheet
+        score.solo = { ...solo, phrasing, demo: demoTrack(phrasing, expression) }
+      }
+    } catch {
+      return signal.aborted ? undefined : score
+    }
+  }
   restored.set(song, score)
+  sources.delete(song)
   return score
 }

@@ -9,6 +9,7 @@ import {
   type Transcription,
 } from '../../../apps/desktop/src/importer/melody'
 import { readMusic } from '../../../apps/desktop/src/importer/read'
+import { reviewImport } from '../../../apps/desktop/src/importer/reviewImport'
 import { buildSong } from '../../../apps/desktop/src/importer/definition'
 import { readSequence } from '../../../apps/desktop/src/notation/read'
 import { toSeconds } from '../../../apps/desktop/src/notation/sequence'
@@ -95,7 +96,7 @@ export async function read(
   file: File,
   signal: AbortSignal,
   mode: ImportOptions['mode'],
-  progress: (value: number) => void,
+  progress: (value: number | 'review') => void,
 ): Promise<Input> {
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   const name =
@@ -113,7 +114,8 @@ export async function read(
         backing = blob
       },
     })
-    const draft = unpack(buildSong({ ...data, author: data.author || '作者未知' }))
+    const reviewed = await reviewImport(data, file, backing, signal, () => progress('review'))
+    const draft = unpack(reviewed.preview)
     draft.author = data.author
     return { draft, audio: true, backing }
   }

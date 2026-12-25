@@ -1,3 +1,4 @@
+import { reviewedSections } from '../transcribe/melodyGrid'
 import { readExpression } from '../library/expression'
 import { readPhrasing, type Phrasing } from '../library/phrasing'
 import { maxAudioBytes, maxAudioSeconds } from '../transcribe/audio'
@@ -43,9 +44,14 @@ async function identify(data: Definition, original: Blob, signal: AbortSignal) {
   const notes = readPhrasing(data.sheet.phrasing, maxAudioSeconds)!
   const source = await fileKey(original, signal)
   const score = await fileKey(new Blob([JSON.stringify(notes)]), signal)
+  return { data, source, score, notes }
+}
+
+// 网页内的复核只消费当前任务内存。跨文件交换时必须核对两个摘要。
+function requireIdentity({ source, score }: Awaited<ReturnType<typeof identify>>) {
   if (!source || !score)
     throw new Error('当前页面无法核对文件，请用 HTTPS 打开音芽，或继续使用原谱。')
-  return { data, source, score, notes }
+  return { source, score }
 }
 
 async function prepare(data: Definition, original: Blob, backing: Blob, signal: AbortSignal) {
@@ -79,7 +85,7 @@ export async function makeTask(
   signal: AbortSignal,
 ) {
   const { originalScore, task } = await prepare(data, original, backing, signal)
-  const { source, score } = originalScore
+  const { source, score } = requireIdentity(originalScore)
   const { notes, levels, pcm } = task
   const header = [
     'NOTESPROUT-1',
@@ -136,7 +142,8 @@ export async function applyResult(
   }
   if (result?.version !== 1) throw new Error('结果版本不匹配，请使用页面提供的工具重新处理。')
   const originalScore = await identify(data, original, signal)
-  if (originalScore.source !== result.source || originalScore.score !== result.score)
+  const { source, score } = requireIdentity(originalScore)
+  if (source !== result.source || score !== result.score)
     throw new Error('这份结果与当前音频或原谱不匹配，请选择本次任务生成的结果。')
   return applyChanges(originalScore, result.notes, signal)
 }
@@ -177,9 +184,14 @@ async function applyChanges(
       cents: extend(curve.cents.map((c) => Math.max(-350, Math.min(350, c - offset)))),
     }
   })
+  const sections =
+    pitchChanges || touchChanges ? reviewedSections(data.sheet, phrasing) : data.sheet.sections
   const nativeKey = await fileKey(new Blob([JSON.stringify([source, score, phrasing])]), signal)
   return {
-    data: { ...data, sheet: { ...data.sheet, nativeVersion: 1, nativeKey, phrasing, expression } },
+    data: {
+      ...data,
+      sheet: { ...data.sheet, nativeVersion: 1, nativeKey, phrasing, expression, sections },
+    },
     pitchChanges,
     touchChanges,
   }

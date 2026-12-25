@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { originalFile } from '../../src/collection/cache'
+import { restoreEntries } from '../../src/collection/context'
+import { buildSong } from '../../src/importer/definition'
+import { runEnhancement } from '../../src/importer/runEnhancement'
+import { qingtian } from '../../src/library/qingtian'
+import * as grid from '../../src/transcribe/melodyGrid'
+import { recover, recoverPcm } from '../../src/transcribe/residual'
+import { needsVoiceReview, restoreScore } from '../../src/transcribe/restore'
+import { analysisVersion } from '../../src/transcribe/version'
+
+vi.mock('../../src/collection/cache', () => ({ originalFile: vi.fn() }))
+vi.mock('../../src/transcribe/residual', () => ({ recover: vi.fn(), recoverPcm: vi.fn() }))
+vi.mock('../../src/importer/pianoLevels', () => ({ pianoLevels: async () => [-2200] }))
+vi.mock('../../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
+vi.mock('../../src/transcribe/vocal.worker?worker&inline', () => ({
+  default: class {
+    onmessage?: (event: { data: unknown }) => void
+    postMessage() {
+      this.onmessage?.({ data: { sheet: automatic().sheet } })
+    }
+    terminate() {}
+  },
+}))
+
+const backing = new Blob(['模拟伴奏'])
+const original = new Blob(['模拟原音'])
+const signal = new AbortController().signal
+
+function automatic(changes: Record<string, unknown> = {}) {
+  return {
+    title: '音阶练习',
+    author: '测试',
+    format: 'JSON' as const,
+    backing: true,
+    sheet: {
+      bpm: 120,
+      sections: [{ name: '练习', bars: ['C 12345671', 'G 12345671'] }],
+      vocalAnalysis: analysisVersion,
+      phrasing: [[0, 200, 60, 75]],
+      expression: [null],
+      ...changes,
+    },
+  }
+}
+
+function saved(data = automatic()) {
+  const record = { id: 'scale', revision: 1, data, raw: '[00:00.00]练习' }
+  return restoreEntries([], [record]).rows[0]!
+}
+
+beforeEach(() => {
+  vi.stubGlobal('window', globalThis)
+  vi.stubGlobal('location', { href: 'https://localhost/' })
+  vi.mocked(originalFile).mockResolvedValue(original)
+  vi.mocked(recover).mockResolvedValue({ voice: new Float32Array(8), band: new Float32Array(8) })
+  vi.mocked(recoverPcm).mockResolvedValue(new ArrayBuffer(44100))
+  vi.mocked(runEnhancement).mockResolvedValue([[61, 70, 200]])
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.resetAllMocks()
+  vi.unstubAllGlobals()
+})
+
+test('载入曲库不读音频，首次选用当前自动谱只复核一次，不重新识别人声或改动原谱', async () => {
+  const { song, raw, data } = saved()
+  expect(song.legacyVoice).toBe(false)
+  expect(needsVoiceReview(song)).toBe(true)
+  expect(originalFile).not.toHaveBeenCalled()
+  const result = await restoreScore(song, backing, signal)
+  expect(result?.solo.phrasing).toEqual([[0, 200, 61, 70]])
+  expect(result?.solo.demo?.[0]?.midi).toBe(61)
+  expect(result?.solo.measures).toBe(song.solo.measures)
+  expect(result?.vocal).toBe(song.vocal)
+  expect(result?.harmony).toBe(song.harmony)
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(originalFile).toHaveBeenCalledExactlyOnceWith('scale')
+  expect(recoverPcm).toHaveBeenCalledExactlyOnceWith(original, backing, signal)
+  expect(recover).not.toHaveBeenCalled()
+  expect(song.solo.phrasing).toEqual([[0, 200, 60, 75]])
+  expect(data).toEqual(automatic())
+  expect(raw).toBe('[00:00.00]练习')
+})
+
+test('新导入回退谱、手工谱、已增强谱、器乐和指弹不再复核', async () => {
+  for (const song of [
+    buildSong(automatic(), 'fresh'),
+    saved(automatic({ title: '手工校对' })).song,
+    saved(automatic({ nativeVersion: 1 })).song,
+    saved(automatic({ instrumental: true })).song,
+    qingtian,
+  ]) {
+    expect(needsVoiceReview(song)).toBe(false)
+    expect(await restoreScore(song, backing, signal)).toBeUndefined()
+  }
+  expect(originalFile).not.toHaveBeenCalled()
+})
+
+test('旧谱复核失败时先用还原谱，下次只重试复核，成功后复用结果', async () => {
+  const { song } = saved(automatic({ vocalAnalysis: 'old', phrasing: [[0, 200, 48, 75]] }))
+  vi.mocked(runEnhancement).mockRejectedValueOnce(new Error('离线'))
+  expect(song.legacyVoice).toBe(true)
+  const fallback = await restoreScore(song, backing, signal)
+  expect(fallback?.solo.demo?.[0]?.midi).toBe(60)
+  const result = await restoreScore(song, backing, signal)
+  expect(result?.solo.demo?.[0]?.midi).toBe(61)
+  expect(result?.vocal).toBe(fallback?.vocal)
+  expect(result?.harmony).toBe(fallback?.harmony)
+  expect(song.solo.demo?.[0]?.midi).toBe(48)
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(recover).toHaveBeenCalledExactlyOnceWith(original, backing, signal)
+  expect(runEnhancement).toHaveBeenCalledTimes(2)
+})
+
+test('已有对象小节的自动谱同步更新主旋律谱面，弹唱、和弦和歌词保持原样', async () => {
+  const bar = {
+    symbol: 'C',
+    pitches: [60, null, null, null, null, null, null, null],
+    strengths: [75],
+  }
+  const { song, raw } = saved(automatic({ sections: [{ name: '练习', bars: [bar, bar] }] }))
+  const result = await restoreScore(song, backing, signal)
+  expect(result?.solo.notes[0]?.key.midi).toBe(61)
+  expect(result?.solo.notes[0]?.velocity).toBe(70)
+  expect(result?.solo.demo?.[0]?.midi).toBe(61)
+  expect(result?.solo.totalSlots).toBe(song.solo.totalSlots)
+  expect(result?.vocal).toBe(song.vocal)
+  expect(result?.harmony).toBe(song.harmony)
+  expect(song.solo.notes[0]?.key.midi).toBe(60)
+  expect(raw).toBe('[00:00.00]练习')
+})
+
+test('复核结果小节数不符时保留当前主线，重新选曲后可重试', async () => {
+  const { song } = saved()
+  vi.spyOn(grid, 'reviewedSections').mockReturnValueOnce([{ name: '短谱', bars: ['C 12345671'] }])
+  expect((await restoreScore(song, backing, signal))?.solo).toBe(song.solo)
+  expect((await restoreScore(song, backing, signal))?.solo.demo?.[0]?.midi).toBe(61)
+  expect(runEnhancement).toHaveBeenCalledTimes(2)
+})
+
+test('切歌取消后丢弃结果，回到原曲可再复核，其他条目的回退谱不串用', async () => {
+  const { song } = saved()
+  const request = new AbortController()
+  vi.mocked(runEnhancement).mockImplementationOnce(async () => {
+    request.abort()
+    return [[59, 66, 200]]
+  })
+  expect(await restoreScore(song, backing, request.signal)).toBeUndefined()
+  const other = saved().song
+  vi.mocked(runEnhancement).mockRejectedValueOnce(new Error('当前环境不支持'))
+  expect((await restoreScore(other, backing, signal))?.solo).toBe(other.solo)
+  expect((await restoreScore(song, backing, signal))?.solo.demo?.[0]?.midi).toBe(61)
+  expect((await restoreScore(other, backing, signal))?.solo.demo?.[0]?.midi).toBe(61)
+  expect(runEnhancement).toHaveBeenCalledTimes(4)
+})
+
+test('无原音时不发起复核，已有原音时无需改动的谱可直接复用', async () => {
+  const { song } = saved()
+  vi.mocked(originalFile).mockResolvedValueOnce(undefined)
+  expect(await restoreScore(song, backing, signal)).toBeUndefined()
+  expect(runEnhancement).not.toHaveBeenCalled()
+  vi.mocked(runEnhancement).mockResolvedValueOnce([[60, 75, 200]])
+  expect((await restoreScore(song, backing, signal))?.solo).toBe(song.solo)
+})

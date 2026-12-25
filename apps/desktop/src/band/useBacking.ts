@@ -1,4 +1,4 @@
-import { restoreScore, type Recovered } from '../transcribe/restore'
+import { needsVoiceReview, restoreScore, type Recovered } from '../transcribe/restore'
 import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
 import { originalFile } from '../collection/cache'
@@ -44,7 +44,7 @@ export function useBacking(song: Song, volume: number) {
       .then(async (blob) => {
         if (!active) return
         if (!blob) return failed()
-        if (song.legacyVoice) {
+        if (needsVoiceReview(song)) {
           // 旧库若未保留原音频，继续使用原谱，不写回或覆盖曲库。
           restored = await restoreScore(song, blob, abort.signal).catch(() => undefined)
           if (!active) return

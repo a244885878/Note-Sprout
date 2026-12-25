@@ -1,3 +1,4 @@
+import { melodyGrid } from './melodyGrid'
 import { backingLevel, dynamics, shapeGlides } from './dynamics'
 import { pianoAccents } from './pianoAccents'
 import { settleVowels } from './nuclei'
@@ -177,12 +178,10 @@ function scoreSections(
   const offset = patterns?.offset ?? 0
   const priorKey = tonalPrior(notes)
   const opening = patterns && !instrumental ? preludeBars(voice, notes, step) : 0
-  let prior: (typeof notes)[number] | undefined,
-    last: Chord = 'C',
-    head = 0
+  const grid = melodyGrid(notes, step)
+  let last: Chord = 'C'
   for (let i = 0; i < count; i++) {
-    const pitches: (number | null)[] = [],
-      strengths: number[] = []
+    const { pitches, strengths } = grid(i)
     const strum = patterns?.lines[i]?.strum
     const chorus = patterns?.lines[i]?.chorus ?? false
     // 先找整小节的和弦。尾部低音消失时让和声自然延续，避免将吉他残响
@@ -218,27 +217,6 @@ function scoreSections(
     last = instrumental
       ? right
       : resolveInversion(left, right, harmony, (downbeat + 4) * step, (downbeat + 8) * step)
-    for (let j = 0; j < 8; j++) {
-      const time = (i * 8 + j) * step
-      while (head < notes.length && notes[head]!.end <= time) head++
-      let winner: (typeof notes)[number] | undefined,
-        best = Math.min(0.047, step * 0.2)
-      for (let k = head; k < notes.length && notes[k]!.start < time + step; k++) {
-        const note = notes[k]!
-        const overlap = Math.min(time + step, note.end) - Math.max(time, note.start)
-        if (overlap > best) {
-          best = overlap
-          winner = note
-        }
-      }
-      if (j && winner === prior) {
-        pitches.push(null)
-        continue
-      }
-      pitches.push(winner?.midi ?? 0)
-      strengths.push(winner?.velocity ?? 1)
-      prior = winner
-    }
     roots.push(voicings[left][0])
     bars.push({
       pitches,

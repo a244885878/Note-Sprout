@@ -2,6 +2,7 @@ import { LeftOutlined, RightOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Button, Flex, Segmented, Tooltip } from 'antd'
 import { useState } from 'react'
 import type { Session } from '@/piano/session'
+import { needsVoiceReview } from '../transcribe/restore'
 import SongControls, { ImmersiveActions, type Controls, type Selection } from './SongControls'
 import Guide from './Guide'
 import Lyrics from '../lyrics/Lyrics'
@@ -55,7 +56,7 @@ export default function MusicStand({
   const current = complete ? undefined : session.index
   const playing = !complete && session.mode !== 'idle'
   // 旧谱重算后音符数量和顺序都可能改变，加载提示出现前也不能保存旧索引。
-  const restoring = song.legacyVoice && controls.unavailable && !controls.backingError
+  const restoring = needsVoiceReview(song) && controls.unavailable && !controls.backingError
   const canBrowse = !playing && !restoring
   const perPage = compact ? 2 : 4
   const reviewing = complete && session.finished !== 'demo'

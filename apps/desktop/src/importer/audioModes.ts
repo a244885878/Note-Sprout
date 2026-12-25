@@ -17,7 +17,8 @@ export const audioTips: Record<AudioMode, string> = {
 export function audioTip(mode: AudioMode) {
   return audioTips[mode] + (mode === 'solo' ? '' : '首次分轨需加载约 190 MB。')
 }
-export function audioStage(progress: number) {
+export function audioStage(progress: number | 'review') {
+  if (progress === 'review') return '正在复核人声旋律与衔接'
   if (progress < 14) return '正在加载分轨模型'
   if (progress < 97) return '正在本机分离声部'
   if (progress < 98) return '正在识别音符与和弦'

@@ -53,7 +53,7 @@ export default function Converter() {
     try {
       const input = await read(file, token.signal, next, (value) => {
         if (token.signal.aborted) return
-        setPercent(value)
+        setPercent(value === 'review' ? 99 : value)
         setStatus(audioStage(value) + '…')
       })
       token.signal.throwIfAborted()

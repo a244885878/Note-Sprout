@@ -139,7 +139,7 @@ jobs:
         working-directory: apps/desktop/dist
         run: |
           for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
-            assets/Enhance-*.wasm assets/enhance.worker-*.js Enhance-LICENSE.txt \
+            assets/Enhance-*.wasm Enhance-LICENSE.txt \
             pitch/detect.mjs pitch/swift-f0-*.onnx pitch/basic-pitch-*.onnx \
             pitch/singing.mjs pitch/instrumental.mjs pitch/yamnet-v1-int8.onnx pitch/YAMNet-LICENSE.txt \
             pitch/LICENSE.txt pitch/Basic-Pitch-LICENSE.txt FluidR3-LICENSE.txt Folk-LICENSE.txt \

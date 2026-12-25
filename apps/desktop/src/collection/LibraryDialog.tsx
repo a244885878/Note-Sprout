@@ -11,7 +11,7 @@ import { matches, type Song } from '../library/catalog'
 import LyricEditor from '../lyrics/LyricEditor'
 import { useCollection, canRemove, hasWords, type Entry } from './context'
 import SongRow from './SongRow'
-import ImportForm, { type ImportSource } from './ImportForm'
+import ImportForm from './ImportForm'
 import './library.css'
 
 export type View = 'list' | 'add'
@@ -26,7 +26,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [open, setOpen] = useState(true)
   const [listeningId, setListeningId] = useState<string>()
   const [editing, setEditing] = useState<Entry>()
-  const [source, setSource] = useState<ImportSource>()
+  const [source, setSource] = useState<Entry>()
   const [view, setView] = useState(initial)
   const list = useRef<HTMLDivElement>(null)
   const addButton = useRef<ComponentRef<typeof Button>>(null)
@@ -34,7 +34,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
   const [filter, setFilter] = useState('全部')
   const [busy, setBusy] = useState(false)
   const adding = view === 'add'
-  const heading = !source ? '添加曲子' : source.action === 'enhance' ? '本机增强' : '重新识别'
+  const heading = source ? '重新识别' : '添加曲子'
   useLayoutEffect(() => {
     // 取消添加后原按钮随表单卸载，焦点留在弹窗内，Esc 才能继续关闭曲库。
     if (!adding && document.activeElement === document.body)
@@ -144,9 +144,9 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                   toggleOriginal={() =>
                     setListeningId((id) => (id === entry.id ? undefined : entry.id))
                   }
-                  openSource={(action) => {
+                  openSource={() => {
                     setListeningId(undefined)
-                    setSource({ ...entry, action })
+                    setSource(entry)
                     setView('add')
                   }}
                   edit={() => {

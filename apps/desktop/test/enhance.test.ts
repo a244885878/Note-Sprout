@@ -61,6 +61,7 @@ test('取消与超时都会终止后台处理，允许重新开始', async () =>
   vi.useFakeTimers()
   const terminate = vi.fn()
   const postMessage = vi.fn()
+  vi.stubGlobal('location', { href: 'https://localhost/' })
   vi.stubGlobal(
     'Worker',
     class {
@@ -71,7 +72,10 @@ test('取消与超时都会终止后台处理，允许重新开始', async () =>
   const controller = new AbortController()
   const input = task()
   const pending = runEnhancement(input, controller.signal)
-  expect(postMessage).toHaveBeenCalledWith(input, [input.pcm])
+  expect(postMessage).toHaveBeenCalledWith(
+    { task: input, url: expect.stringMatching(/^https:\/\/localhost\//) },
+    [input.pcm],
+  )
   controller.abort()
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   await expect(runEnhancement(input, controller.signal)).rejects.toMatchObject({
