@@ -7,7 +7,7 @@ import { vocalScore } from '../../src/transcribe/vocalScore'
 import { arrange } from '../../src/library/arrangement'
 import { pack, unpack } from '../../../../tools/converter/src/score'
 import { lyricTimeline } from '../../src/lyrics/timeline'
-import { harmonyAt } from '../../src/transcribe/harmony'
+import { harmonyAt, resolveInversion } from '../../src/transcribe/harmony'
 
 function tone(midi: number, i: number) {
   return 0.15 * Math.sin((2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) * i) / 8000)
@@ -26,6 +26,17 @@ test('贝斯串音不能压过钢琴的低音，真正的贝斯落键仍能主�
   const faint = bass.map((v) => 0.003 * v)
   expect(harmonyAt(faint, keys, 0, 2, 'Dm')).toBe('Gm')
   expect(harmonyAt(bass, keys, 0, 2, 'Dm')).toBe('Dm')
+})
+
+test('低音走向三音时，保留持续的上方和弦，也能分辨真正的换和弦', () => {
+  const chord = (root: number) =>
+    Float32Array.from(opening, (_, i) => tone(root, i) + tone(66, i) + tone(69, i))
+  const held = chord(62)
+  expect(resolveInversion('D', 'F#m', held, 0, 1)).toBe('D')
+  expect(resolveInversion('D', 'F#m', chord(61), 0, 1)).toBe('F#m')
+  expect(resolveInversion('D', 'Bm', held, 0, 1)).toBe('Bm')
+  expect(resolveInversion('D', 'F#m', held, 1.9, 2)).toBe('F#m')
+  expect(resolveInversion('D', 'F#m', new Float32Array(8000), 0, 1)).toBe('F#m')
 })
 
 test('间奏与轻声进唱分开判断，前后的弱唱和短换气仍是唱段', () => {
@@ -120,6 +131,21 @@ test('分轨低音先进入时强拍保留根音，上方拨弦不抢拍，空�
   expect(pattern().slice(0, 3)).toEqual([0, 57, 64])
   bass.fill(0)
   expect(pattern().slice(0, 3)).toEqual([0, 0, 64])
+})
+
+test('低八度根音新起奏可压过弱拨弦，但持续低音和强旋律不让位', () => {
+  const pick = (start: number, volume: number) => {
+    const bass = Float32Array.from(opening, (_, i) =>
+      i < start ? 0 : tone(30, i) + 0.35 * tone(42, i),
+    )
+    const keys = Float32Array.from(opening, (_, i) =>
+      i < 2000 ? 0 : i < 4000 ? volume * tone(57, i) : 0.33 * tone(59, i),
+    )
+    return introLine(keys, [], 0.25, 1, () => 0, 0, { bass, offset: 1, roots: [42] })[0]!.pattern[1]
+  }
+  expect(pick(2000, 0.19)).toBe(54)
+  expect(pick(0, 0.19)).toBe(57)
+  expect(pick(2000, 1)).toBe(57)
 })
 
 test('间奏里的高声部必须反复成句，强基音、孤立泛音和低电平串音不抬八度', () => {

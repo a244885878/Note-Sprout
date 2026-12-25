@@ -22,7 +22,7 @@ import { analysisRate, type Onset } from './pitch'
 import { instrumentalBars, introLine, preludeBars } from './intro'
 import { followPicking, phraseEndings, pickingPattern } from './picking'
 import { pulse } from './pulse'
-import { harmonyAt, tonalPrior } from './harmony'
+import { harmonyAt, resolveInversion, tonalPrior } from './harmony'
 import { voicings, type Chord } from '../library/arrangement'
 export type Stems = {
   voice: Float32Array
@@ -194,17 +194,17 @@ function scoreSections(
       sounding(0) || sounding(4)
         ? harmonyAt(bass, harmony, downbeat * step, (downbeat + 8) * step, last, priorKey)
         : last
-    // 旧曲库的分轨分析留下了独立贝斯的证据。混合伴奏中还包含底鼓，
-    // 整小节稳定的原和弦比从混合低频重新猜测更可靠。
+    // 旧曲库保留了原来分轨分析出的两个半小节。混合伴奏中还有底鼓，
+    // 不能让它重写原有低音走向，尤其是后半小节才换的和弦。
     const old = isolatedChords?.[i]
-    const stable = old && old[0] === old[1] ? old[0] : undefined
     const left: Chord =
-      stable ??
+      old?.[0] ??
       (!sounding(0)
         ? whole
         : harmonyAt(bass, harmony, downbeat * step, (downbeat + 4) * step, whole, priorKey, true))
-    last =
-      stable || !sounding(4) || patterns?.lines[i]?.fade
+    const right: Chord =
+      old?.[1] ??
+      (!sounding(4) || patterns?.lines[i]?.fade
         ? left
         : harmonyAt(
             bass,
@@ -214,7 +214,10 @@ function scoreSections(
             whole,
             priorKey,
             true,
-          )
+          ))
+    last = instrumental
+      ? right
+      : resolveInversion(left, right, harmony, (downbeat + 4) * step, (downbeat + 8) * step)
     for (let j = 0; j < 8; j++) {
       const time = (i * 8 + j) * step
       while (head < notes.length && notes[head]!.end <= time) head++

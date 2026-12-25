@@ -62,6 +62,28 @@ function chroma(
   return (n: number) => values[n % 12]! / peak
 }
 const names = Object.keys(voicings) as Chord[]
+
+// 后半小节的低音落到大三度时，两个和弦有两音相同。只在原根音和
+// 五音都持续、候选小和弦的五音明显更弱时保留原和弦。弹唱循环
+// 仍能在第三拍弹出三音，不把贝斯走动写成一次换和弦。
+export function resolveInversion(
+  first: Chord,
+  second: Chord,
+  harmony: Float32Array,
+  start: number,
+  end: number,
+) {
+  const root = voicings[first][0]
+  const other = voicings[second][0]
+  if (first.endsWith('m') || !second.endsWith('m') || (other - root + 12) % 12 !== 4) return second
+  const from = Math.floor(start * analysisRate)
+  const to = Math.min(harmony.length, Math.floor(end * analysisRate))
+  if (to - from < 2200) return second
+  const level = chroma(harmony, from, to, 45, 83, 2200)
+  const held = Math.min(level(root), level(root + 7))
+  return held > 0.5 && level(root + 4) > 0.48 && level(other + 7) < held * 0.62 ? first : second
+}
+
 export function harmonyAt(
   bass: Float32Array,
   other: Float32Array,

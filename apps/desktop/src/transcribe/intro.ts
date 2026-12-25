@@ -39,12 +39,17 @@ export function preludeBars(voice: Float32Array, notes: Onset[], step: number) {
 
 // 钢琴只能弹一条线。比较伴奏中各候选的基频、泛音和相对前一格的新起音，
 // 避免每一格都取最响的低音或把同一根弦的余振弹成一串重复音。
-function partials(signal: Float32Array, start: number, end: number, wide = false, detune = 0) {
+function windowed(signal: Float32Array, start: number, end: number) {
   const samples = signal.slice(start, end)
   const n = samples.length
-  const levels = new Float64Array(wide ? 107 : 96)
-  if (n < 320) return levels
   for (let i = 0; i < n; i++) samples[i]! *= 1 - Math.cos((2 * Math.PI * i) / n)
+  return samples
+}
+
+function partials(signal: Float32Array, start: number, end: number, wide = false, detune = 0) {
+  const samples = windowed(signal, start, end)
+  const levels = new Float64Array(wide ? 107 : 96)
+  if (samples.length < 320) return levels
   for (let midi = detune ? 60 : wide ? 36 : 48; midi < levels.length; midi++)
     levels[midi] = partial(samples, midi + detune)
   return levels
@@ -109,6 +114,7 @@ export function introLine(
     // 低音先响、上方的拨弦后进时，不能把第二个音提前到强拍。
     // 和弦只给出候选，贝斯轨中必须有独立的根音起奏。
     let bassEntry = false
+    let lowEntry = 0
     if (downbeat && root) {
       const slot = (fromBar + bar) * 8 + downbeat.offset
       const hasRoot = (at: number) => {
@@ -122,6 +128,24 @@ export function introLine(
         return Math.abs(n - root) < 0.65
       }
       bassEntry = !hasRoot(-0.38) && hasRoot(0.32) && hasRoot(0.62)
+      // 贝斯实奏可能低于和弦表的参考音区。用较长的窗核对低八度的
+      // 基频和倍频，排除前一拍延音、只有底鼓的冲击和弱串音。
+      const at = Math.round(slot * width)
+      const size = Math.round(Math.min(width * 1.3, 0.28 * analysisRate))
+      const body = windowed(downbeat.bass, at, at + size)
+      const before = windowed(downbeat.bass, Math.max(0, at - size), at)
+      const low = root - 12
+      const fundamental = partial(body, low)
+      if (
+        body.length === size &&
+        fundamental > 0.018 &&
+        fundamental > 2.5 * partial(before, low) &&
+        partial(body, root) > 0.008 &&
+        fundamental > Math.max(partial(body, low - 2), partial(body, low + 2)) * 1.3
+      ) {
+        bassEntry = true
+        lowEntry = fundamental
+      }
     }
     for (let j = 0; j < 8; j++) {
       const i = bar * 8 + j
@@ -155,11 +179,15 @@ export function introLine(
         best = reference * 0.75
         if (response.end - response.start >= step * 0.55 && last !== key) replies.add(j)
       }
+      // 贝斯独立起奏且明显强于伴奏时，弱拨弦不抢强拍。保留强旋律
+      // 和独立应答，避免仅因低频较响而把整段弹成贝斯。
       if (
         bassEntry &&
         root &&
         j === downbeat!.offset &&
-        (best < reference * 1.1 || key % 12 === root % 12)
+        (best < reference * 1.1 ||
+          key % 12 === root % 12 ||
+          (best < reference * 1.6 && !replies.has(j) && lowEntry > frame[key]! * 4))
       ) {
         key = root + 12
         best = reference * 1.8
@@ -219,9 +247,13 @@ export function introLine(
       }
     }
     if (melody.size) {
-      // 下方的拨弦给应答留一点空间。
-      for (let j = 0; j < 8; j++)
-        if (strum[j]! > 0 && !melody.has(j)) strum[j] = Math.round(52 + (strum[j]! - 50) * 0.56)
+      // 分开强拍低音、经过拨弦与上方应答。轻带内声，不把相邻几次
+      // 拨弦和旋律压成一样响。只有录音中可辨别的低音才保留重心。
+      for (let j = 0; j < 8; j++) {
+        if (strum[j]! <= 0 || melody.has(j)) continue
+        const bass = bassEntry && j === downbeat!.offset
+        strum[j] = Math.round((bass ? 52 : 42) + (strum[j]! - 50) * 0.56)
+      }
     }
     // 保留强拍和段末落音。上声部确有独立回应且换指时间够时允许再留一格。
     if (step < 0.26) {
