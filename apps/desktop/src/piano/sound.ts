@@ -1,7 +1,14 @@
 import type { DemoEvent } from '../library/phrasing'
 import { vocalExpression, type Expression } from '../library/expression'
 import { phraseRoom } from './room'
-import { pianoContour, pianoEnding, pianoJoin, pianoPresence, vocalTouch } from './vocalPiano'
+import {
+  breathLift,
+  pianoContour,
+  pianoEnding,
+  pianoJoin,
+  pianoPresence,
+  vocalTouch,
+} from './vocalPiano'
 import { connectOutput } from './volume'
 import {
   grandLayer,
@@ -96,6 +103,9 @@ export function createSynth(tone: Tone) {
     const accent = curve?.pianoAccentDb ?? 0
     const strength = velocity - 16 * repeated + 1.5 * accent + (vocal?.hammerDb ?? 0)
     const layer = recorded ? grandLayer(midi, strength) : undefined
+    // 连唱由重到轻时，推迟琴槌达到峰值的时刻，落键仍在原拍点。
+    // 同键再击已有单独的选层和抬指，不重复放轻。
+    const contact = layer ? (pianoNote?.legatoTouch ?? 0) * (1 - 0.68 * repeated) : 0
     const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
@@ -112,9 +122,17 @@ export function createSynth(tone: Tone) {
     const contrast = Math.min(0.9, Math.max(-0.9, (69 - velocity) * 0.045 * pressure))
     const compensation = backing * (0.98 + 0.13 * pressure + contrast + 0.45 * repeated)
     // 新录音的琴身更饱满，按乐队疏密抵消采样更换带来的电平差。
-    const calibration = layer ? -1.76 + 1.04 * pressure : 0
+    const calibration = layer ? -1.61 + 1.04 * pressure : 0
+    // 根据原有的力度与字头重音补回压缩损失。连续弱字已有快句处理，
+    // 少扣一点经过音的力度，让它和前后两个重音连在一起。
+    const weight = Math.max(-0.7, Math.min(0.48, 2.6 * Math.log10(velocity / 70)))
+    const emphasis = layer
+      ? (weight + 0.19 * accent + 0.05 * (vocal?.hammerDb ?? 0)) * Math.max(0, 1 - 1.6 * repeated) +
+        0.36 * ease
+      : 0
     const gainDb =
       calibration +
+      emphasis +
       (pianoNote?.vowelDb ?? 0) +
       presence +
       bodyLift +
@@ -127,7 +145,9 @@ export function createSynth(tone: Tone) {
     // 强音的元音补偿和琴键力度相加，可能让整段音身都落入限幅区。
     // 落键前按合计增益收缓重击，整键使用同一系数，避免追着波形调音量。
     const excess = layer ? Math.max(0, gainDb + 20 * Math.log10(keyGain / ceilingGain) - 2.55) : 0
-    const leadDb = layer ? gainDb + 0.08 + 0.265 * pressure - 0.58 * excess : gainDb
+    const leadDb = layer
+      ? gainDb + 0.08 + 0.265 * pressure + 0.17 * contact - 0.68 * excess
+      : gainDb
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (leadDb / 20)) / ceilingGain
       : withPedal && source.buffer
@@ -156,9 +176,9 @@ export function createSynth(tone: Tone) {
       )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
-      if (vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
+      if (vocal && (vocal.colorShift || repeated || contact) && !pianoNote?.offset) {
         const tilt = layer
-          ? 0.3 * vocal.colorShift - 0.33 * repeated
+          ? 0.3 * vocal.colorShift - 0.33 * repeated - 0.8 * contact
           : recorded
             ? 0.72 * vocal.colorShift - 0.5 * repeated
             : vocal.colorShift
@@ -201,7 +221,7 @@ export function createSynth(tone: Tone) {
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = layer
-      ? 0.003 + 0.002 * entry
+      ? 0.003 + 0.002 * entry + 0.015 * contact
       : pianoLead
         ? 0.002 +
           0.004 * touch +
@@ -238,14 +258,12 @@ export function createSynth(tone: Tone) {
       envelope.gain.linearRampToValueAtTime(elapsed ? levelAt(start + rise) : peak, start + rise)
     function finishAt(at: number, remaining: number, rate: number) {
       // 清辅音不等于钢琴休止。短气隙内连到下一键，同音留出抬指的时间。
-      const resonance =
+      const wanted =
         pianoNote && pianoNote.gap < 0.32
-          ? Math.min(
-              0.3,
-              ((pianoNote.gap + pianoNote.overlap) / rate) *
-                Math.min(1, (0.32 - pianoNote.gap) / 0.14),
-            )
+          ? ((pianoNote.gap + pianoNote.overlap) / rate) *
+            Math.min(1, (0.32 - pianoNote.gap) / 0.14)
           : 0
+      const resonance = Math.min(0.3, wanted)
       // 手弹按过谱音结束点时，已经弹过的气隙不再补第二次。
       // 很早松手、不够接到下一键时，只让琴弦自然衰减。
       const late = guided ? at - start - pianoNote.seconds / rate : 0
@@ -276,9 +294,14 @@ export function createSynth(tone: Tone) {
         : leap
           ? Math.min((0.021 - 0.007 * link) * pianoNote.leapLift, remaining * 0.18)
           : Math.min(0.014 - (0.01 + 0.004 * connectedVowel) * link, remaining * 0.18)
+      const breathTime = layer && pianoNote?.recordedNext ? breathLift(pianoNote.gap, rate) : 0
+      // 慢放触及余音上限时先扣除交叠部分，不能把已经截掉的时长
+      // 再从前一键扣一次。手弹晚松手时也只计算剩下的余音。
+      const clipped = layer && pianoNote?.recordedNext ? wanted - resonance : 0
+      const overlap = Math.min(ring, Math.max(0, (pianoNote?.overlap ?? 0) / rate - clipped))
       const damp =
         pianoNote && pianoNote.gap < 0.32
-          ? Math.max(start + rise, at, end - Math.min(ring, pianoNote.overlap / rate) - liftTime)
+          ? Math.max(start + rise, at, end - Math.min(ring, overlap + breathTime) - liftTime)
           : end
       if (decay) {
         const sustain = Math.min(damp, start + sustainTime - elapsed)
@@ -290,7 +313,7 @@ export function createSynth(tone: Tone) {
         // 句尾半踏板放开，气口里只留渐弱的余音。换键时根据实际交叠时间
         // 收掉上一根弦，级进快收，协和音可以托住下一键的起音。
         const breath = Math.max(0, Math.min(1, (pianoNote.gap - 0.18) / 0.15))
-        const shared = Math.min(1, Math.min(ring, pianoNote.overlap / rate) / 0.19) ** 2
+        const shared = Math.min(1, overlap / 0.19) ** 2
         // 连唱大跳的抬指比断开时晚，制音也要更快。否则新旧两弦
         // 在换键后一同发声，会短暂听成低一个八度的音。
         const legatoLeap = leap && vocal ? 1 - pianoNote.leapLift : 0
@@ -311,7 +334,7 @@ export function createSynth(tone: Tone) {
         const fall = leap
           ? 0.042 - 0.009 * legatoLeap
           : repeat
-            ? 0.045 - 0.032 * connected
+            ? 0.045 - (layer ? 0.027 : 0.032) * connected
             : 0.052 + shared * 0.061
         envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
@@ -401,7 +424,7 @@ export function createSynth(tone: Tone) {
     const hammerDb = vocal?.hammerDb ?? 0
     const strikeDb =
       (layer
-        ? 0.82 * hammerDb + 0.5 - 0.85 * repeated
+        ? 0.84 * hammerDb + 0.5 - 0.85 * repeated - 0.3 * contact
         : recorded
           ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
           : hammerDb) -

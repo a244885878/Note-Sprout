@@ -9,6 +9,7 @@ import { performanceVolume } from '../src/piano/volume'
 import { createSynth, type Tone } from '../src/piano/sound'
 import { phraseRoom } from '../src/piano/room'
 import {
+  breathLift,
   pianoContour,
   pianoEnding,
   pianoJoin,
@@ -625,6 +626,86 @@ test('同键再击区分轻声和重音，换气、改谱、休止和器乐不�
     demo.filters[0]!.setValueAtTime.mock.calls[0]![0],
   )
   expect(hand.nodes).toHaveLength(1)
+})
+
+test('连唱从重转轻时放缓起音，手弹与示范不移拍也不多触发琴槌', () => {
+  const curve = { ...pianoCurve, backingDb: -28, brightness: Array<number>(20).fill(45) }
+  function line(velocity: number, gap = 0, dip = 0, tail = 1) {
+    const first = { ...curve, pianoDipDb: dip, levels: curve.levels.slice().fill(tail, 15) }
+    return demoTrack(
+      [
+        [0, 200, 60, 78],
+        [200 + gap, 400 + gap, 62, velocity],
+      ],
+      [first, curve],
+    )
+  }
+  const track = line(60)
+  const note = track[1]!
+  expect(note.legatoTouch!).toBeGreaterThan(line(85)[1]!.legatoTouch!)
+  expect(line(60, 0, 8)[1]!.legatoTouch).toBeUndefined()
+  expect(line(60, 0, 0, 0.1)[1]!.legatoTouch).toBeUndefined()
+  expect(line(60, 80)[1]!.legatoTouch).toBeUndefined()
+  expect(pianoJoin(note, undefined, true).legatoTouch).toBeUndefined()
+  const demo = instrument('piano')
+  demo.synth.playDemo(track, 1, 1)
+  const hand = instrument('piano')
+  hand.synth.playKey(note.midi, note.velocity, curve, 1, true, { note, next: undefined })
+  const rise = demo.gains[2]!.linearRampToValueAtTime.mock.calls[0]![1] - 1
+  expect(rise).toBeGreaterThan(0.01)
+  expect(hand.gains[2]!.linearRampToValueAtTime.mock.calls[0]![1]).toBeCloseTo(rise)
+  expect(demo.nodes).toHaveLength(1)
+  expect(hand.nodes).toHaveLength(1)
+  expect(demo.nodes[0]!.start).toHaveBeenCalledWith(1, 0)
+  expect(hand.nodes[0]!.start).toHaveBeenCalledWith(0, 0)
+})
+
+test.each([0.01, 0.02])('步长 %s 秒时复核已提前收声的慢句，跳过短凹口和手工改写', (step) => {
+  const levels = Array.from({ length: 0.4 / step }, (_, i) => (i * step < 0.28 ? 1 : 0.13))
+  const curve = {
+    step,
+    levels,
+    cents: levels.map(() => 0),
+    brightness: levels.map(() => 45),
+    backingDb: -26,
+    pianoDipDb: 0,
+  }
+  const left = { midi: 60, velocity: 72, start: 0, seconds: 0.4, expression: curve }
+  const right = { ...left, start: 0.4 }
+  const join = pianoJoin(left, right)
+  const release = pianoEnding(curve, join)!
+  expect(release.early).toBe(true)
+  expect(release.end).toBeLessThan(0.34)
+  expect(release.gain).toBeLessThan(0.5)
+  expect(release.gain).toBeGreaterThan(0.25)
+  expect(pianoContour(curve, join, release)![3]!.db).toBeLessThan(pianoContour(curve, join)![3]!.db)
+  const returnToVowel = { ...curve, levels: levels.slice().fill(1, -Math.round(0.04 / step)) }
+  expect(pianoEnding(returnToVowel, join)?.early).toBeUndefined()
+  expect(
+    pianoEnding(curve, pianoJoin(left, { ...right, expression: undefined }))?.early,
+  ).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(left, { ...right, midi: 67 }))?.early).toBeUndefined()
+  expect(pianoEnding(curve, pianoJoin(left, right, true))?.early).toBeUndefined()
+})
+
+test.each([0.5, 1, 1.25])('速度 %s 时只在短气口提前制音，按键时值和乐队时间轴不变', (speed) => {
+  const curve = { ...pianoCurve, backingDb: -27, brightness: Array<number>(20).fill(43) }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 69],
+      [330, 530, 62, 66],
+    ],
+    [curve, curve],
+  )
+  const { synth, nodes, gains } = instrument('piano')
+  synth.playDemo(track, 0, 1, 0, speed)
+  const when = gains[2]!.setValueAtTime.mock.calls.at(-1)![1]
+  expect(when).toBeCloseTo(1 + 0.33 / speed - 0.014 - breathLift(0.13, speed), 5)
+  expect(when).toBeGreaterThan(1 + 0.2 / speed)
+  const ring = Math.min(0.3, 0.208 / speed)
+  expect(nodes[0]!.stop).toHaveBeenCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
+  expect(breathLift(0.13, speed)).toBeGreaterThan(0.04)
+  for (const gap of [0, 0.05, 0.27, Infinity]) expect(breathLift(gap, speed)).toBe(0)
 })
 
 test('分轨的高频柔化保留轻声应答的明亮度，无伴奏的谱不做补偿', () => {

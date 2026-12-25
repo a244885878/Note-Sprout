@@ -36,6 +36,7 @@ export type DemoEvent = {
   // 只在生成演奏轨时推算，示范、跟练和演奏共用，不写入曲谱。
   run?: { density: number; weight: number; linked: number }
   repeatTouch?: number
+  legatoTouch?: number
 }
 
 const unit = (v: number) => Math.min(1, Math.max(0, v))
@@ -93,15 +94,23 @@ export function demoTrack(events: Phrasing, expression?: unknown): DemoEvent[] {
       const dip = prev?.expression?.pianoDipDb
       if (
         prev &&
-        prev.midi === note.midi &&
         dip !== undefined &&
-        dip < 4 &&
+        dip < 5 &&
         prev.expression?.backingDb !== undefined &&
         note.expression?.backingDb !== undefined &&
         note.start - prev.start - prev.seconds < 0.025
       ) {
-        const lighter = unit(0.5 + (prev.velocity - note.velocity) / 26)
-        note.repeatTouch = (1 - dip / 4) * (0.3 + 0.7 * lighter)
+        const difference = prev.velocity - note.velocity
+        if (prev.midi === note.midi && dip < 4) {
+          const lighter = unit(0.5 + difference / 26)
+          note.repeatTouch = (1 - dip / 4) * (0.3 + 0.7 * lighter)
+        }
+        // 同一口气内由重到轻时贴键。前一字已经收声，或高精度
+        // 曲线已被手工编辑清掉时，保留下一次清晰的落键。
+        const tail = prev.expression.levels.at(-1) ?? 0
+        const connected = unit(1 - dip / 5) * unit((tail - 0.3) / 0.5)
+        if (connected > 0)
+          note.legatoTouch = connected * (0.35 + 0.65 * unit(0.58 + difference / 32))
       }
       const run = fastPassage(track, i)
       if (run) note.run = run

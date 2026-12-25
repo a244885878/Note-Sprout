@@ -95,6 +95,8 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
   return {
     seconds: note.seconds,
     repeatTouch: recorded ? note.repeatTouch : undefined,
+    legatoTouch: recorded ? note.legatoTouch : undefined,
+    recordedNext: recorded && next?.expression?.backingDb !== undefined,
     gap,
     overlap,
     leap,
@@ -108,6 +110,13 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
     run,
     recorded,
   }
+}
+
+// 短辅音仍由前一键连住。约一两百毫秒的气口让制音器提前落下，
+// 而更长的停顿已有自然释放。变速时留住琴弦自身的衰减时间。
+export function breathLift(gap: number, speed: number) {
+  const amount = Math.max(0, Math.min(1, (gap - 0.08) / 0.05, (0.25 - gap) / 0.065))
+  return (0.052 * amount) / Math.max(0.8, speed)
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
@@ -206,8 +215,12 @@ export function pianoContour(
   // 慢句的琴弦在换键前已经自然衰减。只在实测元音仍连续时托住末端，
   // 快句减少托音，避免经过音和下一键叠在一起。
   const support = 1.65 + 2.3 * clamp((seconds - 0.2) / 0.24, 0, 1)
-  const link =
-    dip === undefined ? 0 : support * clamp(1 - dip / 1.8, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
+  // 早已收声的音只托住余响，不能在下一击之前又升回原来的强度。
+  const link = ending?.early
+    ? 0.55 * support * clamp(1 - (dip ?? 0) / 2, 0, 1)
+    : dip === undefined
+      ? 0
+      : support * clamp(1 - dip / 1.8, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
   if (Math.max(Math.abs(head), Math.abs(tail), Math.abs(link)) < 0.05) return
   // 用三段的大致时长做功率补偿，让轻重变化尽量留在本键内部。
   const trim = -10 * Math.log10(0.28 * 10 ** (head / 10) + 0.43 + 0.29 * 10 ** (tail / 10))
@@ -222,16 +235,18 @@ export function pianoContour(
 }
 
 // 找到末尾真正的收声，不随颤音逐帧改钢琴音量。持续按键仍由手指释放。
-export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoin>) {
+export function pianoEnding(
+  curve: Expression,
+  join?: ReturnType<typeof pianoJoin>,
+): { from: number; end: number; gain: number; early?: boolean } | undefined {
   const current = shortEnding(curve, join)
   if (!join?.recorded || join.support || join.seconds < 0.12 || curve.step > 0.02) return current
   const { seconds, dip, leap, repeat } = join
   const { levels, step } = curve
   const width = Math.round(0.04 / step)
-  if (levels.length < width * 3 || (current && current.end < seconds - 0.06)) return current
+  if (levels.length < width * 3) return current
 
-  // 比较末尾三个 40 ms 窗。提前收声的元音可以缓慢放开，字尾仍响时
-  // 只在交界前制音。两种估计只执行较深的一次，不叠加衰减。
+  // 从末尾向前按 40 ms 分窗。各次估计只用一条制音曲线。
   function power(back: number) {
     const end = levels.length - back * width
     let energy = 0
@@ -239,6 +254,29 @@ export function pianoEnding(curve: Expression, join?: ReturnType<typeof pianoJoi
     return energy / width
   }
   const tail = power(0)
+  // 若元音早已结束，交界两侧可能都在气口里，单看交界会误判为连唱。
+  // 末尾两个窗都很弱才提前抬指，短凹口、重新开口和手工改谱照旧。
+  if (
+    join.recordedNext &&
+    !leap &&
+    join.gap < 0.025 &&
+    (dip ?? 0) < 2 &&
+    seconds >= 0.24 &&
+    levels.length >= width * 5
+  ) {
+    const peak = Math.max(power(3), power(4))
+    const closed = Math.max(tail, power(1))
+    const reduction = 10 * Math.log10(Math.max(0.01, peak) / Math.max(0.01, closed))
+    if (peak > 0.45 && reduction > 6 && closed < 0.32) {
+      let last = levels.length - width
+      while (last > 0 && levels[last - 1]! < 0.62) last--
+      const from = Math.max(0.085, last * step - 0.07)
+      const end = Math.max(from + 0.04, seconds - 0.095)
+      const drop = Math.min(10, (reduction - 3) * 0.84)
+      return { from, end, gain: 10 ** (-drop / 20), early: true }
+    }
+  }
+  if (current && current.end < seconds - 0.06) return current
   const fall = 10 * Math.log10(Math.max(0.05, power(1), power(2)) / Math.max(0.01, tail))
   if (dip === undefined) {
     if (join.gap < 0.04 || fall < 4 || tail > 0.25) return current
