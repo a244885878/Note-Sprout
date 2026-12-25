@@ -92,11 +92,14 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
       : undefined
   const run = instrumental ? undefined : note.run
   const recorded = !instrumental && note.expression?.backingDb !== undefined
+  const recordedNext = recorded && next?.expression?.backingDb !== undefined
   return {
     seconds: note.seconds,
     repeatTouch: recorded ? note.repeatTouch : undefined,
     legatoTouch: recorded ? note.legatoTouch : undefined,
-    recordedNext: recorded && next?.expression?.backingDb !== undefined,
+    restrike: recorded ? note.restrike : undefined,
+    repeatRelease: recordedNext && repeat && gap < 0.025 ? next?.restrike?.release : undefined,
+    recordedNext,
     gap,
     overlap,
     leap,
@@ -217,7 +220,7 @@ export function pianoContour(
   const support = 1.65 + 2.3 * clamp((seconds - 0.2) / 0.24, 0, 1)
   // 早已收声的音只托住余响，不能在下一击之前又升回原来的强度。
   const link = ending?.early
-    ? 0.55 * support * clamp(1 - (dip ?? 0) / 2, 0, 1)
+    ? (join.repeatRelease ? 1 : 0.55) * support * clamp(1 - (dip ?? 0) / 2, 0, 1)
     : dip === undefined
       ? 0
       : support * clamp(1 - dip / 1.8, 0, 1) - 1.5 * clamp((dip - 6) / 5, 0, 1)
@@ -252,6 +255,21 @@ export function pianoEnding(
     let energy = 0
     for (let i = end - width; i < end; i++) energy += levels[i]! ** 2
     return energy / width
+  }
+  // 同键再击前，辅音有时占了整个交界窗，两侧都很轻。按前一段
+  // 元音的实际结束位置松键，给下一击留出空间。沿用一条制音曲线。
+  const release = join.repeatRelease
+  if (release && seconds >= 0.27 && seconds <= 0.65 && release.duration >= 0.09) {
+    const original = current ? -20 * Math.log10(current.gain) : 0
+    const target = Math.min(12, (release.dropDb - 1.6) * 1.18)
+    if (target > original) {
+      return {
+        from: seconds - Math.min(seconds * 0.58, release.duration + 0.045),
+        end: seconds - Math.min(0.135, release.duration * 0.73),
+        gain: 10 ** (-Math.min(target, original + 6) / 20),
+        early: true,
+      }
+    }
   }
   const tail = power(0)
   // 若元音早已结束，交界两侧可能都在气口里，单看交界会误判为连唱。

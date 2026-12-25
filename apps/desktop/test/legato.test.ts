@@ -628,6 +628,79 @@ test('同键再击区分轻声和重音，换气、改谱、休止和器乐不�
   expect(hand.nodes).toHaveLength(1)
 })
 
+test.each([0.01, 0.02])('同键再击按 %s 秒曲线提前放开已收声的元音，保留短凹口', (step) => {
+  const n = Math.round(0.4 / step)
+  const curve = {
+    step,
+    levels: Array<number>(n).fill(1),
+    cents: Array<number>(n).fill(0),
+    brightness: Array<number>(n).fill(42),
+    backingDb: -26,
+  }
+  const weak = curve.levels.slice().fill(0.27, Math.round(0.28 / step))
+  function pair(levels: number[], next = 60, start = 400, edited = false) {
+    return demoTrack(
+      [
+        [0, 400, 60, 76],
+        [start, start + 400, next, 64],
+      ],
+      [{ ...curve, levels }, edited ? undefined : curve],
+    )
+  }
+  const [first, second] = pair(weak)
+  const join = pianoJoin(first!, second)
+  const end = pianoEnding(first!.expression!, join)!
+  expect(end.early).toBe(true)
+  expect(end.from).toBeGreaterThan(0.16)
+  expect(end.end).toBeGreaterThan(end.from)
+  expect(end.end).toBeLessThan(0.34)
+  expect(end.gain).toBeGreaterThanOrEqual(10 ** (-12 / 20))
+  expect(end.gain).toBeLessThan(0.65)
+  expect(pianoJoin(first!, second, true).repeatRelease).toBeUndefined()
+  expect(pair(weak.slice().fill(1, -2))[1]!.restrike?.release).toBeUndefined()
+  expect(pair(curve.levels.slice().fill(0.2, -2))[1]!.restrike?.release).toBeUndefined()
+  expect(pair(weak, 61)[1]!.restrike).toBeUndefined()
+  expect(pair(weak, 60, 460)[1]!.restrike).toBeUndefined()
+  expect(pair(weak, 60, 400, true)[1]!.restrike).toBeUndefined()
+})
+
+test('同键快句的轻重取自谱面，独立起播、变速和按键选择相同触点', () => {
+  const curve = {
+    ...pianoCurve,
+    brightness: Array<number>(20).fill(43),
+    backingDb: -27,
+    pianoDipDb: 8,
+  }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 76],
+      [200, 400, 60, 62],
+      [400, 600, 60, 78],
+    ],
+    [curve, curve, curve],
+  )
+  const note = track[1]!
+  expect(note.restrike!.touch).toBeGreaterThan(track[2]!.restrike!.touch)
+  expect(note.restrike!.quick).toBeCloseTo(1)
+  expect(track[0]!.restrike).toBeUndefined()
+  expect(pianoJoin(note, track[2], true).restrike).toBeUndefined()
+  const demo = instrument('piano')
+  const release = demo.synth.playDemo(track, 1, 1, 0, 0.5)
+  const offset = demo.nodes[0]!.start.mock.calls[0]![1]
+  expect(offset).toBeGreaterThan(0)
+  expect(offset).toBeLessThan(0.012)
+  expect(demo.nodes[0]!.start).toHaveBeenCalledWith(1, offset)
+  release.retime!(1.18, 0.09, 1)
+  expect(demo.nodes[0]!.start).toHaveBeenCalledTimes(1)
+  const hand = instrument('piano')
+  hand.synth.playKey(note.midi, note.velocity, curve, 1, true, { note, next: track[2] })
+  expect(hand.nodes[0]!.start).toHaveBeenCalledWith(0, offset)
+  expect(hand.rates[0]!.value).toBe(demo.rates[0]!.value)
+  demo.synth.playDemo(track, 1, 2, 0.1)
+  expect(demo.nodes[1]!.start.mock.calls[0]![1]).toBeGreaterThan(0.045)
+  expect(demo.nodes).toHaveLength(2)
+})
+
 test('连唱从重转轻时放缓起音，手弹与示范不移拍也不多触发琴槌', () => {
   const curve = { ...pianoCurve, backingDb: -28, brightness: Array<number>(20).fill(45) }
   function line(velocity: number, gap = 0, dip = 0, tail = 1) {

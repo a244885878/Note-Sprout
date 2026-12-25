@@ -37,9 +37,51 @@ export type DemoEvent = {
   run?: { density: number; weight: number; linked: number }
   repeatTouch?: number
   legatoTouch?: number
+  restrike?: { touch: number; quick: number; release?: { duration: number; dropDb: number } }
 }
 
 const unit = (v: number) => Math.min(1, Math.max(0, v))
+
+// 同键之间的清辅音可能早于谱面交界。只认连续变弱的末尾，末尾重新
+// 开口、短暂的颤动和低精度曲线都不据此抬指。
+function quietTail({ levels, step }: Expression) {
+  let last = levels.length
+  while (last && levels[last - 1]! < 0.72) last--
+  const duration = (levels.length - last) * step
+  const width = Math.round(0.04 / step)
+  if (duration < 0.06 || duration >= 0.23 || last < width) return
+  function power(from: number, to: number) {
+    let sum = 0
+    for (let i = from; i < to; i++) sum += levels[i]! ** 2
+    return sum / (to - from)
+  }
+  const vowel = power(last - width, last)
+  if (vowel <= 0.66 ** 2) return
+  const dropDb = 10 * Math.log10(vowel / power(last, levels.length))
+  if (dropDb > 4) return { duration, dropDb }
+}
+
+// 由这一对音决定触键深浅，不依赖播放器上一次实际播过哪个音。
+function restrike(prev: DemoEvent, note: DemoEvent): DemoEvent['restrike'] {
+  if (
+    prev.midi !== note.midi ||
+    note.start - prev.start - prev.seconds >= 0.025 ||
+    prev.seconds < 0.12 ||
+    note.seconds < 0.11 ||
+    prev.expression?.backingDb === undefined ||
+    note.expression?.backingDb === undefined ||
+    prev.expression.step > 0.02 ||
+    note.expression.step > 0.02
+  )
+    return
+  const release = quietTail(prev.expression)
+  const linked =
+    unit(1 - (prev.expression.pianoDipDb ?? 6) / 6) * (1 - unit((release?.dropDb ?? 0) / 11))
+  const lighter = unit(0.5 + (prev.velocity - note.velocity) / 28)
+  const touch = (0.3 + 0.7 * lighter) * (0.8 + 0.2 * linked)
+  const quick = unit((0.3 - prev.seconds) / 0.1) * (1 - linked)
+  return { touch, quick, release }
+}
 
 // 从同一口气内的落键间隔判断快句。长音、换气和手动改过的音都会
 // 切断相邻关系。用局部力度找重心，避免在切分音上另加固定拍头。
@@ -92,6 +134,10 @@ export function demoTrack(events: Phrasing, expression?: unknown): DemoEvent[] {
       // 这一击保留多少槌声。休止、人工改谱和没有分轨的曲目不推断。
       const prev = track[i - 1]
       const dip = prev?.expression?.pianoDipDb
+      if (prev) {
+        const contact = restrike(prev, note)
+        if (contact) note.restrike = contact
+      }
       if (
         prev &&
         dip !== undefined &&

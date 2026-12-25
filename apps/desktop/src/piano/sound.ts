@@ -106,6 +106,11 @@ export function createSynth(tone: Tone) {
     // 连唱由重到轻时，推迟琴槌达到峰值的时刻，落键仍在原拍点。
     // 同键再击已有单独的选层和抬指，不重复放轻。
     const contact = layer ? (pianoNote?.legatoTouch ?? 0) * (1 - 0.68 * repeated) : 0
+    // 同一根弦再次受击时，按相邻两字的轻重缩短采样里的槌头，
+    // 并用稍缓的触键接住余振。采样的播放速度和落键时刻保持原样。
+    const restrike = layer ? pianoNote?.restrike : undefined
+    const depth = restrike?.touch ?? 0
+    const quick = restrike?.quick ?? 0
     const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
@@ -145,8 +150,10 @@ export function createSynth(tone: Tone) {
     // 强音的元音补偿和琴键力度相加，可能让整段音身都落入限幅区。
     // 落键前按合计增益收缓重击，整键使用同一系数，避免追着波形调音量。
     const excess = layer ? Math.max(0, gainDb + 20 * Math.log10(keyGain / ceilingGain) - 2.55) : 0
+    // 快速抬指后，第二次槌击本身已经清晰，少加一次字头重音。
+    const repeatDb = 0.51 * depth - 0.82 * quick * Math.min(1, Math.max(0, accent + 0.35))
     const leadDb = layer
-      ? gainDb + 0.08 + 0.265 * pressure + 0.17 * contact - 0.68 * excess
+      ? gainDb + 0.08 + 0.265 * pressure + 0.17 * contact + repeatDb - 0.68 * excess
       : gainDb
     const trim = pianoLead
       ? (0.66 * balance * 10 ** (leadDb / 20)) / ceilingGain
@@ -176,9 +183,9 @@ export function createSynth(tone: Tone) {
       )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
-      if (vocal && (vocal.colorShift || repeated || contact) && !pianoNote?.offset) {
+      if (vocal && (vocal.colorShift || repeated || contact || depth) && !pianoNote?.offset) {
         const tilt = layer
-          ? 0.3 * vocal.colorShift - 0.33 * repeated - 0.8 * contact
+          ? 0.3 * vocal.colorShift - 0.33 * repeated - 0.8 * contact - 0.71 * depth
           : recorded
             ? 0.72 * vocal.colorShift - 0.5 * repeated
             : vocal.colorShift
@@ -221,7 +228,7 @@ export function createSynth(tone: Tone) {
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = layer
-      ? 0.003 + 0.002 * entry + 0.015 * contact
+      ? 0.003 + 0.002 * entry + 0.015 * contact + 0.002 * depth
       : pianoLead
         ? 0.002 +
           0.004 * touch +
@@ -424,7 +431,7 @@ export function createSynth(tone: Tone) {
     const hammerDb = vocal?.hammerDb ?? 0
     const strikeDb =
       (layer
-        ? 0.84 * hammerDb + 0.5 - 0.85 * repeated - 0.3 * contact
+        ? 0.84 * hammerDb + 0.5 - 0.85 * repeated - 0.3 * contact - 0.14 * depth
         : recorded
           ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
           : hammerDb) -
@@ -465,7 +472,14 @@ export function createSynth(tone: Tone) {
     } else filtered.connect(envelope)
     nodes.forEach((node) => {
       if (node === source) {
-        const skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0
+        // 前一音还在响时，只跳过整周期，避免改变两次击弦的基频相位关系。
+        // 明显松过键的短音按触键深浅直接取样。续播始终从已响过的位置进入。
+        const head = 0.009 * depth * base
+        const skip = elapsed
+          ? Math.min(source.loopStart, Math.max(0.045, elapsed * base))
+          : restrike && !restrike.release && quick <= 0.3
+            ? Math.round(head * unit) / unit
+            : head
         begin(start, voiced && tone === 'saxophone' ? 0.055 : skip)
       } else node.start(start)
       node.stop(tail)
