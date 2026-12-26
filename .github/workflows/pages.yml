@@ -157,8 +157,8 @@ jobs:
       - name: 核对站点、转谱工具和模型
         working-directory: apps/desktop/dist
         run: |
-          for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs \
-            assets/Enhance-*.wasm Enhance-LICENSE.txt \
+          for file in index.html downloads/NoteSprout-Converter.html voice.mjs model.mjs stem-windows.mjs \
+            assets/Enhance-*.wasm Enhance-LICENSE.txt assets/Grand-*.bin Grand-LICENSE.txt \
             pitch/detect.mjs pitch/swift-f0-*.onnx pitch/basic-pitch-*.onnx \
             pitch/singing.mjs pitch/instrumental.mjs pitch/yamnet-v1-int8.onnx pitch/YAMNet-LICENSE.txt \
             pitch/LICENSE.txt pitch/Basic-Pitch-LICENSE.txt FluidR3-LICENSE.txt Folk-LICENSE.txt \
@@ -167,6 +167,10 @@ jobs:
             engine/voice-{0..10}.bin engine/mandarin-{0..3}.bin; do
             test -s "$file" || { echo "::error::缺少发布文件 $file"; exit 1; }
           done
+          node --input-type=module -e '
+            import {voiceDigests} from "./model.mjs"
+            voiceDigests.forEach((hash, i) => console.log(hash + "  engine/voice-" + i + ".bin"))
+          ' | sha256sum --check
           printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build.json
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

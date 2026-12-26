@@ -45,9 +45,14 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
     ? '../voice.mjs'
     : './voice.mjs'
   const url = new URL(path, location.href)
-  url.searchParams.set('v', '4')
+  url.searchParams.set('v', '5')
   return new Promise<Score | Melody>((resolve, reject) => {
-    let worker = new Worker(url, { type: 'module' })
+    let worker: Worker
+    try {
+      worker = new Worker(url, { type: 'module' })
+    } catch {
+      return reject(new SeparationError(missing))
+    }
     let timer: number
     const stop = () => {
       window.clearTimeout(timer)
@@ -77,9 +82,13 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
         wav: ArrayBuffer
         bed?: Int16Array
         center?: Int16Array
-        error?: boolean
+        error?: boolean | 'silent'
       }
     >) => {
+      if (data.error === 'silent') {
+        stop()
+        return reject(new Error('这段音频里没有声音，请检查录音或换个文件。'))
+      }
       if (data.error) return fail()
       if (data.progress !== undefined) {
         options.progress(data.progress)
@@ -126,6 +135,10 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
         fail()
       }
     }
-    worker.postMessage({ left, right, mode: options.mode }, [left.buffer, right.buffer])
+    try {
+      worker.postMessage({ left, right, mode: options.mode }, [left.buffer, right.buffer])
+    } catch {
+      fail()
+    }
   })
 }

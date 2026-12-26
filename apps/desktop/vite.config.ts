@@ -3,12 +3,17 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { converter } from './converter.ts'
 import { readScores } from './personalScores.ts'
+import { voiceModel } from './voiceModel.ts'
 
 export default defineConfig(({ command, mode }) => ({
   define: {
     'import.meta.env.NS_PERSONAL_SCORES': JSON.stringify(mode === 'personal' ? readScores() : []),
   },
-  plugins: [react(), converter(readScores, command === 'serve' && mode === 'development')],
+  plugins: [
+    react(),
+    voiceModel(),
+    converter(readScores, command === 'serve' && mode === 'development'),
+  ],
   // 保留相对资源路径，桌面壳可以直接复用 dist。
   base: './',
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },

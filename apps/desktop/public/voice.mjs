@@ -1,127 +1,92 @@
 // 独立线程只接收已解码的声道。所有运行文件均从站点自身的静态目录加载。
 import * as ort from './engine/ort.wasm.min.mjs'
-import { DemucsProcessor } from './engine/processor.js'
-import { fft, getHannWindow } from './engine/fft.js'
-import { loadModel, loadRuntime } from './model.mjs'
+import { DemucsProcessor, prepareModelInput } from './engine/processor.js'
+import { CONSTANTS } from './engine/constants.js'
+import { fft, ifft, getHannWindow } from './engine/fft.js'
+import { loadModel, loadRuntime } from './model.mjs?v=2'
 import { detectSinging, loadClassifier } from './pitch/singing.mjs?v=3'
+import { silentWindow, spectrumReader, stemWindows } from './stem-windows.mjs?v=1'
 
 const post = (progress) => globalThis.postMessage({ progress })
-const rate = 44100
+const {
+  TRAINING_SAMPLES: size,
+  MODEL_SPEC_BINS: bins,
+  MODEL_SPEC_FRAMES: frames,
+  SEGMENT_OVERLAP: overlap,
+} = CONSTANTS
+const stride = Math.floor(size * (1 - overlap))
 
-function downsample(track, length) {
-  const samples = new Float32Array(Math.floor((length * 8000) / rate))
-  let from = 0
-  for (let i = 0; i < samples.length; i++) {
-    const end = Math.floor(((i + 1) * rate) / 8000)
-    let value = 0
-    for (let j = from; j < end; j++) value += track.left[j] + track.right[j]
-    samples[i] = value / (2 * (end - from))
-    from = end
-  }
-  return samples
+async function loadSession() {
+  ort.env.wasm.numThreads = 1
+  ort.env.wasm.wasmPaths = new URL('./engine/', import.meta.url).href
+  const [model, runtime] = await Promise.all([loadModel(post), loadRuntime()])
+  ort.env.wasm.wasmBinary = runtime
+  const engine = new DemucsProcessor({ ort, sessionOptions: { executionProviders: ['wasm'] } })
+  return engine.loadModel(model)
 }
 
-// 原音减去人声，输出 22.05 kHz 双声道 PCM。六分钟以内的伴奏不超过 32 MB。
-function backing(left, right, vocals) {
-  const frames = Math.floor(left.length / 2)
-  const buffer = new ArrayBuffer(44 + frames * 4)
-  const bytes = new DataView(buffer)
-  const label = (at, word) => {
-    for (let i = 0; i < word.length; i++) bytes.setUint8(at + i, word.charCodeAt(i))
-  }
-  label(0, 'RIFF')
-  bytes.setUint32(4, buffer.byteLength - 8, true)
-  label(8, 'WAVEfmt ')
-  bytes.setUint32(16, 16, true)
-  bytes.setUint16(20, 1, true)
-  bytes.setUint16(22, 2, true)
-  bytes.setUint32(24, rate / 2, true)
-  bytes.setUint32(28, rate * 2, true)
-  bytes.setUint16(32, 4, true)
-  bytes.setUint16(34, 16, true)
-  label(36, 'data')
-  bytes.setUint32(40, frames * 4, true)
-  for (const [channel, audio, voice] of [
-    [0, left, vocals?.left],
-    [1, right, vocals?.right],
-  ]) {
-    for (let i = 0; i < frames; i++) {
-      const j = i * 2
-      const value = voice
-        ? (audio[j] + audio[j + 1] - voice[j] - voice[j + 1]) * 0.5
-        : (audio[j] + audio[j + 1]) * 0.5
-      bytes.setInt16(
-        44 + i * 4 + channel * 2,
-        Math.round(Math.max(-1, Math.min(1, value)) * 32767),
-        true,
-      )
+async function separate(session, left, right, mode) {
+  const output = stemWindows(left, right, mode, size, stride)
+  const read = spectrumReader(CONSTANTS, ifft, getHannWindow)
+  const count = Math.ceil(left.length / stride)
+  for (let start = 0; start < left.length; start += stride) {
+    const end = Math.min(start + size, left.length)
+    const a = left.subarray(start, end),
+      b = right.subarray(start, end)
+    const progress = 14 + Math.floor((82 * (1 + start / stride)) / count)
+    if (silentWindow(a, b)) {
+      // 空段同样要参与重叠和归一化。共用左声道的零值，不改变后续样本位置。
+      output.append(start, () => a)
+      post(progress)
+      continue
     }
-  }
-  return buffer
-}
-// 只在器乐分轨时传递主奏所在的声部。保留鼓和贝斯，避免把独奏乐器
-// 泄漏到人声轨的部分扔掉。立体声 PCM 与伴奏逐帧对应，不改变时间原点。
-function melodicBed(stems, length) {
-  const frames = Math.floor(length / 2)
-  const bed = new Int16Array(frames * 2)
-  for (const [channel, name] of ['left', 'right'].entries()) {
-    const other = stems.other[name]
-    const voice = stems.vocals[name]
-    for (let i = 0; i < frames; i++) {
-      const j = 2 * i
-      const sample = (other[j] + other[j + 1] + voice[j] + voice[j + 1]) * 0.5
-      bed[j + channel] = Math.round(32767 * Math.max(-1, Math.min(1, sample)))
+    const { waveform, magSpec } = prepareModelInput(a, b)
+    const feeds = {
+      [session.inputNames[0]]: new ort.Tensor('float32', waveform, [1, 2, size]),
+      [session.inputNames[1]]: new ort.Tensor('float32', magSpec, [1, 4, bins, frames]),
     }
+    let tensors = []
+    try {
+      tensors = Object.values(await session.run(feeds))
+      const time = tensors.find((t) => t.dims.length === 4 && t.dims[2] === 2)?.data
+      const freq = tensors.find((t) => t.dims.length === 5 && t.dims[2] === 4)?.data
+      if (time?.length !== 8 * size || freq?.length !== 16 * bins * frames)
+        throw new Error('分轨窗口不完整。')
+      output.append(start, (k) => {
+        const mixed = read(freq, k)
+        for (let j = 0; j < size; j++) mixed[j] = time[k * size + j] + mixed[j]
+        return mixed
+      })
+    } finally {
+      for (const tensor of [...Object.values(feeds), ...tensors]) tensor.dispose()
+    }
+    post(progress)
   }
-  return bed
-}
-
-// 弓弦与吹管有时已被分到单独的前景声部。只在它有可用信号时保留
-// 中置信号，供主奏确认后逐窗选用，空白分轨不另占整曲缓冲。
-function isolatedCenter(track, voice, length) {
-  if (!voice.some((v) => Math.abs(v) > 0.01)) return
-  const center = new Int16Array(Math.floor(length / 2))
-  for (let i = 0; i < center.length; i++) {
-    const j = 2 * i
-    const v = (track.left[j] + track.left[j + 1] + track.right[j] + track.right[j + 1]) / 4
-    center[i] = Math.round(32767 * Math.max(-1, Math.min(1, v)))
-  }
-  return center
+  return output
 }
 
 globalThis.onmessage = async ({ data: { left, right, mode = 'song' } }) => {
   try {
-    ort.env.wasm.numThreads = 1
-    ort.env.wasm.wasmPaths = new URL('./engine/', import.meta.url).href
-    const [model, runtime] = await Promise.all([loadModel(post), loadRuntime()])
+    if (silentWindow(left, right)) {
+      globalThis.postMessage({ error: 'silent' })
+      return
+    }
+    const session = await loadSession()
     const classifier = mode === 'auto' ? loadClassifier() : undefined
-    ort.env.wasm.wasmBinary = runtime
-    const engine = new DemucsProcessor({
-      ort,
-      sessionOptions: { executionProviders: ['wasm'] },
-      onProgress: ({ currentSegment }) =>
-        post(14 + Math.floor((82 * currentSegment) / Math.ceil(left.length / 257985))),
-    })
-    await engine.loadModel(model)
     post(14)
-    const stems = await engine.separate(left, right)
-    const voice = downsample(stems.vocals, left.length)
-    const rhythm = downsample(stems.drums, left.length)
-    const bass = downsample(stems.bass, left.length)
-    const harmony = downsample(stems.other, left.length)
-    await engine.session.release()
-    const tracks = { voice, rhythm, bass, harmony }
+    let output
+    try {
+      output = await separate(session, left, right, mode)
+    } finally {
+      await session.release()
+    }
+    const tracks = output.tracks
     const instrumental =
       mode === 'instrumental' ||
       (mode === 'auto' && !(await detectSinging(tracks, ort, fft, getHannWindow, classifier)))
-    const wav = backing(left, right, instrumental ? null : stems.vocals)
-    const bed = instrumental ? melodicBed(stems, left.length) : undefined
-    const center = instrumental ? isolatedCenter(stems.vocals, voice, left.length) : undefined
+    const { wav, bed, center } = output.finish(instrumental)
     globalThis.postMessage({ ...tracks, wav, bed, center }, [
-      voice.buffer,
-      rhythm.buffer,
-      bass.buffer,
-      harmony.buffer,
+      ...Object.values(tracks).map((track) => track.buffer),
       wav,
       ...(bed ? [bed.buffer] : []),
       ...(center ? [center.buffer] : []),
