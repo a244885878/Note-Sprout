@@ -95,6 +95,7 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
   const recordedNext = recorded && next?.expression?.backingDb !== undefined
   const nextStrike = recordedNext && repeat && gap < 0.025 ? next?.restrike : undefined
   return {
+    start: note.start,
     seconds: note.seconds,
     repeatTouch: recorded ? note.repeatTouch : undefined,
     legatoTouch: recorded ? note.legatoTouch : undefined,

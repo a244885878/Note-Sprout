@@ -11,8 +11,7 @@ import type { createSynth } from './sound'
 export function useSession(
   score: ScoreData,
   track?: BandTrack,
-  recording?: HTMLAudioElement,
-  samples?: DataView,
+  backing?: { audio: HTMLAudioElement; samples?: DataView; melody: ScoreData['demo'] },
 ) {
   const { notes } = score
   const [clock] = useState(lyricClock)
@@ -99,7 +98,10 @@ export function useSession(
   function start(mode: Mode, audio: ReturnType<typeof createSynth>, paused = false) {
     let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
-    audio.beginTake()
+    // 触键按原唱音程判断。用户移调超出琴面时，个别琴键会折回一个八度，
+    // 不能把这样的临时跳进保留到恢复原调后的乐句里。
+    const { audio: recording, samples, melody } = backing ?? {}
+    audio.beginTake(melody, score.instrumental ? undefined : samples)
     const band = recording
       ? recordedBand(
           recording,

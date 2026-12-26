@@ -101,7 +101,14 @@ function instrument(tone: Tone) {
     createBiquadFilter() {
       const frequency = param()
       filters.push(frequency)
-      const filter = { frequency, Q: param(), gain: param(), type: 'lowpass', connect }
+      const filter = {
+        context: this,
+        frequency,
+        Q: param(),
+        gain: param(),
+        type: 'lowpass',
+        connect,
+      }
       equalizers.push(filter)
       return filter
     },
@@ -450,6 +457,110 @@ const pianoCurve = {
 }
 
 const instrumentalAhead = 0.013
+
+test('同一乐句的连续触键只放缓琴槌，手弹与示范同拍，续播跳过字头', () => {
+  const curve = { ...pianoCurve, brightness: Array(20).fill(40), backingDb: -26, pianoDipDb: 1 }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 77],
+      [200, 400, 60, 64],
+      [400, 600, 62, 60],
+      [850, 1050, 62, 60],
+    ],
+    [curve, curve, curve, curve],
+  )
+  const pcm = new DataView(new ArrayBuffer(22050 * 4 * 2))
+  const { synth, nodes, rates, equalizers } = instrument('piano')
+  synth.beginTake(track, pcm)
+  const note = track[1]!
+  synth.playDemo(track, 1, 1)
+  synth.playKey(note.midi, note.velocity, note.expression, 1, true, { note, next: track[2] })
+  synth.playDemo(track, 2, 2)
+  synth.playDemo(track, 3, 3)
+  synth.playDemo(track, 1, 4, 0.09)
+  const shaded = equalizers.filter((eq) => eq.type === 'highshelf')
+  expect(shaded).toHaveLength(3)
+  const [db, at] = shaded[0]!.gain.setValueAtTime.mock.calls[0]!
+  expect(db).toBeLessThan(-1)
+  expect(at).toBe(1)
+  expect(shaded[1]!.gain.setValueAtTime).toHaveBeenCalledWith(db, 0)
+  expect(shaded[2]!.gain.setValueAtTime).toHaveBeenCalledWith(expect.any(Number), 2)
+  expect(shaded[0]!.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, expect.closeTo(1.06))
+  expect(nodes).toHaveLength(5)
+  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(1, 0)
+  expect(nodes[1]!.start).toHaveBeenCalledExactlyOnceWith(0, 0)
+  expect(rates[0]!.value).toBe(rates[1]!.value)
+  expect(nodes[4]!.start).toHaveBeenCalledWith(4, expect.any(Number))
+  expect(nodes[4]!.start.mock.calls[0]![1]).toBeGreaterThan(0)
+})
+
+test('有伴奏的连奏续播时只接回音身，同一时刻换成安静伴奏后重新判断', () => {
+  const curve = { ...pianoCurve, brightness: Array(20).fill(40), backingDb: -24, pianoDipDb: 0 }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 66],
+      [200, 400, 60, 46],
+    ],
+    [curve, curve],
+  )
+  const pcm = new DataView(new ArrayBuffer(22050 * 4))
+  for (let i = 4410; i < 6900; i++) {
+    const sample = Math.round(2200 * Math.sin((2 * Math.PI * i * 1800) / 22050))
+    pcm.setInt16(4 * i, sample, true)
+    pcm.setInt16(4 * i + 2, sample, true)
+  }
+  const { synth, equalizers } = instrument('piano')
+  synth.beginTake(track, pcm)
+  synth.playDemo(track, 1, 1)
+  synth.playDemo(track, 1, 2, 0.085)
+  synth.beginTake(track, new DataView(new ArrayBuffer(pcm.byteLength)))
+  synth.playDemo(track, 1, 3)
+  const shelves = equalizers.filter((eq) => eq.type === 'highshelf')
+  expect(shelves).toHaveLength(3)
+  const [attack, resumed, quiet] = shelves
+  expect(attack!.gain.value).toBeGreaterThan(0)
+  expect(attack!.gain.setValueAtTime.mock.calls[0]![0]).toBeLessThan(attack!.gain.value)
+  expect(resumed!.gain.value).toBe(attack!.gain.value)
+  expect(resumed!.gain.setValueAtTime).not.toHaveBeenCalled()
+  expect(resumed!.gain.linearRampToValueAtTime).not.toHaveBeenCalled()
+  expect(quiet!.gain.value).toBe(0)
+})
+
+test('伴奏只在落键附近较响时让钢琴泛音透出，切歌、关闭自动力度和器乐谱不沿用', () => {
+  const curve = { ...pianoCurve, brightness: Array(20).fill(40), backingDb: -23 }
+  const track = demoTrack(
+    [
+      [0, 200, 60, 56],
+      [800, 1000, 60, 56],
+    ],
+    [curve, curve],
+  )
+  const pcm = new DataView(new ArrayBuffer(22050 * 4))
+  for (let i = 0; i < 2400; i++) {
+    const sample = Math.round(11000 * Math.sin((2 * Math.PI * i * 1800) / 22050))
+    pcm.setInt16(4 * i, sample, true)
+    pcm.setInt16(4 * i + 2, -sample, true)
+  }
+  const before = pcm.buffer.slice(0)
+  const { synth, equalizers, nodes, rates } = instrument('piano')
+  synth.beginTake(track, pcm)
+  synth.playDemo(track, 0, 1)
+  synth.playDemo(track, 1, 1.8)
+  synth.playKey(60, 56, undefined, 1, true, { fixedGrand: true })
+  synth.playDemo(track, 0, 2, 0, 1, true)
+  synth.beginTake()
+  synth.playDemo(track, 0, 3)
+  const shelves = equalizers.filter((eq) => eq.type === 'highshelf')
+  // 器乐谱原有的基础钢琴会收一点高频，不能额外套上分轨主奏的滤波。
+  expect(shelves).toHaveLength(2)
+  expect(shelves[0]!.gain.value).toBeGreaterThan(0)
+  expect(shelves[0]!.gain.value).toBeLessThanOrEqual(9.5)
+  expect(shelves[1]!.gain.value).toBeLessThan(0)
+  expect(shelves[1]!.gain.setValueAtTime).not.toHaveBeenCalled()
+  expect(nodes).toHaveLength(5)
+  expect(rates[0]!.value).toBe(rates[4]!.value)
+  expect(pcm.buffer).toEqual(before)
+})
 
 test('钢琴主奏、弹唱和手弹各保留一次落键，踏板不再叠加第二层低通', () => {
   const expression = { ...pianoCurve, brightness: Array<number>(20).fill(40), backingDb: -22 }

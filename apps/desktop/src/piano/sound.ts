@@ -11,6 +11,7 @@ import {
 } from './vocalPiano'
 import { connectOutput } from './volume'
 import { activateGrand, grandLayer } from './grand'
+import { colorStrike, pianoStrike, planStrikes } from './strike'
 import {
   hammerEnd,
   hammerGain,
@@ -56,8 +57,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
   const legato = createLegato(context, room)
   let useGrand: boolean | undefined
 
-  function beginTake() {
+  let strikes: ReturnType<typeof planStrikes> | undefined
+  function beginTake(track?: DemoTrack, samples?: DataView) {
     useGrand = activateGrand()
+    strikes = useGrand && track && samples ? planStrikes(track, samples) : undefined
   }
 
   function releasePedal() {
@@ -202,8 +205,14 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     // 指弹独奏没有录音伴奏。保留器乐主线的触键和制音，单独匹配独奏音量。
     const pianoGain = options.picking ? 1.14 : 0.66
     const calibrated = recorded ? (curve?.pianoBalanceDb ?? 0) : 0
+    const plan = pianoNote?.recorded && strikes?.get(pianoNote.start)
+    const stroke =
+      plan && layer && source.buffer
+        ? pianoStrike(plan, layer, source.buffer, velocity, accent, calibrated)
+        : undefined
     const trim = pianoLead
-      ? (pianoGain * balance * 10 ** ((leadDb + calibrated) / 20)) / ceilingGain
+      ? (pianoGain * balance * 10 ** ((leadDb + calibrated + (stroke?.trimDb ?? 0)) / 20)) /
+        ceilingGain
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1
@@ -242,6 +251,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         shelf.gain.value = recorded ? vocal.shelfDb / 2 : vocal.shelfDb
         filtered = body.connect(shelf)
       }
+      if (stroke) filtered = colorStrike(body, stroke, start, (pianoNote?.offset ?? 0) > 0.001)
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
     const peak = gain * trim * keyGain
@@ -521,7 +531,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       rotor.connect(depth).connect(resonance.gain)
       body.connect(resonance).connect(envelope)
       nodes.push(rotor)
-    } else if (hammerLevel < 1 || strike !== hammerLevel || support > 1) {
+    } else if (hammerLevel < 1 || strike !== hammerLevel || support > 1 || stroke?.attackTrimDb) {
       // 字头的轻重在琴槌离弦前回到采样自身的力度。独立于制音踏板，
       // 极短按键提前抬起、暂停或换速时不会因后续的回升重新发声。
       const hammer = context.createGain()
@@ -529,9 +539,14 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       // 高音弦在前 300 毫秒已明显衰减，踏板托音要赶在这里，不能等到循环点。
       const supportAt = withPedal && unit > 550 ? Math.min(sustainTime, 0.34 / base) : sustainTime
       const portion = Math.max(0, Math.min(1, (elapsed - lift) / (supportAt - lift)))
-      hammer.gain.value = elapsed ? support ** portion : strike
+      const contactGain = strike * 10 ** (-(stroke?.attackTrimDb ?? 0) / 20)
+      hammer.gain.value = elapsed ? support ** portion : contactGain
       if (!elapsed) {
-        hammer.gain.setValueAtTime(strike, start + (hammerHold * 0.5) / base)
+        if (contactGain < strike) {
+          // 跟随实录琴槌的时间，不移动落键，也不把制音器重新打开。
+          hammer.gain.setValueAtTime(contactGain, start + 0.012 / base)
+          hammer.gain.linearRampToValueAtTime(strike, start + 0.04 / base)
+        } else hammer.gain.setValueAtTime(strike, start + (hammerHold * 0.5) / base)
         hammer.gain.linearRampToValueAtTime(hammerLevel, start + hammerHold / base)
         hammer.gain.linearRampToValueAtTime(1, start + hammerEnd / base)
       }

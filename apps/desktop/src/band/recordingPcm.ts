@@ -31,6 +31,32 @@ export async function readBacking(blob: Blob) {
 
 export type BackingInput = { samples: DataView; bus: AudioNode; volume: AudioParam }
 
+// 取落键后 110 ms 内与琴槌重叠的伴奏。22.05 kHz 双声道 PCM，
+// 1.2–3 kHz 二阶带通。跳过前 5 ms 的滤波起振，两侧分别计功率，
+// 避免声像很宽的吉他或鼓在合并单声道时抵消。这里只读原采样。
+export function attackLevel(samples: DataView, start: number, seconds: number) {
+  const first = Math.round(start * rate)
+  const last = Math.min(
+    Math.floor(samples.byteLength / frameBytes),
+    first + Math.round(Math.min(0.11, seconds) * rate),
+  )
+  const from = first + Math.round(0.005 * rate)
+  if (first < 0 || last <= from) return
+  let power = 0
+  for (const channel of [0, 2]) {
+    let a = 0,
+      b = 0
+    for (let i = first; i < last; i++) {
+      const x = (samples.getInt16(i * frameBytes + channel, true) / 32768) * 0.20775191
+      const y = x + a
+      a = b + 1.3534365 * y
+      b = -x - 0.58449617 * y
+      if (i >= from) power += y * y
+    }
+  }
+  return 10 * Math.log10(1e-10 + power / (2 * (last - from)))
+}
+
 // 原调原速让伴奏和琴键共用音频时钟，不依赖媒体元素首次出声的时间。
 // 只展开当前和下一段两秒的音频，六分钟的原始 PCM 仍只占约 32 MB。
 export function recordedPcm(context: BaseAudioContext, { samples, bus, volume }: BackingInput) {

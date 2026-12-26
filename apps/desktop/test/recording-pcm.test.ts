@@ -1,9 +1,30 @@
 import { expect, test, vi } from 'vitest'
-import { readBacking, recordedPcm } from '../src/band/recordingPcm'
+import { attackLevel, readBacking, recordedPcm } from '../src/band/recordingPcm'
 import { recordedBand } from '../src/band/recorded'
 import { connectOutput } from '../src/piano/volume'
 
 const rate = 22050
+
+test('落键测量分开计算两侧功率，忽略低鼓和本键之外的声音', () => {
+  const tone = (hz: number, phase: number) => {
+    const pcm = new DataView(new ArrayBuffer(rate * 4))
+    for (let i = rate / 2; i < rate; i++) {
+      const value = Math.round(8000 * Math.sin((2 * Math.PI * i * hz) / rate))
+      pcm.setInt16(4 * i, value, true)
+      pcm.setInt16(4 * i + 2, phase * value, true)
+    }
+    return pcm
+  }
+  const stereo = tone(1800, -1)
+  const mid = attackLevel(stereo, 0.5, 0.2)!
+  expect(mid).toBeCloseTo(20 * Math.log10(8000 / 32768 / Math.SQRT2), 0)
+  expect(mid).toBe(attackLevel(tone(1800, 1), 0.5, 0.2))
+  expect(attackLevel(tone(80, 1), 0.5, 0.2)).toBeLessThan(mid - 20)
+  expect(attackLevel(stereo, 0, 0.9)).toBeLessThan(-90)
+  expect(attackLevel(stereo, 0.45, 0.04)).toBeLessThan(-90)
+  expect(attackLevel(stereo, 0.95, 0.2)).toBeCloseTo(mid, 1)
+  expect(attackLevel(stereo, 1, 0.2)).toBeUndefined()
+})
 
 function wave() {
   const bytes = new DataView(new ArrayBuffer(44 + rate * 4 * 5))

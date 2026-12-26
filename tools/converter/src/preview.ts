@@ -64,6 +64,7 @@ export async function play(
       ? await (samples ??= readBacking(recording).catch(() => undefined))
       : undefined
   if (synth !== player) return
+  if (vocal) player.beginTake(track, pcm)
   const direct =
     pcm &&
     recordedPcm(player.context, { samples: pcm, bus: player.recordingBus(), volume: player.volume })

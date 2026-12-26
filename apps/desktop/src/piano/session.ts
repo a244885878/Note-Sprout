@@ -54,20 +54,16 @@ export function scoreTarget(
   const tolerance = 0.05 * speed + 1e-8
   const next = score.nextNote(note.index)
   const early = next && matches(next) ? Math.abs(next.start * eighth - seconds) : Infinity
-  // 连续同键临近下一次起音时，用下一次的力度，避免重音错落在弱拍。
-  if (current) {
-    if (
-      next?.key.midi === current.key.midi &&
-      early <= tolerance &&
-      early < seconds - note.start * eighth
-    )
-      return next
-    return current
-  }
+  // 同键连击按两次起音的距离判断。即使两音之间有几毫秒的休止，
+  // 也不能因为刚越过前一音的结束点，就把力度突然切回前一击。
+  const approachingRepeat = (from: typeof note) =>
+    next?.key.midi === from.key.midi && early <= tolerance && early < seconds - from.start * eighth
+  if (current) return approachingRepeat(current) ? next : current
   let i = note.index - 1
   while (notes[i]?.rest || notes[i]?.tied) i--
   const previous = notes[i]
   if (previous && matches(previous)) {
+    if (note.rest && approachingRepeat(previous)) return next
     const late = Math.abs(seconds - (previous.start * eighth + previous.seconds))
     if (late <= tolerance && late < early) return previous
   }

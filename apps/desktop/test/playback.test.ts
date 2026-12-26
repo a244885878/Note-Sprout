@@ -41,6 +41,50 @@ test('正式演奏在首拍和前后 50 毫秒边界按实际音频时钟匹配�
   live.stop()
 })
 
+test.each(speeds)('正式演奏 %s 倍速下，同键间几毫秒的休止不把第二击切回前一击的重音', (speed) => {
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const context = { currentTime: 0 }
+  const play = vi.fn()
+  const score = performanceScore(
+    compileScore(
+      [
+        [
+          [60, null, null, null, 62, null, null, null],
+          [70, 80],
+        ],
+      ],
+      120,
+      [
+        [0, 292, 60, 88],
+        [300, 520, 60, 48],
+        [700, 920, 60, 72],
+        [930, 1220, 62, 63],
+      ],
+    ),
+  )
+  const live = createPlayback('perform', 0, speed, { context, play }, vi.fn(), score)
+  const at = (ms: number, input: number | string = 60) => {
+    context.currentTime = 0.03 + (2 + ms / 1000) / speed
+    return live.performanceTarget(input)?.velocity
+  }
+  const key = score.notes[0]!.key.code
+  expect(at(300 - 51 * speed)).toBe(88)
+  expect(at(300 - 50 * speed)).toBe(48)
+  expect(at(291)).toBe(48)
+  expect(at(293)).toBe(48)
+  expect(at(294, key)).toBe(48)
+  expect(at(300)).toBe(48)
+  expect(at(303)).toBe(48)
+  expect(at(530)).toBe(48)
+  expect(at(610)).toBeUndefined()
+  expect(at(700 - 49 * speed)).toBe(72)
+  expect(at(924)).toBe(72)
+  expect(at(924, 62)).toBe(63)
+  expect(play).not.toHaveBeenCalled()
+  live.stop()
+})
+
 test('正式演奏跨区时按电脑键取实时谱位，触屏 MIDI、其它按键和预备拍不代弹', () => {
   const frame = vi.fn(() => 1)
   vi.stubGlobal('requestAnimationFrame', frame)

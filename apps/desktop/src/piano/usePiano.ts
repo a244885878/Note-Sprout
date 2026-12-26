@@ -60,7 +60,13 @@ export function usePiano() {
     [song, arrangement, bandEnabled],
   )
   const { session, start, press, stop, browse, speed, changeSpeed, pause, resume, clock } =
-    useSession(score, track, bandEnabled ? backing.audio : undefined, backing.samples)
+    useSession(
+      score,
+      track,
+      bandEnabled && backing.audio
+        ? { audio: backing.audio, samples: backing.samples, melody: raw.demo }
+        : undefined,
+    )
   const [keys, setKeys] = useState<number[]>([])
   const [error, setError] = useState(false)
   const [autoDynamics, setAutoDynamics] = useState(true)
