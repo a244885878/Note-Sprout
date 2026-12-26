@@ -1,4 +1,11 @@
-import { audioModes as modes, audioStage, audioTip } from '../importer/audioModes'
+import {
+  audioModes as modes,
+  audioPercent,
+  audioStage,
+  audioTip,
+  downloadSize,
+  type AudioProgress,
+} from '../importer/audioModes'
 import { useRef, useState } from 'react'
 import { Button, Modal, Select, Progress } from 'antd'
 import { FolderOpenOutlined, FileOutlined } from '@ant-design/icons'
@@ -13,6 +20,7 @@ export default function Converter() {
   const [mode, setMode] = useState<Mode>(offline ? 'solo' : 'auto')
   const [item, setItem] = useState<{ file: File; input: Input; id: number }>()
   const [dirty, setDirty] = useState(false)
+  const edited = useRef(false)
   const [saving, setSaving] = useState(false)
   const [drag, setDrag] = useState(false)
   const [status, setStatus] = useState('')
@@ -24,18 +32,20 @@ export default function Converter() {
   const open = useRef<HTMLButtonElement>(null)
   const busy = !!request || saving
 
-  async function discard(action: string) {
-    if (!dirty) return true
+  async function discard(action: string, retry = false) {
+    if (!dirty && !(retry && edited.current)) return true
     return await modal.confirm({
       title: action + '？',
-      content: '未保存的校对内容将丢失。',
+      content: retry
+        ? '复核成功后会替换当前页面的校对内容。已存入曲库的版本会保留。'
+        : '未保存的校对内容将丢失。',
       okText: action,
       cancelText: '保留修改',
       okButtonProps: { danger: true },
     })
   }
 
-  async function load(files: File[], next = mode) {
+  async function load(files: File[], next = mode, retry?: Input['retryReview']) {
     if (busy) return
     const file = files[0]
     if (!file || files.length !== 1) {
@@ -43,29 +53,41 @@ export default function Converter() {
       setStatus('请一次选择一首曲子。')
       return
     }
-    if (!(await discard(next === mode ? '更换文件' : '重新识别'))) return
+    if (!(await discard(retry ? '重试复核' : next === mode ? '更换文件' : '重新识别', !!retry)))
+      return
     const token = new AbortController()
     stopPreview.current?.()
     setRequest(token)
     setError(false)
     setPercent(undefined)
-    setStatus('正在本机分析 ' + file.name + '…')
+    setStatus(retry ? '正在准备复核…' : '正在本机分析 ' + file.name + '…')
     try {
-      const input = await read(file, token.signal, next, (value) => {
+      const progress = (value: AudioProgress) => {
         if (token.signal.aborted) return
-        setPercent(value === 'review' ? 99 : value)
-        setStatus(audioStage(value) + '…')
-      })
+        setPercent(audioPercent(value))
+        const size = downloadSize(value)
+        setStatus(audioStage(value) + (size ? ' · ' + size : '…'))
+      }
+      const input = retry
+        ? await retry(token.signal, progress)
+        : await read(file, token.signal, next, progress)
       token.signal.throwIfAborted()
+      if (retry && input.retryReview) {
+        setStatus('复核仍未完成，已保留当前曲谱和校对内容。')
+        return
+      }
       setMode(next)
       setItem({ file, input, id: (item?.id ?? 0) + 1 })
+      edited.current = false
       setDirty(false)
-      setStatus('')
+      setStatus(retry ? '旋律复核完成。' : '')
     } catch (reason) {
       setError(!token.signal.aborted)
       setStatus(
         token.signal.aborted
-          ? '已取消读取。'
+          ? retry
+            ? '已取消复核，当前曲谱保持不变。'
+            : '已取消读取。'
           : reason instanceof Error && !(reason instanceof DOMException)
             ? reason.message
             : '无法读取，请检查文件后重试。',
@@ -78,6 +100,7 @@ export default function Converter() {
   async function remove() {
     if (busy || !(await discard('移除文件'))) return
     setItem(undefined)
+    edited.current = false
     setDirty(false)
     setStatus('')
     open.current?.focus()
@@ -121,7 +144,7 @@ export default function Converter() {
               ref={open}
               type="primary"
               id="open"
-              icon={<FolderOpenOutlined />}
+              icon={<FolderOpenOutlined aria-hidden="true" />}
               disabled={busy}
             >
               {item ? '更换文件' : '选择曲谱或音频'}
@@ -165,6 +188,18 @@ export default function Converter() {
       <p id="status" role="status" data-error={error}>
         {status}
       </p>
+      {!request && item?.input.retryReview && (
+        <p className="sub" role="status">
+          {item.input.reviewNotice}
+          <Button
+            type="link"
+            disabled={busy}
+            onClick={() => void load([item.file], mode, item.input.retryReview)}
+          >
+            重试复核
+          </Button>
+        </p>
+      )}
       {percent !== undefined && <Progress percent={percent} />}
       {item && (
         <Editor
@@ -173,7 +208,10 @@ export default function Converter() {
           input={item.input}
           recording={item.input.audio ? item.file : undefined}
           dirty={dirty}
-          setDirty={setDirty}
+          setDirty={(value) => {
+            if (value) edited.current = true
+            setDirty(value)
+          }}
           saving={saving}
           setSaving={setSaving}
           loading={!!request}

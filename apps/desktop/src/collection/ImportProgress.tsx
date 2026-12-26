@@ -1,15 +1,14 @@
-import { audioStage } from '../importer/audioModes'
+import { audioPercent, audioStage, downloadSize, type AudioProgress } from '../importer/audioModes'
 import { Button, Progress, Spin, Tooltip } from 'antd'
 
 interface Props {
   file: Pick<File, 'name'>
-  progress?: number | 'review'
+  progress?: AudioProgress
   cancel: () => void
 }
 
 export default function ImportProgress({ file, progress, cancel }: Props) {
-  const reviewing = progress === 'review'
-  const percent = reviewing ? 99 : progress
+  const percent = progress === undefined ? undefined : audioPercent(progress)
   const stage = progress === undefined ? '正在本机读取文件' : audioStage(progress)
   return (
     <div className="analyzing">
@@ -34,7 +33,9 @@ export default function ImportProgress({ file, progress, cancel }: Props) {
           </Tooltip>
           {progress !== undefined && (
             <span>
-              {reviewing ? '即将完成，请保持页面打开' : '分轨可能需要几分钟，请保持页面打开'}
+              {downloadSize(progress) ||
+                (progress === 'review' ? '即将完成' : '分轨可能需要几分钟')}
+              ，请保持页面打开
             </span>
           )}
         </small>

@@ -9,7 +9,12 @@ import {
   type Transcription,
 } from '../../../apps/desktop/src/importer/melody'
 import { readMusic } from '../../../apps/desktop/src/importer/read'
-import { reviewImport } from '../../../apps/desktop/src/importer/reviewImport'
+import {
+  createReviewRetry,
+  reviewImport,
+  reviewNotice,
+} from '../../../apps/desktop/src/importer/reviewImport'
+import { audioProgress, type AudioProgress } from '../../../apps/desktop/src/importer/audioModes'
 import { buildSong } from '../../../apps/desktop/src/importer/definition'
 import { readSequence } from '../../../apps/desktop/src/notation/read'
 import { toSeconds } from '../../../apps/desktop/src/notation/sequence'
@@ -44,6 +49,8 @@ export type Input = {
   draft: Draft
   audio?: boolean
   backing?: Blob
+  reviewNotice?: string
+  retryReview?: (signal: AbortSignal, progress: (value: AudioProgress) => void) => Promise<Input>
   alternatives?: { name: string; read: () => Draft }[]
 }
 
@@ -96,7 +103,7 @@ export async function read(
   file: File,
   signal: AbortSignal,
   mode: ImportOptions['mode'],
-  progress: (value: number | 'review') => void,
+  progress: (value: AudioProgress) => void,
 ): Promise<Input> {
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   const name =
@@ -109,15 +116,35 @@ export async function read(
     let backing: Blob | undefined
     const data = await readMusic(file, signal, {
       mode,
-      progress,
+      progress: (value, download) => progress(audioProgress(value, download)),
       store: (blob) => {
         backing = blob
       },
     })
-    const reviewed = await reviewImport(data, file, backing, signal, () => progress('review'))
-    const draft = unpack(reviewed.preview)
-    draft.author = data.author
-    return { draft, audio: true, backing }
+    // 仅未完成复核的初稿保留重试入口。编辑和导出都不写入原始录音或重试状态。
+    const retryReview = createReviewRetry(data, file, backing)
+    async function review(
+      request: AbortSignal,
+      notify: (value: AudioProgress) => void,
+      retry = false,
+    ): Promise<Input> {
+      const reviewed = retry
+        ? await retryReview(request, notify)
+        : await reviewImport(data, file, backing, request, notify)
+      const draft = unpack(reviewed.preview)
+      draft.author = data.author
+      if ('fallback' in reviewed && reviewed.fallback) {
+        return {
+          draft,
+          audio: true,
+          backing,
+          reviewNotice: reviewNotice(data),
+          retryReview: (signal, progress) => review(signal, progress, true),
+        }
+      }
+      return { draft, audio: true, backing }
+    }
+    return review(signal, progress)
   }
   const sequence = await readSequence(file)
   const title = (sequence.title?.trim() || name).slice(0, 30)

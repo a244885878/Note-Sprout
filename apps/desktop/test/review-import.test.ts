@@ -2,19 +2,27 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { applyResult, enhanceHere, makeTask } from '../src/importer/native'
 import { fileKey } from '../src/importer/fileKey'
 import { recoverPcm } from '../src/transcribe/residual'
-import { reviewImport } from '../src/importer/reviewImport'
+import { createReviewRetry, reviewImport } from '../src/importer/reviewImport'
+import { prepareGrand } from '../src/piano/grand'
 import { runEnhancement } from '../src/importer/runEnhancement'
 import { analysisVersion } from '../src/transcribe/version'
-import { unpack, revise } from '../../../tools/converter/src/score'
+import { rebuildVoice } from '../src/transcribe/restore'
+import * as music from '../src/importer/read'
+import { unpack, revise, read } from '../../../tools/converter/src/score'
 
 vi.mock('../src/importer/pianoLevels', () => ({
   pianoLevels: async () => [-2300],
   pianoStrokes: async () => [{ attack: -23 }, { attack: -25 }],
 }))
+vi.mock('../src/piano/grand', async (actual) => ({
+  ...(await actual<typeof import('../src/piano/grand')>()),
+  prepareGrand: vi.fn(async () => true),
+}))
 vi.mock('../src/transcribe/residual', () => ({
   recoverPcm: vi.fn(async () => new ArrayBuffer(11026)),
 }))
 vi.mock('../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
+vi.mock('../src/transcribe/restore', () => ({ rebuildVoice: vi.fn() }))
 
 const file = new File(['音频'], '测试.wav')
 const band = new Blob(['伴奏'])
@@ -38,6 +46,31 @@ const worker = vi.mocked(runEnhancement)
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+test('只在需要实录钢琴时等到下载完成，中断后保留原谱，不写入错误的主奏补偿', async () => {
+  const input = {
+    ...automatic,
+    sheet: {
+      ...automatic.sheet,
+      expression: [
+        {
+          step: 0.01,
+          cents: Array(20).fill(0),
+          levels: Array(20).fill(1),
+          brightness: Array(20).fill(45),
+          backingDb: -25,
+        },
+      ],
+    },
+  }
+  const loading = vi.mocked(prepareGrand)
+  loading.mockResolvedValueOnce(false)
+  const result = await reviewImport(input, file, band, signal, progress)
+  expect(loading).toHaveBeenCalledWith(signal, expect.objectContaining({ waitForDownload: true }))
+  expect(worker).not.toHaveBeenCalled()
+  expect(result).toMatchObject({ data: input, fallback: true })
+  expect(progress).not.toHaveBeenCalledWith('review')
 })
 
 test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻音符的曲线', async () => {
@@ -133,6 +166,66 @@ test('导入自动复核一次，试听和保存使用同一份复核结果', as
   expect(automatic.sheet.phrasing).toEqual([[0, 200, 60, 75]])
 })
 
+test('转谱工具复核失败后只重试复核，取消、再次失败都保留初稿和同一条伴奏', async () => {
+  const recognize = vi.spyOn(music, 'readMusic').mockImplementationOnce(async (_, __, options) => {
+    options!.store(band)
+    return automatic
+  })
+  try {
+    worker.mockRejectedValueOnce(new Error('暂时离线'))
+    const input = await read(file, signal, 'song', progress)
+    expect(input.retryReview).toBeTypeOf('function')
+    expect(input.backing).toBe(band)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(input.retryReview!(controller.signal, progress)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    worker.mockRejectedValueOnce(new Error('断网'))
+    const backup = await input.retryReview!(signal, progress)
+    expect(backup.retryReview).toBeTypeOf('function')
+    expect(backup.draft).toEqual(input.draft)
+    worker.mockResolvedValueOnce([[61, 78, 200]])
+    const next = await backup.retryReview!(signal, progress)
+    expect(next.retryReview).toBeUndefined()
+    expect(next.backing).toBe(band)
+    expect(next.draft.phrasing).toEqual([[0, 200, 61, 78]])
+    expect(input.draft.phrasing).toEqual([[0, 200, 60, 75]])
+    expect(recognize).toHaveBeenCalledOnce()
+  } finally {
+    recognize.mockRestore()
+  }
+})
+
+test('恢复人声音高后再次中断，只重试琴声复核，不替换正在校对的基础谱', async () => {
+  const draft = { ...automatic, sheet: { ...automatic.sheet, vocalAnalysis: 'periodic' } }
+  const recognize = vi.spyOn(music, 'readMusic').mockImplementationOnce(async (_, __, options) => {
+    options!.store(band)
+    return draft
+  })
+  try {
+    const initial = await reviewImport(automatic, file, undefined, signal, progress)
+    const input = await read(file, signal, 'song', progress)
+    vi.mocked(rebuildVoice).mockResolvedValueOnce({ data: automatic, score: initial.preview })
+    worker.mockRejectedValueOnce(new Error('复核中断'))
+    const interrupted = await input.retryReview!(signal, progress)
+    expect(interrupted.draft).toEqual(input.draft)
+    expect(interrupted.retryReview).toBeTypeOf('function')
+    progress.mockClear()
+    worker.mockResolvedValueOnce([[61, 78, 200]])
+    const result = await input.retryReview!(signal, progress)
+    expect(rebuildVoice).toHaveBeenCalledOnce()
+    expect(progress).not.toHaveBeenCalledWith('pitch')
+    expect(result.draft.phrasing).toEqual([[0, 200, 61, 78]])
+    expect(result.retryReview).toBeUndefined()
+    expect(result.backing).toBe(band)
+    expect(input.draft.phrasing).toEqual([[0, 200, 60, 75]])
+    expect(recognize).toHaveBeenCalledOnce()
+  } finally {
+    recognize.mockRestore()
+  }
+})
+
 test('网页声部复核仅接受收窄跳进的换键，旧版文件任务拒绝同一调整', async () => {
   const notes = [61, 60, 67, 66, 65].map((k, i) => [i * 200, i * 200 + 200, k, 70])
   const v1 = {
@@ -172,6 +265,31 @@ test('网页声部复核仅接受收窄跳进的换键，旧版文件任务拒�
   const result = new File([JSON.stringify(payload)], 'test.nsresult')
   await expect(applyResult(v1, file, result, signal)).rejects.toThrow('范围')
   expect(data.sheet.phrasing[2]).toEqual([400, 600, 67, 70])
+})
+
+test('首次未读到音高模型时提示基础谱，重试用已有伴奏恢复，跳过手改谱', async () => {
+  const draft = { ...automatic, sheet: { ...automatic.sheet, vocalAnalysis: 'periodic' } }
+  const initial = await reviewImport(draft, file, band, signal, progress)
+  expect(initial).toMatchObject({ fallback: true, data: draft })
+  expect(rebuildVoice).not.toHaveBeenCalled()
+  const manual = { ...draft, sheet: { ...draft.sheet, title: '已校对' } }
+  expect(await createReviewRetry(manual, file, band)(signal, progress)).not.toHaveProperty(
+    'fallback',
+  )
+  expect(rebuildVoice).not.toHaveBeenCalled()
+  vi.mocked(rebuildVoice).mockResolvedValueOnce({ data: automatic, score: initial.preview })
+  worker.mockResolvedValueOnce([[61, 78, 200]])
+  const reviewed = await createReviewRetry(draft, file, band)(signal, progress)
+  expect(rebuildVoice).toHaveBeenCalledWith(
+    expect.objectContaining({ legacyVoice: true }),
+    file,
+    band,
+    signal,
+    expect.any(Function),
+  )
+  expect(reviewed).not.toHaveProperty('fallback')
+  expect(reviewed.preview.solo.demo?.[0]?.midi).toBe(61)
+  expect(draft.sheet.vocalAnalysis).toBe('periodic')
 })
 
 test('手工谱、器乐谱、已复核谱、无分轨的输入直接通过', async () => {

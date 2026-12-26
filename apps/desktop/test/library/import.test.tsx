@@ -183,6 +183,33 @@ test.each([
   }
 })
 
+test('首个分片尚未到齐时显示实际收到的资源大小', () => {
+  const html = renderToStaticMarkup(
+    <ImportProgress
+      progress={{ model: 0, received: 360000, total: 195383610 }}
+      file={{ name: '练习.wav' }}
+      cancel={() => undefined}
+    />,
+  )
+  expect(html).toContain('正在加载分轨模型')
+  expect(html).toContain('0.4 / 195.4 MB')
+  expect(html).toContain('aria-valuenow="0"')
+})
+
+test('慢速采样显示下载量，整体进度继续向前并保留取消入口', () => {
+  const html = renderToStaticMarkup(
+    <ImportProgress
+      progress={{ piano: { received: 4_515_977, total: 6_021_303 } }}
+      file={{ name: '练习.wav' }}
+      cancel={() => undefined}
+    />,
+  )
+  expect(html).toContain('正在加载钢琴采样')
+  expect(html).toContain('4.5 / 6 MB')
+  expect(html).toContain('aria-valuenow="98"')
+  expect(html).toContain('取消读取')
+})
+
 test('两处歌词入口都保留分行，兼容 GBK、UTF-16 和带 BOM 的 UTF-8', async () => {
   const decode = (...bytes: number[]) => readWords(new File([Uint8Array.from(bytes)], '练习.LRC'))
   expect(await decode(0xd6, 0xd0, 0xce, 0xc4)).toBe('中文')

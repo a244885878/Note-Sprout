@@ -1,4 +1,10 @@
-import { audioModes, audioTip, type AudioMode } from '../importer/audioModes'
+import {
+  audioModes,
+  audioProgress,
+  audioTip,
+  type AudioMode,
+  type AudioProgress,
+} from '../importer/audioModes'
 import { SeparationError, type ImportOptions } from '../transcribe/separate'
 import { recommendScore } from '../piano/recommendation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -63,7 +69,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     audioLyrics?: string[]
   }>()
   const [enhancing, setEnhancing] = useState(false)
-  const [progress, setProgress] = useState<number | 'review'>()
+  const [progress, setProgress] = useState<AudioProgress>()
   const [mode, setMode] = useState<AudioMode>('auto')
   const [title, setTitle] = useState('')
   const [author, setAuthor] = useState('')
@@ -165,8 +171,8 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         let backing: Blob | undefined
         const options: ImportOptions = {
           mode,
-          progress: (value) => {
-            if (!request.signal.aborted) setProgress(value)
+          progress: (value, download) => {
+            if (!request.signal.aborted) setProgress(audioProgress(value, download))
           },
           store: (blob) => {
             backing = blob
@@ -183,9 +189,9 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           return
         }
         const { audioLyrics, ...data } = result.music
-        const draft = await reviewImport(data, file, backing, request.signal, () =>
-          setProgress('review'),
-        )
+        const draft = await reviewImport(data, file, backing, request.signal, (step) => {
+          if (!request.signal.aborted) setProgress(step)
+        })
         if (request.signal.aborted) return
         setDuplicate(undefined)
         setItem({ ...draft, file, fileKey: result.key, backing, audioLyrics, original })

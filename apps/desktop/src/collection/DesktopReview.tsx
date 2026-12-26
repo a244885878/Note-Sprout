@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons'
 import { Alert, Button, Collapse } from 'antd'
 import { buildSong, type Definition } from '../importer/definition'
 import LocalUpload from '../importer/LocalUpload'
-import { applyResult, makeTask, nativeDownloads } from '../importer/native'
+import { applyResult, canEnhance, makeTask, nativeDownloads } from '../importer/native'
+import { createReviewRetry, reviewNotice } from '../importer/reviewImport'
+import { audioStage, downloadSize } from '../importer/audioModes'
 import type { Song } from '../library/catalog'
 
 type Draft = { data: Definition; preview: Song }
@@ -30,7 +32,9 @@ function downloadTask(blob: Blob) {
 
 export default function DesktopReview({ data, original, backing, disabled, lock, select }: Props) {
   const active = useRef<AbortController | null>(null)
-  const [step, setStep] = useState<'export' | 'import'>()
+  const retry = useMemo(() => createReviewRetry(data, original, backing), [data, original, backing])
+  const [step, setStep] = useState<'export' | 'import' | 'review'>()
+  const [notice, setNotice] = useState(reviewNotice(data))
   const [error, setError] = useState('')
   const busy = !!step
   const blocked = busy || disabled
@@ -38,10 +42,11 @@ export default function DesktopReview({ data, original, backing, disabled, lock,
   function cancel() {
     active.current?.abort()
     active.current = null
+    if (step === 'review') setNotice('已取消复核，当前曲谱保持不变。')
     setStep(undefined)
     lock(false)
   }
-  async function run(action: 'export' | File) {
+  async function run(action: 'export' | 'review' | File) {
     if (disabled || active.current) return
     if (typeof action !== 'string' && !/\.nsresult$/i.test(action.name)) {
       setError('请选择本机工具生成的 .nsresult 结果文件。')
@@ -53,6 +58,19 @@ export default function DesktopReview({ data, original, backing, disabled, lock,
     setStep(typeof action === 'string' ? action : 'import')
     lock(true)
     try {
+      if (action === 'review') {
+        setNotice('正在准备复核…')
+        const result = await retry(request.signal, (progress) => {
+          if (request.signal.aborted) return
+          const size = downloadSize(progress)
+          setNotice(audioStage(progress) + (size ? ' · ' + size : '…'))
+        })
+        if (request.signal.aborted) return
+        if ('fallback' in result && result.fallback)
+          setNotice('复核仍未完成。可保存当前曲谱，或检查网络后重试。')
+        else select(result)
+        return
+      }
       if (action === 'export') {
         const blob = await makeTask(data, original, backing, request.signal)
         if (!request.signal.aborted) downloadTask(blob)
@@ -64,12 +82,15 @@ export default function DesktopReview({ data, original, backing, disabled, lock,
       const preview = buildSong({ ...next.data, author: next.data.author || '作者未知' })
       select({ data: next.data, preview })
     } catch (reason) {
-      if (!request.signal.aborted)
-        setError(
-          reason instanceof Error && !(reason instanceof DOMException)
-            ? reason.message
-            : '处理未完成，请重试或继续使用原谱。',
-        )
+      if (!request.signal.aborted) {
+        if (action === 'review') setNotice('复核未完成，当前曲谱保持不变。')
+        else
+          setError(
+            reason instanceof Error && !(reason instanceof DOMException)
+              ? reason.message
+              : '处理未完成，请重试或继续使用原谱。',
+          )
+      }
     } finally {
       if (active.current === request && !request.signal.aborted) {
         active.current = null
@@ -81,9 +102,18 @@ export default function DesktopReview({ data, original, backing, disabled, lock,
   return (
     <div className="review-fallback">
       <p className="draft-note" role="status">
-        网页没能完成旋律复核，仍可试听并保存分轨得到的曲谱。
+        {notice}
+        {step === 'review' ? (
+          <Button type="link" onClick={cancel}>
+            取消复核
+          </Button>
+        ) : (
+          <Button type="link" disabled={blocked} onClick={() => void run('review')}>
+            重试复核
+          </Button>
+        )}
       </p>
-      {crypto.subtle && (
+      {crypto.subtle && canEnhance(data) && (
         <Collapse
           ghost
           classNames={{ header: 'tools-trigger', body: 'tools-body' }}
@@ -149,7 +179,7 @@ export default function DesktopReview({ data, original, backing, disabled, lock,
                   <p className="native-privacy">
                     任务含人声，请勿分享。工具暂无发布者签名，若系统阻止运行，可直接使用当前曲谱。
                   </p>
-                  {busy && (
+                  {busy && step !== 'review' && (
                     <Button type="link" onClick={cancel}>
                       取消处理
                     </Button>
