@@ -9,6 +9,7 @@ import { pianoLevels, pianoStrokes } from './pianoLevels'
 import { applyDynamics, vocalStrokes, type Stroke } from './performanceDynamics'
 import { enhancedKey, fileKey } from './fileKey'
 import { runEnhancement } from './runEnhancement'
+import { splitVowels } from './vowelBoundary'
 
 export const nativeDownloads = [
   {
@@ -29,7 +30,6 @@ function automatic(data: Definition): data is VocalDraft {
     data.backing === true &&
     !data.sheet.title &&
     !data.sheet.instrumental &&
-    !data.sheet.performanceVersion &&
     data.sheet.vocalAnalysis === analysisVersion &&
     Array.isArray(data.sheet.phrasing) &&
     !!data.sheet.phrasing.length &&
@@ -39,11 +39,15 @@ function automatic(data: Definition): data is VocalDraft {
 }
 
 export function canEnhance(data: Definition): data is VocalDraft {
-  return automatic(data) && !data.sheet.nativeVersion
+  return automatic(data) && !data.sheet.nativeVersion && !data.sheet.performanceVersion
 }
 
 export function canReviewPerformance(data: Definition): data is VocalDraft {
-  return automatic(data) && (!data.sheet.nativeVersion || !!enhancedKey(data))
+  if (!automatic(data)) return false
+  if (!data.sheet.nativeVersion) return !data.sheet.performanceVersion
+  return (
+    !!enhancedKey(data) && (!data.sheet.performanceVersion || data.sheet.performanceVersion === 1)
+  )
 }
 
 async function identify(data: Definition, original: Blob, signal: AbortSignal, web = false) {
@@ -86,11 +90,20 @@ export async function enhanceHere(
   backing: Blob,
   signal: AbortSignal,
 ) {
-  const { originalScore, notes, pcm } = await prepare(data, original, backing, signal, true)
+  const { originalScore, pcm } = await prepare(data, original, backing, signal, true)
+  const { sheet } = originalScore.data
+  // 只在网页自动复核时恢复被合并的字头。原谱、文件任务和它们的摘要保持不变。
+  const { notes, curves } = splitVowels(
+    pcm,
+    originalScore.notes,
+    sheet.expression as unknown[],
+    sheet.bpm,
+  )
   const voice = vocalStrokes(pcm, notes)
-  const mode = originalScore.data.sheet.nativeVersion ? 'timing' : 'performance'
+  const { nativeVersion, performanceVersion } = sheet
+  const mode = performanceVersion === 1 ? 'layers' : nativeVersion ? 'timing' : 'performance'
   const changes = await runEnhancement({ notes, pcm, mode }, signal)
-  return applyChanges(originalScore, changes, signal, voice)
+  return applyChanges({ ...originalScore, notes }, changes, signal, voice, curves)
 }
 
 // v1 固定 22.05 kHz 单声道小端 PCM。文件只携带人声残差和音符，不包含原文件名、歌词或伴奏。
@@ -117,7 +130,25 @@ export async function makeTask(
 
 const invalid = '增强结果不完整或超出调整范围，请重新处理任务。'
 
-function readChanges(rows: unknown, notes: Phrasing, timed: boolean): Phrasing {
+// 只有网页声部复核能把抢先跳到和声的键移回主线。检查两侧时值和音程，
+// 文件任务的三列协议仍然只接受两半音以内或整八度的修正。
+function resolvesLeap(notes: Phrasing, i: number, key: number) {
+  if (i < 2 || i + 2 >= notes.length) return false
+  const [start, end, from] = notes[i]!
+  const left = notes[i - 1]!,
+    right = notes[i + 1]!
+  const jump = (k: number) => Math.max(Math.abs(left[2] - k), Math.abs(right[2] - k))
+  return (
+    end - start >= 165 &&
+    start - left[1] <= 130 &&
+    right[0] - end <= 130 &&
+    Math.abs(from - key) <= 5 &&
+    jump(from) >= 5 &&
+    jump(key) <= Math.min(4, jump(from) - 2)
+  )
+}
+
+function readChanges(rows: unknown, notes: Phrasing, timed: boolean, layers: boolean): Phrasing {
   if (!Array.isArray(rows) || rows.length !== notes.length) throw new Error(invalid)
   let previous = 0
   return notes.map(([start, end, midi, velocity], i) => {
@@ -129,7 +160,8 @@ function readChanges(rows: unknown, notes: Phrasing, timed: boolean): Phrasing {
     if (
       key < 21 ||
       key > 108 ||
-      (distance > 2 && distance !== 12) ||
+      (distance > 2 && distance !== 12 && !(timed && resolvesLeap(notes, i, key))) ||
+      (layers && (!timed || touch !== velocity || attack !== start || stop !== end)) ||
       touch < 1 ||
       touch > 127 ||
       Math.abs(touch - velocity) > 10 ||
@@ -177,13 +209,14 @@ async function applyChanges(
   rows: unknown,
   signal: AbortSignal,
   voice?: Stroke[],
+  curves = data.sheet.expression as unknown[],
 ) {
   signal.throwIfAborted()
   const timed = !!voice && Array.isArray(rows) && rows[0]?.length === 4
-  const phrasing = readChanges(rows, notes, timed)
-  const curves = data.sheet.expression as unknown[]
+  const layers = data.sheet.performanceVersion === 1
+  const phrasing = readChanges(rows, notes, timed, layers)
   let pitchChanges = 0,
-    touchChanges = 0
+    touchChanges = notes.length - (data.sheet.phrasing as Phrasing).length
   const aligned = phrasing.map(([start, stop, key, touch], i) => {
     const [from, end, midi, velocity] = notes[i]!
     if (touch !== velocity || end !== stop || from !== start) touchChanges++
@@ -214,7 +247,8 @@ async function applyChanges(
     }
   })
   const expression =
-    timed && voice
+    // 已按实际琴声平衡过的旧自动谱不重复叠加力度补偿。
+    timed && voice && !layers
       ? applyDynamics(
           phrasing,
           aligned,
@@ -232,7 +266,7 @@ async function applyChanges(
       sheet: {
         ...data.sheet,
         nativeVersion: 1,
-        ...(timed && { performanceVersion: 1 }),
+        ...(timed && { performanceVersion: 2 }),
         nativeKey,
         phrasing,
         expression,

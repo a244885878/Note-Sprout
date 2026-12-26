@@ -1,5 +1,6 @@
 #include "analysis.hpp"
 #include "articulation.hpp"
+#include "lead.hpp"
 
 #include <cstdint>
 #include <type_traits>
@@ -47,11 +48,14 @@ EXPORT(analyze) int analyze() {
     return 1;
 }
 
-// 网页先确定键位和时值，再由真实播放器测量力度。旧版已复核的自动谱
-// 只补做时值处理，不叠加第二次音高校正或改动手工触键。
+// 网页先确定键位和时值，再由真实播放器测量力度。旧复核谱不重跑旧的音高
+// 和力度算法，已有乐句时值的谱只补做声部判断。文件交换仍走 analyze。
 EXPORT(perform) int perform(int reviewed) {
-    if (!ready()) return 0;
-    if (!reviewed) notesprout::analyzeNotes(voice, notes);
-    notesprout::articulate(voice, notesprout::taskRate, notes);
+    if (!ready() || reviewed < 0 || reviewed > 2) return 0;
+    const auto input = notes;
+    if (reviewed == 0) notesprout::analyzeNotes(voice, notes);
+    // 两种判断都基于输入谱，纠错不会在同一键上叠加。
+    notesprout::lead::review(voice, notesprout::taskRate, input, notes);
+    if (reviewed < 2) notesprout::articulate(voice, notesprout::taskRate, notes);
     return ready() ? 1 : 0;
 }

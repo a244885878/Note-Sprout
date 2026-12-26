@@ -75,6 +75,7 @@ function pickup(
 // 渐弱不会被当成韵母改变。只在候选拍点计算，避免整曲逐帧做频谱分析。
 function vowelChange(pcm: Float32Array, i: number) {
   const center = i * 80 + 40
+  if (center < 480 || center + 480 > pcm.length) return 0
   function spectrum(from: number) {
     const ac = new Float64Array(9)
     for (let j = from; j < from + 312; j++) {
@@ -94,18 +95,44 @@ function phrasingPulse(notes: Onset[], bpm: number) {
   if (!Number.isFinite(bpm) || bpm < 30 || bpm > 300) return
   const step = 30 / bpm
   const angle = (2 * Math.PI) / step
-  let x = 0,
-    y = 0,
-    count = 0
-  for (const n of notes) {
-    if (n.end - n.start < 0.11) continue
-    x += Math.cos(n.start * angle)
-    y += Math.sin(n.start * angle)
-    count++
-  }
-  if (count < 12 || Math.hypot(x, y) < 0.29 * count) return
+  // 保存未校正的起点，前面一个字的移动不能改变后面的参照。
+  const beats = notes
+    .filter((n) => n.end - n.start >= 0.11)
+    .map(({ start }) => ({ start, x: Math.cos(start * angle), y: Math.sin(start * angle) }))
+  if (beats.length < 12) return
+  const x = beats.reduce((sum, b) => sum + b.x, 0)
+  const y = beats.reduce((sum, b) => sum + b.y, 0)
+  const length = Math.hypot(x, y)
+  const clamp = (v: number) => Math.max(0, Math.min(1, v))
+  // 全曲节拍从不清楚到稳定时逐渐采信。避免一次转码的细微变化，
+  // 就让所有延音同时开启或关闭按拍分字。
+  const confidence = clamp((length / beats.length - 0.2) / 0.18)
+  if (!confidence) return
   const origin = Math.atan2(y, x) / angle
-  return (t: number) => origin + Math.round((t - origin) / step) * step - t
+  const shift = (t: number) => origin + Math.round((t - origin) / step) * step - t
+  function weight(t: number) {
+    if (confidence === 1) return 1
+    // 只在不确定时看前后三小节。把局部起音投影到全曲拍点方向，
+    // 反拍或稀疏的字头不够支持在长音中再次击键。
+    const radius = step * 24
+    let lo = 0,
+      hi = beats.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (beats[mid]!.start < t - radius) lo = mid + 1
+      else hi = mid
+    }
+    let sum = 0,
+      count = 0
+    for (let i = lo; i < beats.length && beats[i]!.start <= t + radius; i++) {
+      const b = beats[i]!
+      sum += (b.x * x + b.y * y) / length
+      count++
+    }
+    const support = sum / Math.max(12, count)
+    return clamp(confidence + (3 * support - 1) * confidence * (1 - confidence))
+  }
+  return { shift, weight }
 }
 
 export function syllables(
@@ -172,6 +199,7 @@ export function syllables(
     }
     let stable = 0,
       supported = 0,
+      matching = 0,
       weight = 0,
       sum = 0
     for (let i = start; i < end; i++) {
@@ -180,6 +208,8 @@ export function syllables(
       const q = confidence(i)
       if (q >= 0.72 && Math.abs(diff) < 0.4) stable++
       if (q > 0.55 && Math.abs(diff) <= 0.55) supported++
+      if (q >= 0.4 && Math.abs(diff) < 0.45 && Math.abs(detected[bin(i)]! - n.midi) < 0.5)
+        matching++
       const w = levels[i]! * (0.25 + q)
       sum += w * diff
       weight += w
@@ -188,19 +218,40 @@ export function syllables(
     // 独立短音、清楚稳定的快速音阶及重复咬字保留各自的起点。
     const outside = !tonal(n.midi) && (tonal(n.midi - 1) || tonal(n.midi + 1))
     const scoop = right && !left && right.midi - n.midi >= 8 && stable < length * 0.8
+    // 短促跳进的两端容易被前后音压住。中心唱稳、两条音高曲线一致，
+    // 又明显重于邻音或回到原键时，保留这次跳进。
+    const jump =
+      left &&
+      right &&
+      right.midi !== n.midi &&
+      length <= limit &&
+      Math.abs(n.midi - left.midi) >= 2 &&
+      Math.abs(n.midi - left.midi) <= 7 &&
+      stable >= 4 &&
+      matching >= length * 0.8 &&
+      (left.midi === right.midi ||
+        Math.max(...levels.subarray(start, end)) >
+          1.15 *
+            Math.max(
+              ...levels.subarray(Math.max(0, start - 8), start),
+              ...levels.subarray(end, end + 8),
+            ))
     const articulated =
-      !outside &&
-      ((pulse && Math.abs(pulse(n.start)) < 0.044 && stable >= length * 0.4) ||
-        (length >= 8 && supported >= length * 0.63) ||
-        (length >= 9 && !right && supported >= length * 0.5 && stable >= 2) ||
-        (left &&
-          left.midi !== n.midi &&
-          Math.abs(left.midi - n.midi) <= 5 &&
-          length >= 8 &&
-          length <= limit &&
-          supported >= length * 0.5 &&
-          stable >= 2 &&
-          shortAttack(levels, start, end)))
+      jump ||
+      (!outside &&
+        ((pulse &&
+          stable >= length * 0.4 &&
+          Math.abs(pulse.shift(n.start)) < 0.044 * pulse.weight(n.start)) ||
+          (length >= 8 && supported >= length * 0.63) ||
+          (length >= 9 && !right && supported >= length * 0.5 && stable >= 2) ||
+          (left &&
+            left.midi !== n.midi &&
+            Math.abs(left.midi - n.midi) <= 5 &&
+            length >= 8 &&
+            length <= limit &&
+            supported >= length * 0.5 &&
+            stable >= 2 &&
+            shortAttack(levels, start, end))))
     const passing =
       length <= limit &&
       (left || right) &&
@@ -274,7 +325,7 @@ export function syllables(
 
 function repeatSyllables(
   result: Onset[],
-  pulse: (t: number) => number,
+  pulse: NonNullable<ReturnType<typeof phrasingPulse>>,
   bpm: number,
   pitch: Float32Array,
   levels: Float32Array,
@@ -286,21 +337,23 @@ function repeatSyllables(
   const smoothed = (i: number) => (levels[i - 1]! + 2 * levels[i]! + levels[i + 1]!) / 4
   for (const n of result) {
     const previous = notes.at(-1)
-    const shift = pulse(n.start)
+    const shift = pulse.shift(n.start)
+    const weight = pulse.weight(n.start)
+    const pull = weight ** 2
     if (
       previous &&
-      Math.abs(shift) < 0.058 &&
+      Math.abs(shift) < 0.058 * pull &&
       n.end - n.start > 0.12 &&
       n.start - previous.start > 0.12 &&
       n.start - previous.end < 0.2
     ) {
-      const at = frame(n.start + shift * 0.26) / 100
-      if (previous.end >= n.start - 0.025 || previous.end > at) previous.end = at
+      const at = frame(n.start + shift * 0.26 * pull) / 100
+      if (previous.end >= n.start - 0.025 * pull || previous.end > at) previous.end = at
       n.start = at
     }
     // 同音快念常没有完整的无声帧。在一个拍点周围只挑一个字头。
     const end = frame(n.end)
-    for (let beat = n.start + pulse(n.start); beat < n.end; beat += 30 / bpm) {
+    for (let beat = n.start + pulse.shift(n.start); weight > 0 && beat < n.end; beat += 30 / bpm) {
       const tick = frame(beat)
       if (tick < frame(n.start) + 14 || tick > end - 9) continue
       let valley = tick,
@@ -316,6 +369,16 @@ function repeatSyllables(
         Math.max(...levels.subarray(valley + 3, valley + 10)),
       )
       const dip = smoothed(valley) / shoulders
+      // 拍点越不确定，越需要同时听到音色改变、收音和足够长的后一个元音。
+      const doubt = 1 - weight
+      const distinct =
+        change > 0.42 &&
+        dip < 0.63 &&
+        tick - frame(n.start) >= 16 &&
+        end - tick >= 13 &&
+        shoulders > 0.04
+      if (!distinct && (change < doubt || dip * doubt > 0.2 || end - tick < 9 + 10 * doubt))
+        continue
       const consonant = dip < 0.59 && q < 0.68
       const vowel = change > 0.47 && (q < 0.63 || dip < 0.67)
       const layered = change > 0.31 && q < 0.5 && dip < 0.7

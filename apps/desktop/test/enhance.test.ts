@@ -89,6 +89,108 @@ test('短转音、无声和重叠输入不被当作同键再击', () => {
   expect(() => analyze(engine, { pcm, notes: notes.slice().reverse(), mode: 'timing' })).toThrow()
 })
 
+// 仅用合成的泛音列检验声部。三次之间有整段静音，时间轴故意不对齐网格。
+function layered(keys: number[], lower = 0, upper = 0, refKey = 63) {
+  const notes: EnhancementTask['notes'] = []
+  const pcm = new ArrayBuffer(13 * rate * 2)
+  const samples = new DataView(pcm)
+  for (let take = 0; take < 3; take++) {
+    for (const [j, key] of keys.entries()) {
+      const start = take * 5100 + j * 285
+      const target = take === 1 && j === 2 ? refKey : key
+      const sung = take < 2 ? target : key
+      const end = start + 273
+      notes.push([start, end, target, 70])
+      for (let i = Math.ceil((start * rate) / 1000); i < (end * rate) / 1000; i++) {
+        function vowel(k: number) {
+          const x = ((2 * Math.PI * 440 * 2 ** ((k - 69) / 12)) / rate) * i
+          return Math.sin(x) + 0.52 * Math.sin(x * 2) + 0.36 * Math.sin(x * 3)
+        }
+        let sample = vowel(sung)
+        if (take === 2 && j >= 2 && j < keys.length - 2)
+          sample += lower * vowel(sung - 12) + upper * vowel(sung + 4)
+        samples.setInt16(2 * i, Math.round(sample * 5200), true)
+      }
+    }
+  }
+  return { pcm, notes, mode: 'layers' as const }
+}
+
+test('叠唱抢先跳到和声时，须有两遍相同上下文与本次基音、谐波共同作证', () => {
+  const input = layered([61, 60, 63, 66, 65], 0, 0.43)
+  input.notes[12]![2] = 67
+  const result = analyze(engine, input)
+  expect(result[12]).toEqual([63, 70, input.notes[12]![1], input.notes[12]![0]])
+  // 同一句只出现过一次，或本次和声势均力敌，均不代选主唱。
+  input.notes[0]![2]++
+  expect(analyze(engine, input)[12]![0]).toBe(67)
+  const dual = layered([61, 60, 63, 66, 65], 0, 1)
+  dual.notes[12]![2] = 67
+  expect(analyze(engine, dual)[12]![0]).toBe(67)
+  const opposed = layered([61, 60, 63, 66, 65], 0, 0.4, 67)
+  opposed.notes[12]![2] = 67
+  expect(analyze(engine, opposed)[12]![0]).toBe(67)
+})
+
+test('连续掉八度须整组有证据，两边跨气口或能听到真正低声部时保持原键', () => {
+  const keys = [60, 61, 63, 64, 65, 64]
+  for (const lower of [0, 0.8]) {
+    const input = layered(keys, lower)
+    input.notes[14]![2] -= 12
+    input.notes[15]![2] -= 12
+    const result = analyze(engine, input)
+    expect(result.slice(14, 16).map(([key]) => key)).toEqual(lower ? [51, 52] : [63, 64])
+    if (!lower) {
+      input.notes[13]![1] -= 115
+      expect(
+        analyze(engine, input)
+          .slice(14, 16)
+          .map(([key]) => key),
+      ).toEqual([51, 52])
+    }
+  }
+})
+
+test('参考段只有谱面相同、实际未唱出高音时，不据此抬高八度', () => {
+  const input = layered([60, 61, 63, 64, 65, 64], 0.2)
+  input.notes[14]![2] -= 12
+  input.notes[15]![2] -= 12
+  new Int16Array(input.pcm).fill(0, 0, 220500)
+  expect(
+    analyze(engine, input)
+      .slice(14, 16)
+      .map(([key]) => key),
+  ).toEqual([51, 52])
+})
+
+test('仅一遍参照时要匹配至少五个连续音，弱低声部和跨换气的参照都不抬高', () => {
+  function once(lower = 0) {
+    const input = layered([60, 61, 63, 64, 65, 64], lower)
+    input.notes[2]![2] = 67
+    input.notes[14]![2] -= 12
+    input.notes[15]![2] -= 12
+    return input
+  }
+  const keys = (input: ReturnType<typeof once>) =>
+    analyze(engine, input)
+      .slice(14, 16)
+      .map(([key]) => key)
+  expect(keys(once())).toEqual([63, 64])
+  expect(keys(once(0.2))).toEqual([51, 52])
+  const brief = once()
+  brief.notes[6]![2]++
+  brief.notes[11]![2]++
+  expect(keys(brief)).toEqual([51, 52])
+  const breath = once()
+  breath.notes[7]![1] -= 115
+  expect(keys(breath)).toEqual([51, 52])
+  const single = once()
+  single.notes[15]![2] += 12
+  expect(keys(single)).toEqual([63, 64])
+  single.notes[6]![2]++
+  expect(keys(single)).toEqual([51, 64])
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()

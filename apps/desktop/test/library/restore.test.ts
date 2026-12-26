@@ -103,12 +103,38 @@ test('有完整标识的旧复核谱只补演奏处理，不分轨、不覆盖�
   expect(old).toEqual(before)
 })
 
+test('已有乐句的自动谱只核对声部，不重复改时值与力度，也不重写已保存的文件', async () => {
+  const old = automatic({ nativeVersion: 1, nativeKey: 'b'.repeat(64), performanceVersion: 1 })
+  const before = structuredClone(old)
+  const { song } = saved(old)
+  vi.mocked(runEnhancement).mockResolvedValueOnce([[60, 75, 200, 0]])
+  const result = await restoreScore(song, backing, signal)
+  expect(runEnhancement).toHaveBeenCalledWith(expect.objectContaining({ mode: 'layers' }), signal)
+  expect(result?.solo.phrasing).toEqual(before.sheet.phrasing)
+  expect(result?.vocal).toBe(song.vocal)
+  expect(result?.fallback).toBeUndefined()
+  expect(old).toEqual(before)
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(runEnhancement).toHaveBeenCalledTimes(1)
+  expect(recover).not.toHaveBeenCalled()
+})
+
 test('新导入回退谱、手工谱、已处理或缺少来源的旧谱、器乐和指弹不再复核', async () => {
   for (const song of [
     buildSong(automatic(), 'fresh'),
     saved(automatic({ title: '手工校对' })).song,
     saved(automatic({ nativeVersion: 1 })).song,
-    saved(automatic({ nativeVersion: 1, nativeKey: 'c'.repeat(64), performanceVersion: 1 })).song,
+    saved(automatic({ nativeVersion: 1, nativeKey: 'c'.repeat(64), performanceVersion: 2 })).song,
+    saved(automatic({ nativeVersion: 1, nativeKey: 'c'.repeat(64), performanceVersion: 3 })).song,
+    saved(
+      automatic({
+        title: '改过',
+        nativeVersion: 1,
+        nativeKey: 'c'.repeat(64),
+        performanceVersion: 1,
+      }),
+    ).song,
+    saved(automatic({ performanceVersion: 1 })).song,
     saved(automatic({ title: '已校正', nativeVersion: 1, nativeKey: 'c'.repeat(64) })).song,
     saved(automatic({ instrumental: true })).song,
     qingtian,

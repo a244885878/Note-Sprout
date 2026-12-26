@@ -1,7 +1,8 @@
 import type { Phrasing } from '../library/phrasing'
 
 export type EnhancementTask = { pcm: ArrayBuffer; notes: Phrasing } & (
-  { mode?: undefined; levels: number[] } | { mode: 'performance' | 'timing'; levels?: undefined }
+  | { mode?: undefined; levels: number[] }
+  | { mode: 'performance' | 'timing' | 'layers'; levels?: undefined }
 )
 
 type Engine = {
@@ -37,7 +38,8 @@ export function analyze(module: WebAssembly.Module, { pcm, notes, levels, mode }
   const fields = rows()
   // 未渲染时用 -100 dB 跳过旧版力度校正。网页在新时值上只校准一次。
   notes.forEach((note, i) => fields.set([...note, levels?.[i] ?? -10000], i * 5))
-  if ((mode ? core.perform(Number(mode === 'timing')) : core.analyze()) !== 1) throw new Error()
+  const reviewed = { performance: 0, timing: 1, layers: 2 }
+  if ((mode ? core.perform(reviewed[mode]) : core.analyze()) !== 1) throw new Error()
   const result = rows()
   return notes.map((_, i) => {
     const row = [result[i * 5 + 2]!, result[i * 5 + 3]!, result[i * 5 + 1]!]

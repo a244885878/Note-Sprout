@@ -14,13 +14,30 @@ function power(levels: Float32Array, from: number, to: number) {
 
 // 混响仍能给出很稳定的音高。最近两次发声的同音残留若比原音
 // 低约 12 dB，且从上一键开始衰减、没有新的起音，不要重新击弦。
-function fadingEcho(n: Onset, notes: Onset[], levels: Float32Array) {
+function fadingEcho(n: Onset, notes: Onset[], levels: Float32Array, detected: Float32Array) {
   const prior = notes.at(-1)?.midi === n.midi ? notes.at(-1) : notes.at(-2)
   if (!prior || prior.midi !== n.midi || n.start - prior.end > 0.32) return false
   const start = tick(n.start),
     end = tick(n.end)
   if (start < 3 || end - start < 6) return false
   const initial = levels[start]!
+  // 收声后有时只剩平坦的混响底，落键偏移几十毫秒就看不到原来的
+  // 下降沿。只滤掉前一键后极弱、没有重新起振、模型也不支持的短尾。
+  if (
+    prior === notes.at(-1) &&
+    end - start <= 20 &&
+    initial < levels[start - 3]! * 0.52 &&
+    Math.min(levels[start - 1]!, levels[start - 2]!) >= initial * 0.7
+  ) {
+    const peak = Math.max(...levels.subarray(start, end))
+    const before = Math.max(
+      ...levels.subarray(Math.max(start - 23, tick(prior.start)), tick(prior.end)),
+    )
+    if (peak < before * 0.17 && peak < 1.6 * initial) {
+      for (let i = start; i < end; i++) if ((detected[model(i) + 1] ?? 0) > 0.72) return false
+      return true
+    }
+  }
   return (
     initial < levels[start - 1]! &&
     initial < levels[start - 3]! &&
@@ -171,7 +188,7 @@ export function sustain(
     const joined = prev && n.start - prev.end <= 0.05
     const start = tick(n.start),
       end = tick(n.end)
-    if (joined && duration < step * 1.2 && fadingEcho(n, notes, levels)) continue
+    if (joined && duration < step * 1.2 && fadingEcho(n, notes, levels, detected)) continue
     // 两个人一起收音时，跟踪器也会在下一字之前暂时跟到上方和声。
     // 只检查短暂衰减的音，仍须从频谱确认前一个键还在唱。
     const fading =

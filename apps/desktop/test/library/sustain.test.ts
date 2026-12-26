@@ -32,6 +32,17 @@ function sample(key: (t: number) => number, signal?: (i: number) => number, seco
   }
 }
 
+test('收声后贴着上一字的微弱同音残响不再击键，清楚或重新变响的弱音照弹', () => {
+  const line = () => [note(57, 0.1, 0.5), note(57, 0.54, 0.69)]
+  const { levels, detected, play } = sample(() => 57)
+  levels.fill(0.04, 50, 54).fill(0.01, 54)
+  expect(play(...line())).toHaveLength(2)
+  for (let i = 1; i < detected.length; i += 2) detected[i] = 0.52
+  expect(play(...line())).toEqual([line()[0]])
+  levels.fill(0.02, 60, 69)
+  expect(play(...line())).toHaveLength(2)
+})
+
 test('持续主音上方的和声不触发换键，真正唱出的三度回转要保留', () => {
   const key = (t: number) => (t >= 0.5 && t < 0.75 ? 64 : 60)
   const turn = () => [note(60, 0.1, 0.5), note(64, 0.5, 0.75), note(60, 0.75, 1.2)]

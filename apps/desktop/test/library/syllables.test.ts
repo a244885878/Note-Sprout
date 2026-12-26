@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { syllables } from '../../src/transcribe/syllables'
+import { sing } from '../../src/transcribe/vocalScore'
 import { alignLinkedOnsets, clearEchoes } from '../../src/transcribe/rhythm'
 import type { Onset } from '../../src/transcribe/pitch'
 
@@ -151,6 +152,114 @@ test('相同拍点上重复咬字需要能量或音色证据，持续元音不�
   const result = evaluate(notes(), pitch, 0.55, levels)
   expect(result).toHaveLength(14)
   expect(result.at(-1)?.start).toBeCloseTo(3.5, 1)
+})
+
+test('全曲节奏证据处于临界时，远处一个起音的差异不会把末尾的持续元音拆开', () => {
+  // 同一段录音，开头一个字被识别在正拍或反拍。合成相位集中度分别
+  // 略高于、略低于旧阈值 0.29。末尾元音只短暂变弱，没有重新开口。
+  function last(early: boolean) {
+    const notes = Array.from({ length: 100 }, (_, i) => {
+      const off = i % 3 === 0 || i === 1 || (early && i === 2)
+      const start = i * 0.5 + (off ? 0.125 : 0)
+      return { start, end: start + 0.18, midi: 57 }
+    })
+    notes.push({ start: 50, end: 51, midi: 57 })
+    const pitch = new Float32Array(5100).fill(57)
+    const levels = new Float32Array(5100).fill(0.12).fill(0.068, 5049, 5052)
+    return evaluate(notes, pitch, 0.55, levels).filter((n) => n.start >= 50)
+  }
+  const held = [{ start: 50, end: 51, midi: 57 }]
+  expect(last(true)).toEqual(held)
+  expect(last(false)).toEqual(held)
+})
+
+function softPulse(shift: boolean, offbeats = 14) {
+  const samples = new Float32Array(21 * 8000)
+  for (let i = 0; i < 40; i++) {
+    const off = Math.floor(((i + 1) * offbeats) / 40) !== Math.floor((i * offbeats) / 40)
+    const first = i * 4000 + (off && !(shift && i === 2) ? 1000 : 0)
+    for (let j = first; j < first + 1440; j++)
+      samples[j] = 0.16 * Math.sin((2 * Math.PI * 220 * j) / 8000)
+  }
+  return samples
+}
+
+test.each([0.49, 0.93])('模型置信度 %f 时，远处起音变化不影响末尾换元音的重击', (confidence) => {
+  function last(shift: boolean) {
+    const samples = softPulse(shift)
+    for (let i = 20 * 8000; i < samples.length; i++) {
+      const p = (2 * Math.PI * 220 * i) / 8000
+      const harmonic = i < 20.5 * 8000 ? 2 : 5
+      const level = i >= 20.49 * 8000 && i < 20.52 * 8000 ? 0.58 : 1
+      samples[i] = level * 0.16 * (Math.sin(p) + 0.85 * Math.sin(harmonic * p))
+    }
+    const detected = Float32Array.from({ length: 21 * 125 }, (_, i) =>
+      i % 2 === 0 ? 57 : Math.abs(i * 0.008 - 20.5) < 0.028 ? confidence : 0.93,
+    )
+    return sing(samples, detected, 120).phrasing.filter(([start]) => start >= 19950)
+  }
+  for (const moved of [false, true]) {
+    const tail = last(moved)
+    expect(tail.map((n) => n[2])).toEqual([57, 57])
+    expect(Math.abs(tail[1]![0] - 20500)).toBeLessThanOrEqual(40)
+  }
+})
+
+test.each([
+  [57, 0],
+  [64, 0.02],
+  [60, 0.02],
+] as const)('弱拍里明确跳进再落到 %i，保留中央唱稳的短音', (goal, shift) => {
+  const samples = softPulse(false)
+  const key = (t: number) => (t < 20.52 + shift ? 57 : t < 20.61 + shift ? 62 : goal)
+  for (let i = 20 * 8000; i < samples.length; i++) {
+    const midi = key(i / 8000)
+    const hz = 220 * 2 ** ((midi - 57) / 12)
+    samples[i] = (midi === 62 ? 0.24 : 0.16) * Math.sin((2 * Math.PI * hz * i) / 8000)
+  }
+  const detected = Float32Array.from({ length: 21 * 125 }, (_, i) => {
+    const t = (i >> 1) * 0.016
+    if (i % 2 === 0) return key(t)
+    return t < 20.508 + shift || t > 20.622 + shift || Math.abs(t - 20.57 - shift) < 0.025
+      ? 0.93
+      : 0.45
+  })
+  expect(
+    sing(samples, detected, 120)
+      .phrasing.slice(-3)
+      .map((n) => n[2]),
+  ).toEqual([57, 62, goal])
+})
+
+test('元音末尾不足一个分析窗，截断或补静音得到同样的持键', () => {
+  const audio = softPulse(false, 13)
+  for (let i = 20 * 8000; i < 20.6 * 8000; i++) {
+    const p = (2 * Math.PI * 220 * i) / 8000
+    const level = i >= 20.49 * 8000 && i < 20.52 * 8000 ? 0.4 : 1
+    audio[i] = level * 0.16 * (Math.sin(p) + 0.85 * Math.sin(2 * p))
+  }
+  const detected = Float32Array.from({ length: 21 * 125 }, (_, i) =>
+    i % 2 === 0 ? 57 : Math.abs(i * 0.008 - 20.5) < 0.028 ? 0.55 : 0.93,
+  )
+  const tail = (stop: number) =>
+    sing(audio.slice(0, stop * 8000), detected, 120).phrasing.filter(([start]) => start > 19950)
+  expect(tail(20.9)).toHaveLength(1)
+  expect(tail(20.6)).toEqual(tail(20.9))
+})
+
+test('真静音之后重新发声的弱字保留，不能按残响处理', () => {
+  const samples = Float32Array.from({ length: 8000 }, (_, i) => {
+    const level = i < 4000 ? 0.25 : i < 4080 ? 0.06 : i < 4240 ? 0 : i < 5520 ? 0.028 : 0
+    return level * Math.sin((2 * Math.PI * 220 * i) / 8000)
+  })
+  const detected = Float32Array.from({ length: 126 }, (_, i) =>
+    i % 2 === 0 ? 57 : i * 0.008 < 0.5 ? 0.92 : 0.69,
+  )
+  const line = sing(samples, detected, 120).phrasing
+  expect(line.map(([start, end, key]) => [start, end, key])).toEqual([
+    [0, 510, 57],
+    [530, 690, 57],
+  ])
 })
 
 test('同音换元音有独立字头，单纯改变音量和轻微颤音不重新落键', () => {
