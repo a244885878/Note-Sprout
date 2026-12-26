@@ -20,7 +20,31 @@ export type Expression = {
 // 人声的亮度包络仍然存在，不能因此退回不带连奏控制的普通琴谱。
 export const vocalExpression = (curve?: Expression) => curve?.step === 0.01 || !!curve?.brightness
 
+// 长谱装不下完整字段名时，把每个音的表情按固定顺序写成一行。
+// 后五列沿用 piano 的顺序，JSON 将缺省值写为 null。最后两列实测值可一起省略。
+export function expressionRow(n: Expression, measured: boolean) {
+  const row = [
+    n.step,
+    n.cents,
+    n.levels,
+    n.brightness,
+    n.backingDb,
+    n.pianoJoinDb,
+    n.pianoAccentDb,
+    n.pianoDipDb,
+  ] as const
+  return measured && (n.pianoBalanceDb !== undefined || n.pianoDampDb !== undefined)
+    ? ([...row, n.pianoBalanceDb, n.pianoDampDb] as const)
+    : row
+}
+
 export function readExpression(input: unknown, milliseconds: number): Expression | undefined {
+  if (Array.isArray(input)) {
+    if (input.length !== 8 && input.length !== 10) return
+    const [step, cents, levels, brightness, backingDb, ...piano] = input as unknown[]
+    if (piano.length === 3) piano.push(undefined, undefined)
+    input = { step, cents, levels, brightness, backingDb, piano }
+  }
   if (!input || typeof input !== 'object') return
   // 长曲导出时可把五个可选的钢琴参数合在一行。空位是 null，
   // 展开后仍逐项做范围检查，不让损坏的值进入 Web Audio。

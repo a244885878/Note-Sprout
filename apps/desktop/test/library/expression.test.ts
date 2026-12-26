@@ -69,6 +69,27 @@ test('异常曲线不干扰示范轨基本音符', () => {
   expect(demoTrack([[0, 40, 64, 70]], [good])[0]?.expression).toEqual(good)
 })
 
+test('紧凑表情行与普通曲线使用同一份长度、范围和可选字段校验', () => {
+  const row = [0.02, [-10, 25], [0.8, 1.2], [50, 64], -23, null, -1, 0, 1.35, -0.3]
+  const read = (curve: unknown) => demoTrack([[0, 40, 64, 70]], [curve])[0]!.expression
+  expect(read(row)).toEqual({
+    step: 0.02,
+    cents: [-10, 25],
+    levels: [0.8, 1.2],
+    brightness: [50, 64],
+    backingDb: -23,
+    pianoAccentDb: -1,
+    pianoDipDb: 0,
+    pianoBalanceDb: 1.35,
+    pianoDampDb: -0.3,
+  })
+  const changed = (i: number, value: unknown) => row.map((n, j) => (j === i ? value : n))
+  for (const bad of [row.slice(1), [...row, 0], changed(0, 0.01), changed(1, [1, 351])])
+    expect(read(bad)).toBeUndefined()
+  expect(read(changed(4, 6))?.pianoBalanceDb).toBeUndefined()
+  expect(read(changed(9, 6))?.pianoDampDb).toBeUndefined()
+})
+
 test('推荐以实际发声为准，区分人声常用音域、键盘映射和演奏八度', () => {
   const score = compileScore([[[60, null, null, null, null, null, null, null], [64]]], 120)
   const guide = (midi: number) =>

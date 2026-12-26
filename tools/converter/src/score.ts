@@ -1,5 +1,5 @@
 import type { ImportOptions } from '../../../apps/desktop/src/transcribe/separate'
-import type { Expression } from '../../../apps/desktop/src/library/expression'
+import { expressionRow, type Expression } from '../../../apps/desktop/src/library/expression'
 import type { Phrasing } from '../../../apps/desktop/src/library/phrasing'
 import { arrange, type Chord } from '../../../apps/desktop/src/library/arrangement'
 import type { Song } from '../../../apps/desktop/src/library/catalog'
@@ -181,7 +181,7 @@ export function pack(draft: Draft) {
     })),
   }
   // 较长的录音先压缩曲线，保持原有导出体积限制和毫秒级音符时间。
-  const tooLarge = () => new Blob([JSON.stringify(sheet)]).size > 262144
+  const tooLarge = (data: unknown = sheet) => new Blob([JSON.stringify(data)]).size > 262144
   while (sheet.expression && tooLarge()) {
     const curves = sheet.expression
     // 先缩短重复字段名，再考虑降低时间精度。保留 backingDb 和亮度，
@@ -195,12 +195,18 @@ export function pack(draft: Draft) {
       }
     })
     if (!tooLarge()) break
-    // 极端密集时，优先保留原始曲线，而非因两个补偿值丢失整条表情轨。
-    sheet.expression = curves.map(
-      (n) => n && { ...n, pianoBalanceDb: undefined, pianoDampDb: undefined },
-    )
-    if (!tooLarge()) break
-    if (!curves.some((n) => n && n.step < 0.08)) {
+    // 先无损省去重复字段名，再考虑降低时间分辨率。每轮从完整曲线生成，
+    // 不把已压缩的行送回下一轮降采样。
+    const coarser = curves.some((n) => n && n.step < 0.08)
+    // 优先保留钢琴实测补偿。到 80 ms 仍超限时，最后尝试只省去这两列。
+    for (const measured of coarser ? [true] : [true, false]) {
+      const compact = { ...sheet, expression: curves.map((n) => n && expressionRow(n, measured)) }
+      if (!tooLarge(compact)) {
+        arrange(compact)
+        return compact
+      }
+    }
+    if (!coarser) {
       sheet.expression = undefined
       break
     }
