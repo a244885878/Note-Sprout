@@ -75,6 +75,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       curve?: Expression
       speed?: number
       lead?: boolean
+      fixedGrand?: boolean
       picking?: boolean
       pedal?: number
       written?: number
@@ -100,7 +101,9 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     const { presence, bodyLift } = pianoPresence(velocity, pianoLead ? curve?.backingDb : undefined)
     const vocal = pianoLead && curve ? vocalTouch(curve, velocity, entry, presence) : undefined
     const backingDb = vocal ? curve?.backingDb : undefined
-    const recorded = backingDb !== undefined && (pianoNote?.recorded ?? true)
+    const recorded =
+      (pianoLead && options.fixedGrand) ||
+      (backingDb !== undefined && (pianoNote?.recorded ?? true))
     const repeated = pianoNote?.repeatTouch ?? 0
     // 同键贴着前一字接入时换成较轻的实录。只按谱上的字头和连唱关系选层，
     // 保证从中间续播、手弹、变速和完整示范取到同一次击弦。
@@ -136,7 +139,8 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     const feather = run ? run.linked * run.density * (0.3 + 0.7 * pressure) : 0
     // 取消中频凸起之后，在压缩前补回整体响度。保留原主奏和伴奏推子，
     // 强击少补，避免新放开的瞬态把连续弱字压下去。
-    const backing = recorded ? Math.min(1, Math.max(0, (backingDb + 39) / 8)) : 0
+    const backing =
+      recorded && backingDb !== undefined ? Math.min(1, Math.max(0, (backingDb + 39) / 8)) : 0
     const contrast = Math.min(0.9, Math.max(-0.9, (69 - velocity) * 0.045 * pressure))
     const compensation = backing * (0.98 + 0.13 * pressure + contrast + 0.45 * repeated)
     // 新录音的琴身更饱满，按乐队疏密抵消采样更换带来的电平差。
@@ -693,7 +697,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     curve?: Expression,
     speed = 1,
     lead = false,
-    guide?: { seconds: number; lift: number } | { note: DemoEvent; next: DemoEvent | undefined },
+    guide?:
+      | { seconds: number; lift: number }
+      | { note: DemoEvent; next: DemoEvent | undefined }
+      | { fixedGrand: true },
   ) {
     const pedal = guide && 'lift' in guide ? guide : undefined
     const pianoNote =
@@ -707,6 +714,8 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         : undefined
     return voice(midi, context.currentTime, 60, velocity, {
       manual: true,
+      // 关闭自动力度只保留实录琴的选层，不附带力度曲线、踏板或滑音。
+      fixedGrand: !!guide && 'fixedGrand' in guide,
       pianoNote,
       curve,
       speed,

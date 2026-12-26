@@ -53,6 +53,30 @@ test('逐音跟练允许下一指先落键，松旧键不跳音，错键、同�
   const grid = compileScore([bar], 120)
   expect(playNote(held, 'B', 65, grid)).toBe(held)
 })
+test('弹唱跟练在自动延音的前奏中可以接指，重复键、休止和普通伴奏仍应先松手', () => {
+  const backing = compileScore(
+    [
+      [
+        [60, 64, 64, 0, 67, 69, 72, null],
+        [60, 77, 59, 40, 75, 59, 68],
+      ],
+    ],
+    120,
+  )
+  const intro = { ...backing, pianoPedal: [0.16, 0.006, 0.25, 0, 0, 0, 0] }
+  const held = playNote({ mode: 'practice', index: 0 }, 'A', 60, intro)
+  expect(playNote(held, 'B', 64, backing)).toBe(held)
+  expect(playNote(held, 'B', 65, intro)).toBe(held)
+  const joined = playNote(held, 'B', 64, intro)
+  expect(joined).toEqual({ mode: 'practice', index: 1, heldBy: 'B' })
+  expect(playNote(joined, 'A', undefined, intro)).toBe(joined)
+  expect(playNote(joined, 'C', 64, intro)).toBe(joined)
+  const again = playNote(playNote(joined, 'B', undefined, intro), 'B', 64, intro)
+  expect(playNote(again, 'C', 67, intro)).toBe(again)
+  const verse = playNote(playNote(again, 'B', undefined, intro), 'C', 67, intro)
+  expect(verse).toMatchObject({ index: 4 })
+  expect(playNote(verse, 'D', 69, intro)).toBe(verse)
+})
 test('正式演奏仅相邻同音高在边界附近沿用谱面力度，包含短休止和跨线延音', () => {
   const target = (seconds: number, midi: number, speed = 1) => {
     const state = position('perform', 2 + seconds, 0, score)
@@ -62,6 +86,8 @@ test('正式演奏仅相邻同音高在边界附近沿用谱面力度，包含�
   expect(target(0.17, 60)?.velocity).toBe(76)
   expect(target(0.155, 60)?.velocity).toBe(76)
   expect(target(0.155, 64)?.velocity).toBe(80)
+  // 跨线后读到的是原击键，按它的起音才能找到表情与实录钢琴。
+  expect(target(2.02, 69)).toMatchObject({ start: 7.4, seconds: 0.5, tied: false, velocity: 95 })
   expect(target(2.37, 69)?.velocity).toBe(95)
   expect(target(2.82, 69)?.velocity).toBe(77)
   expect(target(0.14, 63)).toBeUndefined()
@@ -71,6 +97,19 @@ test('正式演奏仅相邻同音高在边界附近沿用谱面力度，包含�
   expect(target(2.6, 69)).toBeUndefined()
   expect(target(2.82, 69, 0.5)).toBeUndefined()
   expect(target(2.83, 69, 0.5)?.velocity).toBe(77)
+})
+test('延音跨过多条小节线仍回到同一个字头，同键再次落下则使用新表情', () => {
+  const long = performanceScore(
+    compileScore([bar, bar, bar], 120, [
+      [1990, 4090, 60, 62],
+      [4100, 4330, 60, 91],
+    ]),
+  )
+  const target = (t: number) => scoreTarget(position('perform', 2 + t, 0, long), 60, long, t)
+  expect(target(2.01)?.start).toBeCloseTo(1.99 / long.eighth)
+  expect(target(4.01)).toBe(target(1.999))
+  expect(target(4.06)?.velocity).toBe(91)
+  expect(target(4.32)?.velocity).toBe(91)
 })
 test('连续同键提前落下按下一次的力度，倒数、暂停和跟练都不借用相邻音', () => {
   const repeated = performanceScore(

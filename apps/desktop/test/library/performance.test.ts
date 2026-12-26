@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { useInstrument } from '../../src/piano/useInstrument'
 import { afterEach, expect, test, vi } from 'vitest'
 import { arrange } from '../../src/library/arrangement'
+import { compileScore, type ScoreData } from '../../src/library/score'
+import { keyboardMap } from '@notesprout/music-theory'
 import { vocalNotes } from '../../src/transcribe/vocals'
 import { createPlayback } from '../../src/piano/playback'
 import { recommend, readChoice, saveChoice } from '../../src/piano/recommendation'
@@ -244,6 +246,79 @@ test('按旋律推荐音色与音区，按歌曲和声部只记忆音区，忽�
   expect(readChoice('a.solo')).toBeUndefined()
   saveChoice('a.solo')
   expect(readChoice('a.solo')).toBeUndefined()
+})
+
+test('弹唱自动键位避免在高音和经过音之间来回换区，不动实际琴键、节拍和手动选择', () => {
+  const raw: ScoreData = compileScore(
+    [
+      [[64, 78, 66, 78, 67, 67, 66, 64], Array(8).fill(60)],
+      [[60, 0, 64, 67, 60, 0, 64, 67], Array(8).fill(65)],
+    ],
+    132,
+  )
+  raw.pianoPedal = raw.notes.map(() => 0.16)
+  const fixed = applyRange(raw, 0)
+  const score = applyRange(raw, 0, true)
+  const switches = (s: typeof score) =>
+    s.notes.slice(1).filter((n, i) => n.octave !== s.notes[i]!.octave).length
+  expect(switches(score)).toBeLessThan(switches(fixed))
+  expect(fixed.notes[1]!.key.code).toBe(fixed.notes[2]!.key.code)
+  expect(score.notes[1]!.key.code).not.toBe(score.notes[2]!.key.code)
+  expect(score.notes[1]!.key.code).toBe(score.notes[3]!.key.code)
+  expect(score.measures[1]).toEqual(fixed.measures[1])
+  expect(score.nextNote(1)).toBe(score.notes[2])
+  expect(score.pianoPedal).toEqual(raw.pianoPedal)
+  for (const [i, n] of score.notes.entries()) {
+    if (n.rest) continue
+    expect(n.key.midi).toBe(raw.notes[i]!.key.midi)
+    expect(n.start).toBe(raw.notes[i]!.start)
+    expect(n.seconds).toBe(raw.notes[i]!.seconds)
+    expect(keyboardMap(n.octave).find((k) => k.code === n.key.code)?.midi).toBe(n.key.midi)
+  }
+})
+
+test('自动指法保留休止后的换区机会，不把换区挪到相连的两键之间', () => {
+  const intro = compileScore(
+    [
+      [
+        [52, 0, 67, 77, null, null, null, null],
+        [65, 40, 63, 70],
+      ],
+    ],
+    120,
+  )
+  const view = applyRange({ ...intro, pianoPedal: [0.3, 0, 0.3, 0.3] }, 1, true)
+  expect(view.notes.map((n) => n.octave)).toEqual([0, 1, 1, 1])
+})
+
+test('自动指法不能为了缩短移手而增加换区次数，休止与同音再击也算在内', () => {
+  let state = 2
+  const random = (n: number) => {
+    state = (Math.imul(state, 214013) + 2531011) >>> 0
+    return (state >>> 8) % n
+  }
+  const changes = (notes: ReturnType<typeof compileScore>['notes']) =>
+    notes.slice(1).filter((n, i) => n.octave !== notes[i]!.octave).length
+  for (let i = 0; i < 150; i++) {
+    const octave = random(3) - 1
+    const values = Array.from({ length: 8 }, () => (random(10) ? 43 + 12 * octave + random(39) : 0))
+    if (!values.some(Boolean)) continue
+    const raw = compileScore([[values, Array(8).fill(65)]], 126)
+    const old = applyRange(raw, octave).notes
+    const now = applyRange(raw, octave, true).notes
+    expect(changes(now)).toBeLessThanOrEqual(changes(old))
+    const line = now.filter((n) => !n.rest)
+    expect(changes(line)).toBeLessThanOrEqual(changes(old.filter((n) => !n.rest)))
+    for (const [i, n] of line.entries()) {
+      const last = line[i - 1]
+      if (!last) continue
+      if (last.index + 1 === n.index && old[last.index]!.octave === old[n.index]!.octave)
+        expect(last.octave).toBe(n.octave)
+      if (last.key.midi === n.key.midi) expect(last.key.code).toBe(n.key.code)
+      if (last.key.code === n.key.code)
+        expect(old[last.index]!.key.code).toBe(old[n.index]!.key.code)
+    }
+  }
 })
 
 test('手动换八度同步改变谱面与发声音高，不改原谱、时间或伴奏，拒绝超出琴键的音', () => {

@@ -48,7 +48,7 @@ export function useSession(
   )
 
   const press = useCallback(
-    (source: string, midi?: number) => {
+    (source: string, midi?: number, physical = false) => {
       const before = sessionRef.current
       const next = playNote(before, source, midi, score)
       if (practice.current && next !== before && before.mode === 'practice') {
@@ -59,11 +59,14 @@ export function useSession(
         else if (before.heldBy) practice.current.release()
       }
       setSession(next)
-      if (midi === undefined) return
+      const input = physical && before.mode === 'perform' ? source : midi
+      if (input === undefined) return
       const target =
         next !== before && next.mode === 'practice' && next.heldBy === source
           ? notes[next.index]
-          : scoreTarget(before, midi, score, clock.read(), speed)
+          : before.mode === 'perform'
+            ? playback.current?.performanceTarget(input, midi)
+            : scoreTarget(before, input, score)
       if (!target) return
       const at = target.start * score.eighth
       const line = score.precise ? score.demo : undefined
@@ -71,6 +74,7 @@ export function useSession(
       const note = line?.[index]
       const lift = score.pianoPedal?.[target.index]
       return {
+        midi: target.key.midi,
         velocity: target.velocity,
         strings: score.picking?.get(target.index)?.strings,
         at,
@@ -82,7 +86,7 @@ export function useSession(
             : undefined,
       }
     },
-    [setSession, score, notes, clock, speed],
+    [setSession, score, notes],
   )
 
   function browse(index?: number) {

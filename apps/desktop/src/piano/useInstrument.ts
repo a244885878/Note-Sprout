@@ -34,8 +34,9 @@ export function useInstrument(
   const score = useMemo(() => {
     // 始终从原谱移调，不叠加上一次操作，也不改动原曲或歌词时间。
     const view = performanceScore(transpose(raw, register, semitones, manual ? 'fold' : 'strict'))
-    return recommendation || manual ? applyRange(view, octave) : view
-  }, [recommendation, manual, raw, register, octave, semitones])
+    const followPhrase = chords && !manual && !preset && !!view.pianoPedal
+    return recommendation || manual ? applyRange(view, octave, followPhrase) : view
+  }, [recommendation, manual, raw, register, octave, semitones, chords, preset])
   const update = useCallback(
     (next?: RangeChoice) => {
       setManual(next)

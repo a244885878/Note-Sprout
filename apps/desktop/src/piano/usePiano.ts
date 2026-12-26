@@ -13,6 +13,7 @@ import { vocalExpression } from '../library/expression'
 import { toneLabels, createSynth, type Tone } from './sound'
 
 type Voice = { midi: number; release: () => void }
+const keyCodes = new Set(keyboardMap().map((key) => key.code))
 
 export function usePiano() {
   const synth = useRef<ReturnType<typeof createSynth> | null>(null)
@@ -163,18 +164,22 @@ export function usePiano() {
   )
   const playingLead = lead && (session.mode === 'practice' || session.mode === 'perform')
   const input = useCallback(
-    (source: string, midi?: number) => {
+    (source: string, midi?: number, physical = false) => {
       const previous = playing.current.get(source)
-      if (previous?.midi === midi) return
+      if (!physical && previous?.midi === midi) return
       if (previous) {
         previous.release()
         press(source)
       }
       playing.current.delete(source)
-      if (midi !== undefined) {
+      if (midi !== undefined || physical) {
         const audio = enable()
         if (audio) {
-          const target = press(source, midi)
+          // 画面可能还在上一个音区。只在按中谱上提示的电脑键时采用该谱音，
+          // 其它按键沿用画面上的映射，触屏始终按所点的琴键发声。
+          const target = press(source, midi, physical)
+          midi = target?.midi ?? midi
+          if (midi === undefined) return
           ringing.current.get(midi)?.()
           ringing.current.delete(midi)
           const release = audio.playKey(
@@ -183,7 +188,11 @@ export function usePiano() {
             autoDynamics ? target?.expression : undefined,
             speed,
             playingLead,
-            autoDynamics ? target?.guide : undefined,
+            autoDynamics
+              ? target?.guide
+              : target?.expression?.backingDb !== undefined
+                ? { fixedGrand: true }
+                : undefined,
           )
           playing.current.set(source, { midi, release })
           // 松开主音时允许同拨的低音、琶音按谱自然收尾。重拨、暂停或切歌时收弦。
@@ -264,9 +273,10 @@ export function usePiano() {
         return
       }
       const midi = mapping.find((key) => key.code === event.code)?.midi
-      if (midi !== undefined) {
+      const physical = session.mode === 'perform' && keyCodes.has(event.code)
+      if (midi !== undefined || physical) {
         event.preventDefault()
-        input(event.code, midi)
+        input(event.code, midi, physical)
       }
     }
     const up = (event: KeyboardEvent) => input(event.code)
@@ -286,7 +296,7 @@ export function usePiano() {
       window.removeEventListener('pagehide', leave)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [input, mapping, shift, stopAll])
+  }, [input, mapping, session.mode, shift, stopAll])
 
   useEffect(
     () => () => {

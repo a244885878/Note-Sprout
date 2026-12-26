@@ -2,7 +2,7 @@ import { original } from './demo'
 import { vocalExpression } from '../library/expression'
 import { slotsPerBar, type ScoreData } from '../library/score'
 import type { createBand } from '../band/transport'
-import { position, type TimedMode } from './session'
+import { position, scoreTarget, type TimedMode } from './session'
 import type { Release } from './legato'
 import type { createSynth } from './sound'
 
@@ -61,6 +61,52 @@ export function createPlayback(
 
   function progress(now: number) {
     return paused || buffering ? elapsed : elapsed + Math.max(0, now - anchor) * speed
+  }
+
+  const countIn = mode === 'perform' ? slotsPerBar * eighth : 0
+  const scoreTime = (played: number) => firstSlot * eighth + Math.max(0, played - countIn)
+
+  function display(state: Extract<Snapshot, { mode: TimedMode }>) {
+    if (
+      !previous ||
+      previous.index !== state.index ||
+      previous.event !== state.event ||
+      previous.gap !== state.gap ||
+      previous.countIn !== state.countIn ||
+      previous.paused !== state.paused
+    ) {
+      previous = state
+      notify(state)
+    }
+  }
+
+  // 按键可能在下一帧之前到达。用同一次音频时钟读数定位谱位和字头。
+  // 按中当前电脑键时一并显示新音区，避免短音已经松开才亮键。
+  // 容差内的邻音不提前或倒退画面，落键不调度歌词、伴奏或示范。
+  function performanceTarget(input: number | string, visibleMidi?: number) {
+    if (mode !== 'perform' || stopped || paused || buffering) return
+    const played = progress(audio.context.currentTime)
+    const state = position(mode, played, firstSlot, score)
+    if (state.mode === 'complete') return
+    const time = scoreTime(played)
+    let target = scoreTarget(state, input, score, time, speed)
+    // 两个音区有重叠，按旧画面标出的另一枚电脑键也能弹到当前音。
+    // 提示键和画面都能命中时，优先当前音，避免被邻音的抢拍容差带到另一个八度。
+    if (
+      typeof input === 'string' &&
+      visibleMidi !== undefined &&
+      target?.key.midi !== visibleMidi
+    ) {
+      if (!target || scoreTarget(state, visibleMidi, score))
+        target = scoreTarget(state, visibleMidi, score, time, speed)
+    }
+    if (
+      typeof input === 'string' &&
+      target &&
+      scoreTarget(state, target.key.midi, score) === target
+    )
+      display(state)
+    return target
   }
 
   function silence() {
@@ -137,8 +183,7 @@ export function createPlayback(
     }
     const played = progress(now)
     const state = position(mode, played, firstSlot, score)
-    const countIn = mode === 'perform' ? slotsPerBar * eighth : 0
-    publishTime?.(firstSlot * eighth + Math.max(0, played - countIn))
+    publishTime?.(scoreTime(played))
     if (state.mode === 'complete') {
       stop()
       notify(state)
@@ -151,17 +196,7 @@ export function createPlayback(
       state.gap = !demo[event] || demo[event]!.start > at
     }
     if (paused) state.paused = true
-    if (
-      !previous ||
-      previous.index !== state.index ||
-      previous.event !== state.event ||
-      previous.gap !== state.gap ||
-      previous.countIn !== state.countIn ||
-      previous.paused !== state.paused
-    ) {
-      previous = state
-      notify(state)
-    }
+    display(state)
     if (paused) return
     if (buffering) {
       frame = requestAnimationFrame(update)
@@ -246,6 +281,7 @@ export function createPlayback(
     stop,
     pause,
     resume,
+    performanceTarget,
     setSpeed,
     retune,
     switchBand(enabled: boolean) {

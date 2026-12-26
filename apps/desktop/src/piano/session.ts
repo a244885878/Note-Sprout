@@ -27,10 +27,10 @@ export function interrupt(session: Session): Session {
   return { mode: 'idle', index: session.index }
 }
 
-// 返回落键对应的谱音，只用于取力度和表情，不改变谱位或触发发声。
+// 电脑键按谱上的物理键名匹配，触屏按实际 MIDI 匹配。查询不推进谱位或触发发声。
 export function scoreTarget(
   session: Session,
-  midi: number,
+  input: number | string,
   score: ScoreData,
   seconds?: number,
   speed = 1,
@@ -39,24 +39,35 @@ export function scoreTarget(
   if (session.mode === 'perform' && (session.paused || session.countIn > 0)) return
   if (session.mode === 'practice' && session.heldBy) return
   const { notes, eighth } = score
-  const note = notes[session.index]
+  // 小节线后的延音只供显示。查找力度和表情要用原来的起音位置，
+  // 否则稍晚按下就会使用不带分轨表情的备用音色。
+  let head = session.index
+  while (head > 0 && notes[head]?.tied) head--
+  const note = notes[head]
   if (!note) return
-  const current = !note.rest && note.key.midi === midi ? note : undefined
+  const matches = (n: typeof note) =>
+    !n.rest && (typeof input === 'number' ? n.key.midi === input : n.key.code === input)
+  const current = matches(note) ? note : undefined
   if (session.mode !== 'perform' || seconds === undefined) return current
 
   // 音频时钟记录原速秒数。只在相邻按键边缘留出实际 50 ms，慢练不扩大容差。
-  const tolerance = 0.05 * speed
+  const tolerance = 0.05 * speed + 1e-8
   const next = score.nextNote(note.index)
-  const early = next && next.key.midi === midi ? Math.abs(next.start * eighth - seconds) : Infinity
+  const early = next && matches(next) ? Math.abs(next.start * eighth - seconds) : Infinity
   // 连续同键临近下一次起音时，用下一次的力度，避免重音错落在弱拍。
   if (current) {
-    if (early <= tolerance && early < seconds - note.start * eighth) return next
+    if (
+      next?.key.midi === current.key.midi &&
+      early <= tolerance &&
+      early < seconds - note.start * eighth
+    )
+      return next
     return current
   }
   let i = note.index - 1
   while (notes[i]?.rest || notes[i]?.tied) i--
   const previous = notes[i]
-  if (previous?.key.midi === midi) {
+  if (previous && matches(previous)) {
     const late = Math.abs(seconds - (previous.start * eighth + previous.seconds))
     if (late <= tolerance && late < early) return previous
   }
@@ -67,9 +78,9 @@ export function scoreVelocity(session: Session, midi: number, score: ScoreData =
   return scoreTarget(session, midi, score)?.velocity
 }
 
-// 同一口气内相邻的异键允许两指交接，长休止和同键重弹仍需先抬指。
+// 人声乐句和弹唱谱中有延音的器乐段允许两指交接，长休止和同键重弹仍需先抬指。
 export function legatoNext(score: ScoreData, index: number) {
-  if (!score.precise) return
+  if (!score.precise && !score.pianoPedal?.[index]) return
   const current = score.notes[index]
   const next = score.nextNote(index)
   if (!current || current.rest || !next || current.key.midi === next.key.midi) return
@@ -111,7 +122,9 @@ export function position(
   firstSlot = 0,
   { eighth, slotIndex, totalSlots, precise, notes }: ScoreData = original,
 ): Timed | Complete {
-  const local = Math.floor(Math.max(0, elapsed) / eighth) - (mode === 'perform' ? slotsPerBar : 0)
+  // 锚点和当前时间相减可能让正好到达的首拍落在上一格末尾。
+  const local =
+    Math.floor(Math.max(0, elapsed) / eighth + 1e-8) - (mode === 'perform' ? slotsPerBar : 0)
   const slot = firstSlot + Math.max(0, local)
   if (slot >= totalSlots) return { mode: 'complete', finished: mode }
   const countIn = local < 0 ? Math.ceil(-local / 2) : 0

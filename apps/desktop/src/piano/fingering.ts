@@ -88,14 +88,92 @@ export function transpose(
 }
 
 // 调整的是物理键位，绝不改变示范的 MIDI 音高。超出键盘时沿用原谱的自动换区。
-export function applyRange(score: ScoreData, octave: number): ScoreData {
+export function applyRange(score: ScoreData, octave: number, followPhrase = false): ScoreData {
   const preferred = maps[octave - minOctave]!
   const notes = score.notes.map((note) => {
     if (note.rest) return { ...note, octave }
     const key = preferred.keys.get(note.key.midi)
     return key ? { ...note, key, octave } : note
   })
-  return { ...replaceNotes(score, notes), preferredOctave: octave }
+  const mapped = followPhrase ? accompanimentKeys(notes, octave) : notes
+  return { ...replaceNotes(score, mapped), preferredOctave: octave }
+}
+
+// 弹唱前奏里高音与低音会交替出现。如果每个音都立即切回常用区，
+// 两个不同八度的音可能连续提示同一颗电脑键。只重新安排必须换区的小节。
+const positions = new Map<string, [number, number]>()
+for (const [y, row] of ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].entries()) {
+  const offset = [0, 0.25, 0.5, 1][y]!
+  for (const [x, label] of Array.from(row).entries()) positions.set(label, [x + offset, y])
+}
+type Key = ScoreData['notes'][number]['key']
+type Route = { key: Key; octave: number; index: number; cost: number; prior?: Route }
+
+function move(from: Route, key: Key, octave: number, rest: boolean) {
+  if (rest) return from.cost + Number(from.octave !== octave)
+  const a = positions.get(from.key.label)!,
+    b = positions.get(key.label)!
+  const span = Math.hypot(a[0] - b[0], a[1] - b[1])
+  // 超过一手约五个键宽，逐渐增加移手代价。跨区后还指向同一键尤其难跟。
+  const shift = from.octave === octave ? 0 : span === 0 ? 18 : 6
+  return from.cost + shift + span + 3 * Math.max(0, span - 5) ** 2
+}
+
+function accompanimentKeys(notes: ScoreData['notes'], home: number) {
+  const outside = new Set(notes.filter((n) => !n.rest && n.octave !== home).map((n) => n.measure))
+  if (!outside.size) return notes
+  let routes: Route[] = []
+  for (const n of notes) {
+    if (n.rest) continue
+    const next: Route[] = []
+    for (const { keys, octave } of maps) {
+      if (octave !== home && !outside.has(n.measure)) continue
+      const key = keys.get(n.key.midi)
+      if (!key) continue
+      let prior: Route | undefined
+      let best = Infinity
+      for (const route of routes) {
+        const old = notes[route.index]!
+        // 只消除已有换区，不能把休止处的换区挪进连奏，也不新增同键异音。
+        if (
+          route.octave !== octave &&
+          (old.octave === n.octave ||
+            route.key.midi === key.midi ||
+            (route.key.code === key.code && old.key.code !== n.key.code))
+        )
+          continue
+        const cost = move(route, key, octave, route.index + 1 < n.index)
+        if (cost < best) {
+          prior = route
+          best = cost
+        }
+      }
+      if (!prior && routes.length) continue
+      next.push({
+        key,
+        octave,
+        index: n.index,
+        cost: (prior ? best : 0) + Math.abs(octave - home),
+        prior,
+      })
+    }
+    if (!next.length) return notes
+    routes = next
+  }
+  const mapped = notes.slice()
+  let path: Route | undefined = routes.reduce((a, b) => (a.cost <= b.cost ? a : b))
+  while (path) {
+    const { key, octave, index } = path
+    mapped[index] = { ...notes[index]!, key, octave }
+    path = path.prior
+  }
+  // 休止时提前显示下一音的键位，避免经过空拍先跳回常用区。
+  for (let i = mapped.length - 2; i >= 0; i--) {
+    if (mapped[i]!.rest) mapped[i] = { ...mapped[i]!, octave: mapped[i + 1]!.octave }
+  }
+  const changes = (line: ScoreData['notes']) =>
+    line.reduce((n, item, i) => n + Number(i > 0 && item.octave !== line[i - 1]!.octave), 0)
+  return changes(mapped) > changes(notes) ? notes : mapped
 }
 
 function replaceNotes(score: ScoreData, notes: ScoreData['notes']): ScoreData {

@@ -408,6 +408,25 @@ test('短促分轨音避开簧片噪声，大跳时前一音迅速收尾，最�
   )
 })
 
+test('人声主奏关闭自动力度仍用实录，固定力度不带谱面滑音、重音或踏板', () => {
+  const { synth, context, nodes, rates } = instrument('piano')
+  const plain = { step: 0.01, levels: [1], cents: [0], brightness: [50], backingDb: -28 }
+  const release = synth.playKey(60, undefined, undefined, 1, true, { fixedGrand: true })
+  context.currentTime = 0.15
+  release()
+  synth.playKey(60, 80, plain, 1, true)
+  synth.playKey(60, 80, undefined, 1, true)
+  expect(nodes).toHaveLength(3)
+  expect(rates[0]!.value).toBeCloseTo(rates[1]!.value, 6)
+  expect(rates[0]!.value).not.toBeCloseTo(rates[2]!.value, 6)
+  // 实录琴键本身有细微的调音校准，只允许与原采样相同的校准。
+  const offsets = nodes.map((node) =>
+    node.detune.linearRampToValueAtTime.mock.calls.map(([cents]) => cents),
+  )
+  expect(offsets[0]).toEqual(offsets[1])
+  expect(nodes[0]!.stop).toHaveBeenCalled()
+})
+
 test('人声转钢琴时示范与跟弹使用相同的峰值余量，自由弹奏保留本来力度', () => {
   const { gains, synth } = instrument('piano')
   const curve = { step: 0.01, levels: Array<number>(20).fill(1), cents: Array<number>(20).fill(0) }
