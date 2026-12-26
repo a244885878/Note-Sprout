@@ -24,6 +24,17 @@ export default defineConfig(({ command, mode }) => ({
       output: {
         codeSplitting: {
           groups: [
+            // 基础音色仍随页面加载。单独按内容缓存，界面更新时可复用原采样。
+            {
+              name: 'fluid-pcm',
+              test: /[\\/]assets[\\/]FluidR3\.bin(?:\?|$)/,
+              priority: 6,
+            },
+            {
+              name: 'folk-pcm',
+              test: /[\\/]assets[\\/]Folk\.bin(?:\?|$)/,
+              priority: 6,
+            },
             {
               name: 'react',
               test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
