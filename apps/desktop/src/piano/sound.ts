@@ -10,7 +10,7 @@ import {
   vocalTouch,
 } from './vocalPiano'
 import { connectOutput } from './volume'
-import { grandLayer } from './grand'
+import { activateGrand, grandLayer } from './grand'
 import {
   hammerEnd,
   hammerGain,
@@ -54,6 +54,11 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
   let lastPress = 0
   const vocalTracks = new WeakMap<DemoTrack, boolean>()
   const legato = createLegato(context, room)
+  let useGrand: boolean | undefined
+
+  function beginTake() {
+    useGrand = activateGrand()
+  }
 
   function releasePedal() {
     lastPress++
@@ -109,7 +114,9 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     // 保证从中间续播、手弹、变速和完整示范取到同一次击弦。
     const accent = curve?.pianoAccentDb ?? 0
     const strength = velocity - 11 * repeated + 1.6 * accent + 0.68 * (vocal?.hammerDb ?? 0)
-    const layer = recorded ? grandLayer(midi, strength) : undefined
+    // 另一首歌完成导入也不能让正在演奏的主奏中途换琴。
+    const layer =
+      recorded && (useGrand ??= activateGrand()) ? grandLayer(midi, strength) : undefined
     // 连唱由重到轻时，推迟琴槌达到峰值的时刻，落键仍在原拍点。
     // 同键再击已有单独的选层和抬指，不重复放轻。
     const contact = layer ? (pianoNote?.legatoTouch ?? 0) * (1 - 0.68 * repeated) : 0
@@ -726,6 +733,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
   }
   return {
     context,
+    beginTake,
     play,
     playDemo,
     playKey,

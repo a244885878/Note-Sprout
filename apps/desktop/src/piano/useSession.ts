@@ -99,6 +99,7 @@ export function useSession(
   function start(mode: Mode, audio: ReturnType<typeof createSynth>, paused = false) {
     let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
+    audio.beginTake()
     const band = recording
       ? recordedBand(
           recording,

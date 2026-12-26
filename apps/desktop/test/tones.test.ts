@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { loadSamples } from './grand'
+import * as grand from '../src/piano/grand'
 import { frequency } from '@notesprout/music-theory'
 import { createSynth, toneLabels, type Tone } from '../src/piano/sound'
 import { instrument as makeVoice, zoneFor } from '../src/piano/instrument'
@@ -144,6 +145,32 @@ test('分轨钢琴按触键选实录，连击、续播与照谱手弹共用同�
   expect(hand).toBe(soft)
   expect(chord).toBe(free)
   expect(instrumental).toBe(free)
+})
+
+test('演奏途中其他页面操作备妥实录，同一次播放的琴键仍使用原音源', () => {
+  const { synth, nodes } = instrument('piano')
+  const expression = {
+    step: 0.01,
+    levels: Array<number>(24).fill(1),
+    cents: Array<number>(24).fill(0),
+    brightness: Array<number>(24).fill(45),
+    backingDb: -23,
+  }
+  const note = { midi: 60, start: 0, seconds: 0.24, velocity: 64, expression }
+  const activate = vi.spyOn(grand, 'activateGrand').mockReturnValueOnce(false)
+  try {
+    synth.beginTake()
+    synth.playDemo([note], 0, 1)
+    expect(grand.activateGrand()).toBe(true)
+    synth.playDemo([note], 0, 2)
+    synth.beginTake()
+    synth.playDemo([note], 0, 3)
+    const [first, next, replay] = nodes.map((n) => n.buffer)
+    expect(next).toBe(first)
+    expect(replay).not.toBe(first)
+  } finally {
+    activate.mockRestore()
+  }
 })
 
 test.each([52, 53])('钢琴 %i 分区的音身和长按循环都与标称基音一致', (midi) => {
