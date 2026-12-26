@@ -1,11 +1,20 @@
 import { demoTrack, type Phrasing } from '../library/phrasing'
 import { createPlayer } from '../piano/sound'
+import { prepareGrand, usesGrand } from '../piano/grand'
+import { measurePower, stroke, type Stroke } from './performanceDynamics'
 
-// 仅在用户选择增强时离线测量。与网页默认钢琴共享采样、踏板、混响、压缩器和前一键余响。
-// 分块预滚限制峰值内存，保留同键余响。任务只记录每个字头的相对电平，不写出琴声音频。
-export async function pianoLevels(notes: Phrasing, expression: unknown, signal: AbortSignal) {
+// 与示范使用同一台钢琴，分块预滚保留同键余响。测量后只留下电平，不保存琴声音频。
+async function renderPiano(
+  notes: Phrasing,
+  expression: unknown,
+  signal: AbortSignal,
+  measure: (first: number, last: number, from: number, a: Float32Array, b: Float32Array) => void,
+  anchors?: Phrasing,
+) {
   const track = demoTrack(notes, expression)
-  const levels: number[] = []
+  const grand = usesGrand(track)
+  // 若采样下载中断，不把另一台琴的响度补偿永久写进曲谱。
+  if (grand && !(await prepareGrand(signal))) throw new Error('钢琴采样尚未就绪。')
   const rate = 22050
   for (let first = 0; first < track.length;) {
     signal.throwIfAborted()
@@ -13,11 +22,16 @@ export async function pianoLevels(notes: Phrasing, expression: unknown, signal: 
     const from = Math.max(0, start - 2)
     let last = first + 1
     while (last < track.length && track[last]!.start < start + 10) last++
-    const until = track[last - 1]!.start + 0.15
+    let until = track[last - 1]!.start + 0.15
+    // 末音落键可能提前，测量仍要覆盖移动前的完整字头。
+    if (anchors) {
+      const lastStart = anchors[last - 1]![0] / 1000
+      until = Math.max(until, lastStart + 0.15)
+    }
     const context = new OfflineAudioContext(2, Math.ceil((until - from) * rate), rate)
     const player = createPlayer('piano', context)
     player.volume.value = 0.65
-    player.setRecording(true, 0.65)
+    player.setRecording(true, 0.65, grand)
     for (let i = 0; i < track.length; i++) {
       const note = track[i]!
       if (note.start >= until) break
@@ -28,15 +42,52 @@ export async function pianoLevels(notes: Phrasing, expression: unknown, signal: 
     signal.throwIfAborted()
     const a = buffer.getChannelData(0),
       b = buffer.getChannelData(1)
+    measure(first, last, from, a, b)
+    first = last
+  }
+}
+
+// 导出给 v1 工具的电平窗口及计量单位保持不变。
+export async function pianoLevels(notes: Phrasing, expression: unknown, signal: AbortSignal) {
+  const levels: number[] = []
+  await renderPiano(notes, expression, signal, (first, last, from, a, b) => {
+    const rate = 22050
     for (let i = first; i < last; i++) {
-      const note = track[i]!
-      const begin = Math.round((note.start - from + 0.015) * rate)
-      const end = Math.round((note.start - from + Math.min(0.14, note.seconds - 0.005)) * rate)
+      const [start, stop] = notes[i]!
+      const begin = Math.round((start / 1000 - from + 0.015) * rate)
+      const end = Math.round(
+        (start / 1000 - from + Math.min(0.14, (stop - start) / 1000 - 0.005)) * rate,
+      )
       let energy = 0
       for (let j = begin; j < end; j++) energy += ((a[j]! + b[j]!) / 2) ** 2
       levels.push(Math.round(1000 * Math.log10(1e-10 + energy / (end - begin))))
     }
-    first = last
-  }
+  })
   return levels
+}
+
+export async function pianoStrokes(
+  notes: Phrasing,
+  expression: unknown,
+  anchors: Phrasing,
+  signal: AbortSignal,
+) {
+  const strokes: Stroke[] = []
+  await renderPiano(
+    notes,
+    expression,
+    signal,
+    (first, last, from, a, b) => {
+      const power = measurePower(a.length, (i) => (a[i]! + b[i]!) / 2, Math.round(from * 1000))
+      for (let i = first; i < last; i++) {
+        const sample = stroke(power, anchors, i)
+        if (i === last - 1) delete sample.dip
+        strokes.push(sample)
+      }
+      // 预滚已包含上一个交界两侧。只取字尾，保留上一块测得的字头。
+      if (first > 0) strokes[first - 1]!.dip = stroke(power, anchors, first - 1).dip
+    },
+    anchors,
+  )
+  return strokes
 }

@@ -111,7 +111,7 @@ test('切歌等待伴奏时三个入口显示加载，只有读取失败才禁�
   const pending = sheet(idle, false, { unavailable: true, preparing: true })
   const failed = sheet(idle, false, { unavailable: true, backingError: true })
   const ready = sheet(idle)
-  expect(pending).toContain('正在准备伴奏')
+  expect(pending).toContain('正在准备演奏')
   expect(failed).toContain('伴奏读取失败')
   for (const name of ['播放示范', '跟谱练习', '正式演奏']) {
     const button = new RegExp(`<button [^>]*aria-label="${name}"[^>]*>`)

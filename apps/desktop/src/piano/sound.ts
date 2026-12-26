@@ -10,8 +10,8 @@ import {
   vocalTouch,
 } from './vocalPiano'
 import { connectOutput } from './volume'
+import { grandLayer } from './grand'
 import {
-  grandLayer,
   hammerEnd,
   hammerGain,
   hammerHold,
@@ -105,13 +105,12 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     // 同键贴着前一字接入时换成较轻的实录。只按谱上的字头和连唱关系选层，
     // 保证从中间续播、手弹、变速和完整示范取到同一次击弦。
     const accent = curve?.pianoAccentDb ?? 0
-    const strength = velocity - 16 * repeated + 1.5 * accent + (vocal?.hammerDb ?? 0)
+    const strength = velocity - 11 * repeated + 1.6 * accent + 0.68 * (vocal?.hammerDb ?? 0)
     const layer = recorded ? grandLayer(midi, strength) : undefined
     // 连唱由重到轻时，推迟琴槌达到峰值的时刻，落键仍在原拍点。
     // 同键再击已有单独的选层和抬指，不重复放轻。
     const contact = layer ? (pianoNote?.legatoTouch ?? 0) * (1 - 0.68 * repeated) : 0
-    // 同一根弦再次受击时，按相邻两字的轻重缩短采样里的槌头，
-    // 并用稍缓的触键接住余振。采样的播放速度和落键时刻保持原样。
+    // 同一根弦再次受击时，用稍缓的触键接住余振，保留完整的实录槌头。
     const restrike = layer ? pianoNote?.restrike : undefined
     const depth = restrike?.touch ?? 0
     const quick = restrike?.quick ?? 0
@@ -125,7 +124,6 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         : 0
     const bodyShade =
       color * (vocal?.bodyShade ?? 0) * (layer === 'firm' ? 1 : layer === 'normal' ? 0.69 : 0.1)
-    const headShade = color * (vocal?.headShade ?? 0) * (layer === 'gentle' ? 0.18 : 1)
     const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
@@ -142,7 +140,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     const contrast = Math.min(0.9, Math.max(-0.9, (69 - velocity) * 0.045 * pressure))
     const compensation = backing * (0.98 + 0.13 * pressure + contrast + 0.45 * repeated)
     // 新录音的琴身更饱满，按乐队疏密抵消采样更换带来的电平差。
-    const calibration = layer ? -1.61 + 1.04 * pressure : 0
+    const calibration = layer ? -2.37 + 1.34 * pressure : 0
     // 根据原有的力度与字头重音补回压缩损失。连续弱字已有快句处理，
     // 少扣一点经过音的力度，让它和前后两个重音连在一起。
     const weight = Math.max(-0.7, Math.min(0.48, 2.6 * Math.log10(velocity / 70)))
@@ -182,8 +180,9 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       : gainDb
     // 指弹独奏没有录音伴奏。保留器乐主线的触键和制音，单独匹配独奏音量。
     const pianoGain = options.picking ? 1.14 : 0.66
+    const calibrated = recorded ? (curve?.pianoBalanceDb ?? 0) : 0
     const trim = pianoLead
-      ? (pianoGain * balance * 10 ** (leadDb / 20)) / ceilingGain
+      ? (pianoGain * balance * 10 ** ((leadDb + calibrated) / 20)) / ceilingGain
       : withPedal && source.buffer
         ? pedalGain(source.buffer, midi, velocity)
         : 1
@@ -200,30 +199,18 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       if (pianoLead) body.Q.value = -5.5
       const ceiling = body.frequency.value
       const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
-      // 三档琴槌已经带有明暗差，减少滤波扫动，保留录音里的击弦声。
+      // 三档实录已经包含击弦的明暗变化，避免再扫动截止频率。
       const normal = limit(
         layer
-          ? (3180 + 1180 * (velocity / 90) ** 2) * 2 ** -bodyShade
+          ? 4800
           : recorded
             ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2)
             : cutoff,
       )
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
-      if (
-        vocal &&
-        (vocal.colorShift || repeated || contact || depth || headShade) &&
-        !pianoNote?.offset
-      ) {
-        const tilt = layer
-          ? 0.3 * vocal.colorShift -
-            0.33 * repeated -
-            0.8 * contact -
-            0.71 * depth -
-            0.6 * headShade
-          : recorded
-            ? 0.72 * vocal.colorShift - 0.5 * repeated
-            : vocal.colorShift
+      if (!layer && vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
+        const tilt = recorded ? 0.72 * vocal.colorShift - 0.5 * repeated : vocal.colorShift
         const head = limit(normal * 2 ** tilt)
         const vowel = limit(normal * 2 ** ((recorded ? -0.14 : -0.25) * vocal.colorShift))
         body.frequency.setValueAtTime(head, start)
@@ -263,7 +250,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = layer
-      ? 0.003 + 0.002 * entry + 0.015 * contact + 0.002 * depth * (1 - (restrike?.separation ?? 0))
+      ? 0.0025 + 0.0035 * contact + 0.0015 * depth
       : pianoLead
         ? 0.002 +
           0.004 * touch +
@@ -324,7 +311,6 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       // 连唱同一音时让旧弦托到下一次触键，再在新槌音内迅速收掉。
       // 两端的元音都清晰时才贴键，保留换气、辅音和旧谱原有的抬指。
       const connected = repeat && vocal ? link ** 2 : 0
-      const repeatCarry = layer && pianoNote ? pianoNote.repeatCarry : 0
       const repeatLift = vocal
         ? 0.022 * (1 - connected) * (recorded ? 1 - 0.1 * link : 1)
         : 0.022 - 0.01 * link
@@ -342,14 +328,21 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       // 再从前一键扣一次。手弹晚松手时也只计算剩下的余音。
       const clipped = layer && pianoNote?.recordedNext ? wanted - resonance : 0
       const overlap = Math.min(ring, Math.max(0, (pianoNote?.overlap ?? 0) / rate - clipped))
-      // 持续的同键元音在新琴槌起音时还需要旧弦支撑。只延后制音器
-      // 落下的时刻，最多 8 ms，不推迟下一键或延长整段释放。
+      // 同键再击提前 3–13 ms 收弦。异键连奏允许琴身短暂相接，
+      // 原唱有明显气口才额外收弦，手弹已提前松手时不继续延长。
+      const separation = Math.max(0, Math.min(1, ((pianoNote?.dip ?? 0) - 5) / 5))
+      const leadTime =
+        layer && pianoNote && pianoNote.gap < 0.21
+          ? repeat
+            ? 0.013 - 0.01 * link + 0.017 * separation
+            : 0.01 - 0.017 * link + 0.015 * separation
+          : liftTime
       const damp =
         pianoNote && pianoNote.gap < 0.32
           ? Math.max(
               start + rise,
               at,
-              end - Math.min(ring, overlap + breathTime) - liftTime + 0.008 * repeatCarry,
+              Math.min(end, end - Math.min(ring, overlap + breathTime) - leadTime),
             )
           : end
       if (decay) {
@@ -368,23 +361,35 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         const legatoLeap = leap && vocal ? 1 - pianoNote.leapLift : 0
         // 连续元音只让旧弦多留一点余响。保留真实的换气和大跳制音。
         const carry = recorded && !leap ? Math.max(connectedVowel, link * 0.72) : 0
-        const body = leap
-          ? 0.105 - 0.055 * legatoLeap
-          : repeat
-            ? vocal
-              ? 0.21 - 0.11 * connected + 0.04 * carry
-              : 0.21 + 0.025 * link
-            : 0.2 +
-              0.05 * link +
-              0.09 * connectedVowel +
-              0.42 * breath +
-              0.24 * shared +
-              0.05 * carry
-        const fall = leap
-          ? 0.042 - 0.009 * legatoLeap
-          : repeat
-            ? 0.045 - (layer ? 0.027 : 0.032) * connected + 0.007 * repeatCarry
-            : 0.052 + shared * 0.061
+        const body = layer
+          ? repeat
+            ? 0.18
+            : leap
+              ? 0.115
+              : 0.27
+          : leap
+            ? 0.105 - 0.055 * legatoLeap
+            : repeat
+              ? vocal
+                ? 0.21 - 0.11 * connected + 0.04 * carry
+                : 0.21 + 0.025 * link
+              : 0.2 +
+                0.05 * link +
+                0.09 * connectedVowel +
+                0.42 * breath +
+                0.24 * shared +
+                0.05 * carry
+        const fall = layer
+          ? repeat
+            ? 0.034
+            : leap
+              ? 0.038
+              : 0.052
+          : leap
+            ? 0.042 - 0.009 * legatoLeap
+            : repeat
+              ? 0.045 - 0.032 * connected
+              : 0.052 + shared * 0.061
         envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
           level * (leap ? 0.036 - 0.023 * legatoLeap : 0.085 - 0.065 * connected + 0.02 * carry),
@@ -486,7 +491,16 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
           ? 0.88 * hammerDb + 0.72 - 0.65 * repeated
           : hammerDb) -
       1.6 * feather
-    const strike = !elapsed && vocal ? hammerLevel * 10 ** (strikeDb / 20) : hammerLevel
+    const strike = layer
+      ? 10 **
+        (Math.min(
+          1.25,
+          Math.max(-1.8, strikeDb * 0.36 - 0.24 - 0.18 * color * (vocal?.headShade ?? 0)),
+        ) /
+          20)
+      : !elapsed && vocal
+        ? hammerLevel * 10 ** (strikeDb / 20)
+        : hammerLevel
     const support =
       phrased && source.loop && source.buffer ? sustainGain(source.buffer, source.loopStart) : 1
     if (tone === 'vibraphone') {
@@ -522,14 +536,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     } else filtered.connect(envelope)
     nodes.forEach((node) => {
       if (node === source) {
-        // 前一音还在响时，只跳过整周期，避免改变两次击弦的基频相位关系。
-        // 明显松过键的短音按触键深浅直接取样。续播始终从已响过的位置进入。
-        const head = 0.009 * depth * base
-        const skip = elapsed
-          ? Math.min(source.loopStart, Math.max(0.045, elapsed * base))
-          : restrike && !restrike.release && quick <= 0.3
-            ? Math.round(head * unit) / unit
-            : head
+        const skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0
         begin(start, voiced && tone === 'saxophone' ? 0.055 : skip)
       } else node.start(start)
       node.stop(tail)
@@ -717,6 +724,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     playBand,
     changeTone,
     setRecording: mix.setRecording,
+    recordingBus: mix.recordingBus,
     volume: output.gain,
   }
 }

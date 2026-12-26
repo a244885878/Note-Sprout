@@ -30,6 +30,7 @@ interface Props {
   hints: boolean
   speed: number
   oldScore?: boolean
+  reviewFallback?: boolean
   preparing?: boolean
   backingError?: boolean
   suggestion?: string
@@ -43,11 +44,13 @@ export default function Guide({
   arrangement,
   preparing,
   oldScore,
+  reviewFallback,
   backingError,
   suggestion,
 }: Props) {
   if (backingError) return <strong>伴奏读取失败，请切换到弹唱伴奏或重新导入</strong>
-  if (preparing) return <b>正在准备伴奏…</b>
+  if (preparing) return <b>正在准备演奏…</b>
+  if (reviewFallback && session.mode === 'idle') return <strong>复核未完成，仍可按原谱演奏</strong>
   if (oldScore && session.mode === 'idle') return <strong>正在用旧谱，可在曲库重新识别</strong>
   if (session.mode === 'complete') {
     const label = { practice: '练习完成', perform: '演奏结束', demo: '示范结束' }

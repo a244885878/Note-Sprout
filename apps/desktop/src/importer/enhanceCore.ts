@@ -1,6 +1,8 @@
 import type { Phrasing } from '../library/phrasing'
 
-export type EnhancementTask = { pcm: ArrayBuffer; notes: Phrasing; levels: number[] }
+export type EnhancementTask = { pcm: ArrayBuffer; notes: Phrasing } & (
+  { mode?: undefined; levels: number[] } | { mode: 'performance' | 'timing'; levels?: undefined }
+)
 
 type Engine = {
   memory: WebAssembly.Memory
@@ -8,6 +10,7 @@ type Engine = {
   prepare: (samples: number, count: number) => number
   rows: () => number
   analyze: () => number
+  perform: (reviewed: number) => number
 }
 
 // C++ 运行库引用的文件接口全部禁用，分析只读取传入的内存。
@@ -15,7 +18,7 @@ function deny() {
   throw new Error('不允许访问文件。')
 }
 
-export function analyze(module: WebAssembly.Module, { pcm, notes, levels }: EnhancementTask) {
+export function analyze(module: WebAssembly.Module, { pcm, notes, levels, mode }: EnhancementTask) {
   const instance = new WebAssembly.Instance(module, {
     wasi_snapshot_preview1: { fd_write: deny, fd_close: deny, fd_seek: deny },
   })
@@ -23,7 +26,8 @@ export function analyze(module: WebAssembly.Module, { pcm, notes, levels }: Enha
   core._initialize()
   const samples = pcm.byteLength / 2
   const ptr = core.prepare(samples, notes.length)
-  if (!ptr || !Number.isInteger(samples) || notes.length !== levels.length) throw new Error()
+  if (!ptr || !Number.isInteger(samples) || (!mode && notes.length !== levels.length))
+    throw new Error()
   const input = new DataView(pcm)
   const voice = new Float32Array(core.memory.buffer, ptr, samples)
   for (let i = 0; i < samples; i++) voice[i] = input.getInt16(i * 2, true) / 32768
@@ -31,8 +35,13 @@ export function analyze(module: WebAssembly.Module, { pcm, notes, levels }: Enha
   // native/src/wasm.cpp 中 Note 按五个 32 位整数排列。扩容后需重新读取内存视图。
   const rows = () => new Int32Array(core.memory.buffer, core.rows(), notes.length * 5)
   const fields = rows()
-  notes.forEach((note, i) => fields.set([...note, levels[i]!], i * 5))
-  if (core.analyze() !== 1) throw new Error()
+  // 未渲染时用 -100 dB 跳过旧版力度校正。网页在新时值上只校准一次。
+  notes.forEach((note, i) => fields.set([...note, levels?.[i] ?? -10000], i * 5))
+  if ((mode ? core.perform(Number(mode === 'timing')) : core.analyze()) !== 1) throw new Error()
   const result = rows()
-  return notes.map((_, i) => [result[i * 5 + 2]!, result[i * 5 + 3]!, result[i * 5 + 1]!])
+  return notes.map((_, i) => {
+    const row = [result[i * 5 + 2]!, result[i * 5 + 3]!, result[i * 5 + 1]!]
+    if (mode) row.push(result[i * 5]!)
+    return row
+  })
 }

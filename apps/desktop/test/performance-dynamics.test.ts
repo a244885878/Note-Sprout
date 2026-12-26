@@ -1,0 +1,89 @@
+import { expect, test } from 'vitest'
+import {
+  balanceStrokes,
+  measurePower,
+  stroke,
+  vocalStrokes,
+} from '../src/importer/performanceDynamics'
+import { readExpression } from '../src/library/expression'
+import type { Phrasing } from '../src/library/phrasing'
+import { demoTrack } from '../src/library/phrasing'
+import { pianoContour, pianoJoin } from '../src/piano/vocalPiano'
+
+const notes: Phrasing = [
+  [0, 200, 60, 74],
+  [200, 400, 60, 73],
+  [650, 850, 62, 76],
+]
+
+test('残留的低频和齿音不填平元音之间的气口，重新测量没有上一次的滤波状态', () => {
+  const pcm = new ArrayBuffer(22050 * 2)
+  const raw = new DataView(pcm)
+  for (let i = 0; i < 22050; i++) {
+    const t = i / 22050
+    const voice = t < 0.17 || t > 0.22 ? Math.sin(2 * Math.PI * 330 * t) : 0
+    const noise = Math.sin(2 * Math.PI * 42 * t) + Math.sin(2 * Math.PI * 8350 * t)
+    raw.setInt16(2 * i, Math.round(8000 * (noise + voice)), true)
+  }
+  const mixed = measurePower(22050, (i) => raw.getInt16(2 * i, true) / 32768)
+  const filtered = vocalStrokes(pcm, notes)
+  expect(stroke(mixed, notes, 0).dip).toBeLessThan(3)
+  expect(filtered[0]!.dip).toBeGreaterThan(12)
+  expect(vocalStrokes(pcm, notes)).toEqual(filtered)
+})
+
+test('同键实测相对轻重，长换气和弱底噪截断相邻力度约束', () => {
+  const played = [{ attack: -20, dip: 2 }, { attack: -20 }, { attack: -25 }]
+  const sung = [{ attack: -13, dip: 12 }, { attack: -19 }, { attack: -13 }]
+  const gains = balanceStrokes(notes, sung, played)
+  expect(gains[0]!.pianoBalanceDb).toBeGreaterThan(0)
+  expect(gains[1]!.pianoBalanceDb).toBe(-gains[0]!.pianoBalanceDb)
+  expect(gains[0]!.pianoDampDb).toBe(5.5)
+  expect(gains[2]!.pianoBalanceDb).toBe(0)
+  const breath = balanceStrokes(notes, [{ attack: -13, dip: 25 }, ...sung.slice(1)], played)
+  expect(breath.every((x) => x.pianoBalanceDb === 0)).toBe(true)
+  expect(breath[0]!.pianoDampDb).toBe(5.5)
+  const quiet = balanceStrokes(notes, [{ attack: -48 }, ...sung.slice(1)], played)
+  expect(quiet.every((x) => x.pianoBalanceDb === 0)).toBe(true)
+  expect(
+    balanceStrokes(notes, played, played).every(
+      (x) => x.pianoBalanceDb === 0 && x.pianoDampDb === undefined,
+    ),
+  ).toBe(true)
+})
+
+test('分块电平与整曲对齐，首末和短转音不会读到窗口之外', () => {
+  const play = (i: number) => (i < 22050 * 0.17 || i >= 22050 * 0.21 ? 0.25 : 0.0125)
+  const power = measurePower(22050, play)
+  const chunk = measurePower(22050, play, 359000)
+  const aligned: Phrasing = notes.map(([a, b, k, v]) => [a + 359000, b + 359000, k, v])
+  const first = stroke(power, notes, 0)
+  expect(stroke(chunk, aligned, 0)).toEqual(first)
+  expect(first.attack).toBeCloseTo(-12.04, 1)
+  expect(first.dip).toBeGreaterThan(18)
+  expect(stroke(power, notes, 1)).not.toHaveProperty('dip')
+  expect(Number.isFinite(stroke(power, [[970, 1000, 58, 65]], 0).attack)).toBe(true)
+})
+
+test('只有保留分轨信息的表情可用有限的轻重和收弦修正，变速续播的折点递增', () => {
+  const curve = {
+    step: 0.01,
+    cents: Array(20).fill(0),
+    levels: Array(20).fill(0.95),
+    brightness: Array(20).fill(40),
+    backingDb: -24,
+    pianoBalanceDb: 0.35,
+    pianoDampDb: 2,
+  }
+  expect(
+    readExpression({ ...curve, pianoBalanceDb: 3, pianoDampDb: Infinity }, 200),
+  ).not.toHaveProperty('pianoBalanceDb')
+  expect(readExpression({ ...curve, backingDb: undefined }, 200)).not.toHaveProperty('pianoDampDb')
+  const [first, next] = demoTrack(notes, [curve, curve, null])
+  const points = pianoContour(first!.expression!, pianoJoin(first!, next))!
+  expect(
+    points.every(({ time, db }, i) => Number.isFinite(db) && time > (points[i - 1]?.time ?? -1)),
+  ).toBe(true)
+  expect(points.at(-1)?.db).toBe(-2)
+  expect(pianoContour(first!.expression!, pianoJoin(first!))).toBeUndefined()
+})

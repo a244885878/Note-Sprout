@@ -212,6 +212,35 @@ export function pianoContour(
   join: ReturnType<typeof pianoJoin>,
   ending?: ReturnType<typeof pianoEnding>,
 ) {
+  const contour = vowelContour(curve, join, ending)
+  const drop = curve.pianoDampDb
+  if (!drop || !join.recordedNext || join.gap > 0.1 || join.seconds < 0.04) return contour
+  // 实测余音和声学制音共用一条增益曲线，续播、换速时也只衰减一次。
+  const end = Math.max(join.seconds * 0.76, join.seconds + Math.min(0.02, join.gap) - 0.02)
+  const begin = Math.max(join.seconds * 0.36, end - 0.052)
+  const points = contour ?? [{ time: 0, db: 0 }]
+  function level(time: number) {
+    const i = points.findIndex((point) => point.time >= time)
+    if (i < 0) return points.at(-1)!.db
+    if (i === 0) return points[0]!.db
+    const a = points[i - 1]!,
+      b = points[i]!
+    return a.db + ((b.db - a.db) * (time - a.time)) / (b.time - a.time)
+  }
+  const times = new Set([begin, end, ...points.map((point) => point.time)])
+  return [...times]
+    .sort((a, b) => a - b)
+    .map((time) => ({
+      time,
+      db: level(time) - drop * Math.min(1, Math.max(0, (time - begin) / (end - begin))),
+    }))
+}
+
+function vowelContour(
+  curve: Expression,
+  join: ReturnType<typeof pianoJoin>,
+  ending?: ReturnType<typeof pianoEnding>,
+) {
   const { seconds, recorded, gap, dip } = join
   const { levels, step } = curve
   if (!recorded || seconds < 0.12 || seconds > 0.85 || step > 0.02 || levels.length < 6) return

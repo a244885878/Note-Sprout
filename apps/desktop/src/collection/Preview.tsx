@@ -4,6 +4,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { CustomerServiceOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
 import { createSynth } from '../piano/sound'
+import { prepareGrand, usesGrand } from '../piano/grand'
 import { PreviewSettings } from './context'
 import type { Song } from '../library/catalog'
 
@@ -11,16 +12,20 @@ import type { Song } from '../library/catalog'
 export default function Preview({ song }: { song: Song }) {
   const { volume, tone } = useContext(PreviewSettings)
   const playing = useRef<AudioContext | null>(null)
+  const loading = useRef<AbortController | null>(null)
   const [active, setActive] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(
     () => () => {
+      loading.current?.abort()
       void playing.current?.close()
       playing.current = null
     },
     [],
   )
   function stop() {
+    loading.current?.abort()
+    loading.current = null
     void playing.current?.close()
     playing.current = null
     setActive(false)
@@ -36,6 +41,13 @@ export default function Preview({ song }: { song: Song }) {
       playing.current = context
       setActive(true)
       await player.context.resume()
+      if (playing.current !== player.context) return
+      if (tone === 'piano' && !song.solo.instrumental && usesGrand(song.solo.demo)) {
+        const download = new AbortController()
+        loading.current = download
+        await prepareGrand(download.signal)
+        if (loading.current === download) loading.current = null
+      }
       if (playing.current !== player.context) return
       const anchor = player.context.currentTime + 0.025
       player.volume.value = volume

@@ -184,6 +184,22 @@ export function pack(draft: Draft) {
   const tooLarge = () => new Blob([JSON.stringify(sheet)]).size > 262144
   while (sheet.expression && tooLarge()) {
     const curves = sheet.expression
+    // 先缩短重复字段名，再考虑降低时间精度。保留 backingDb 和亮度，
+    // 让长曲重新打开后仍能使用分轨钢琴和原有力度。
+    sheet.expression = curves.map((n) => {
+      if (!n || (n.pianoBalanceDb === undefined && n.pianoDampDb === undefined)) return n
+      const { pianoJoinDb, pianoAccentDb, pianoDipDb, pianoBalanceDb, pianoDampDb, ...curve } = n
+      return {
+        ...curve,
+        piano: [pianoJoinDb, pianoAccentDb, pianoDipDb, pianoBalanceDb, pianoDampDb],
+      }
+    })
+    if (!tooLarge()) break
+    // 极端密集时，优先保留原始曲线，而非因两个补偿值丢失整条表情轨。
+    sheet.expression = curves.map(
+      (n) => n && { ...n, pianoBalanceDb: undefined, pianoDampDb: undefined },
+    )
+    if (!tooLarge()) break
     if (!curves.some((n) => n && n.step < 0.08)) {
       sheet.expression = undefined
       break
@@ -195,6 +211,8 @@ export function pack(draft: Draft) {
             pianoJoinDb: n.pianoJoinDb,
             pianoAccentDb: n.pianoAccentDb,
             pianoDipDb: n.pianoDipDb,
+            pianoBalanceDb: n.pianoBalanceDb,
+            pianoDampDb: n.pianoDampDb,
             step: n.step * 2,
             cents: n.cents.filter((_, i) => i % 2 === 0),
             brightness: n.brightness?.filter((_, i) => i % 2 === 0),

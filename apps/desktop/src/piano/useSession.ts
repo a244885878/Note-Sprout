@@ -8,7 +8,12 @@ import { createPlayback, type Speed } from './playback'
 import { idle, interrupt, playNote, scoreTarget, type Mode, type Session } from './session'
 import type { createSynth } from './sound'
 
-export function useSession(score: ScoreData, track?: BandTrack, recording?: HTMLAudioElement) {
+export function useSession(
+  score: ScoreData,
+  track?: BandTrack,
+  recording?: HTMLAudioElement,
+  samples?: DataView,
+) {
   const { notes } = score
   const [clock] = useState(lyricClock)
   const practice = useRef<ReturnType<typeof createPracticeBand> | null>(null)
@@ -91,7 +96,16 @@ export function useSession(score: ScoreData, track?: BandTrack, recording?: HTML
     let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
     const band = recording
-      ? recordedBand(recording, score.eighth, audio.context)
+      ? recordedBand(
+          recording,
+          score.eighth,
+          audio.context,
+          samples && {
+            samples,
+            bus: audio.recordingBus(),
+            volume: audio.volume,
+          },
+        )
       : track && createBand(track, audio.playBand, true)
     if (mode === 'practice') {
       band?.setPitch(score.transposition ?? 0)

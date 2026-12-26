@@ -1,46 +1,75 @@
 import { setRecordingPitch } from './recordingPitch'
+import { recordedPcm, type BackingInput } from './recordingPcm'
 
 // 三种模式共用播放器。定位完成时只执行尚未被下一次播放撤销的暂停。
 const pendingPause = new WeakSet<HTMLAudioElement>()
+const mutedForSeek = new WeakSet<HTMLAudioElement>()
+function restoreVolume(player: HTMLAudioElement) {
+  if (mutedForSeek.delete(player)) player.muted = false
+}
 function pauseAfterSeek(this: HTMLAudioElement) {
   if (this.seeking) return
   this.removeEventListener('seeked', pauseAfterSeek)
-  if (pendingPause.delete(this)) this.pause()
+  if (pendingPause.delete(this)) {
+    this.pause()
+    restoreVolume(this)
+  }
 }
 
-// 与曲谱共用原速时间轴。媒体元素负责变速保调，不将整段伴奏再次解码到内存。
-export function recordedBand(player: HTMLAudioElement, eighth: number, context?: AudioContext) {
+// 与曲谱共用原速时间轴。变速保调、手动移调及其他格式仍通过媒体元素播放。
+export function recordedBand(
+  player: HTMLAudioElement,
+  eighth: number,
+  context?: AudioContext,
+  input?: BackingInput,
+) {
+  const direct = context && input && recordedPcm(context, input)
+  let pitch = 0
   let route: ReturnType<typeof setRecordingPitch>
   let first = 0,
     waiting = false,
     failed = false,
     driftSince: number | undefined
   function cancel() {
+    direct?.cancel()
     driftSince = undefined
     // WebKit 在定位时同步 pause 可能卡住整个页面。播放中重新校准
     // 时间轴也会触发定位，不能只保护首次播放和跟练中的短音。
     if (player.seeking && !player.paused) {
+      // 等待定位结束期间可能已经切回原速。先让旧媒体静音，防止双路叠播。
+      if (!player.muted) {
+        mutedForSeek.add(player)
+        player.muted = true
+      }
       pendingPause.add(player)
       player.addEventListener('seeked', pauseAfterSeek)
       return
     }
     pendingPause.delete(player)
     player.pause()
+    restoreVolume(player)
   }
   function reset(start = 0) {
     first = start
     cancel()
   }
   function setSpeed(rate: number) {
+    if (Math.abs(rate - 1) >= 1e-6) direct?.cancel()
     if (Math.abs(player.playbackRate - rate) < 1e-6) return
     driftSince = undefined
     player.playbackRate = rate
   }
   function schedule(now: number, slot: number, seconds: number, until?: number) {
     const rate = eighth / seconds
+    if (slot < first) return
+    if (direct && !pitch && Math.abs(rate - 1) < 1e-6) {
+      if (!player.paused && !pendingPause.has(player)) cancel()
+      direct.schedule(now, slot * eighth)
+      return
+    }
     // 变调处理器存在固定延时。按速度换算到原曲时间，首拍仍从选点完整播放。
     const at = slot * eighth + (player.paused ? 0 : (route?.delay() ?? 0) * rate)
-    if (slot < first || failed || at >= player.duration) return
+    if (failed || at >= player.duration) return
     const resumed = pendingPause.delete(player)
     setSpeed(rate)
     // 逐音跟练的短音快结束时，再次跳转可能还未完成就要停声。
@@ -56,6 +85,7 @@ export function recordedBand(player: HTMLAudioElement, eighth: number, context?:
     const starting = player.paused && gap > 0.0001
     if (resumed || (!player.seeking && (starting || slipped))) {
       player.currentTime = at
+      if (resumed) restoreVolume(player)
       driftSince = undefined
     }
     if (player.paused && !waiting) {
@@ -79,6 +109,8 @@ export function recordedBand(player: HTMLAudioElement, eighth: number, context?:
     reset,
     setSpeed,
     setPitch(steps: number) {
+      pitch = steps
+      if (pitch) direct?.cancel()
       if (context) route = setRecordingPitch(player, context, steps)
     },
     preparing: () => !!route?.preparing(),

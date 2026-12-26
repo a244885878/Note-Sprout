@@ -1,5 +1,4 @@
-// 录音和琴键走不同的浏览器输出，合在一起时要预留瞬态与重采样余量。
-// 只收缓合奏时默认值以上的总音量曲线。两路等比例，既不压缩录音也不重复混音。
+// 合奏时只收缓默认值以上的音量曲线，琴声和伴奏仍等比例。
 export function performanceVolume(value: number, recording: boolean) {
   if (!recording || value <= 65) return value
   const extra = value - 65
@@ -22,6 +21,11 @@ const solo = softLimit(0.75, 0.2, 0)
 // 避免直接把连续强音削平。最后一级只处理残余尖峰。
 const ensemble = softLimit(0.175, 0.03, -5.95)
 
+// 钢琴和伴奏共用输出时，不再为每颗音都扣掉伴奏的最大可能峰值。
+// 两路分别保持原增益，只有它们恰好同时很响时才保护最终输出。
+const piano = softLimit(0.405, 0.065, -6.48)
+const combined = softLimit(0.945, 0.049, 20 * Math.log10(2))
+
 // 原来的上限按伴奏最大音量预留。在常用的 65% 下，连续琴键的
 // 波峰也会被削平，产生额外泛音。按实际伴奏音量分配剩余空间。
 // 每档按上沿计算，未知音量或最高档仍采用原来的安全上限。
@@ -42,6 +46,18 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
   const limiter = context.createWaveShaper()
   drive.connect(compressor)
   lead.connect(limiter).connect(context.destination)
+  let bus: GainNode | undefined
+  function recordingBus() {
+    if (!bus) {
+      const guard = context.createWaveShaper()
+      guard.curve = combined
+      // WaveShaper 输入只能落在 ±1 内，先减半再在曲线中恢复。
+      bus = context.createGain()
+      bus.gain.value = 0.5
+      bus.connect(guard).connect(context.destination)
+    }
+    return bus
+  }
   // 强音连续触发压缩会把下一字也压低。先给琴槌留出 4 dB，
   // 再在压缩后补回大部分响度。伴奏由媒体元素独立播放。
   const headroom = 4
@@ -66,9 +82,13 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
   }
   let active: boolean | undefined
   let previous: Float32Array | undefined
-  function setRecording(recording: boolean, pianoVolume?: number) {
-    const curve = recording ? recordingLimit(pianoVolume) : solo
+  function setRecording(recording: boolean, pianoVolume?: number, shared = false) {
+    const curve = recording ? (shared ? piano : recordingLimit(pianoVolume)) : solo
     if (previous !== curve) {
+      if ((previous === piano) !== (curve === piano)) {
+        limiter.disconnect()
+        limiter.connect(curve === piano ? recordingBus() : context.destination)
+      }
       limiter.curve = curve
       previous = curve
     }
@@ -92,6 +112,7 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
   setRecording(false)
   return {
     setRecording,
+    recordingBus,
     balance,
     resetBalance,
     cancelBalance,

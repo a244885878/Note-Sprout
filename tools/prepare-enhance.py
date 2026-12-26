@@ -49,7 +49,7 @@ def license_text(lib):
     # wasi-libc 采用 emmalloc 的 MIT 许可。保留分配器、数学函数各自的源文件声明。
     for name, path in (
         ('emmalloc · MIT', wasi / 'emmalloc/emmalloc.c'),
-        ('musl · exp / log2 · MIT', math / 'exp.c'),
+        ('musl · exp / exp2 / log2 · MIT', math / 'exp.c'),
         ('musl · cos', math / 'cos.c'),
         ('musl · log10 / __sin / __cos / __rem_pio2', math / 'log10.c'),
     ):

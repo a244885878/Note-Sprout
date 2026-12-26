@@ -153,6 +153,7 @@ export default function MusicStand({
               <Guide
                 suggestion={controls.suggestion}
                 oldScore={controls.oldScore}
+                reviewFallback={controls.reviewFallback}
                 preparing={controls.preparing}
                 backingError={controls.backingError}
                 score={score}

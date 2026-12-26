@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { loadSamples } from './grand'
 import { hammerGain, leadGain, pedalGain, sustainGain, zoneFor } from '../src/piano/instrument'
 import { timbres } from '../src/piano/timbres'
 import { demoTrack } from '../src/library/phrasing'
@@ -16,6 +17,8 @@ import {
   pianoLink,
   vocalTouch,
 } from '../src/piano/vocalPiano'
+
+beforeAll(loadSamples)
 
 function param() {
   return {
@@ -622,9 +625,8 @@ test('同键再击区分轻声和重音，换气、改谱、休止和器乐不�
   const hand = instrument('piano')
   hand.synth.playKey(60, 58, curve, 1, true, { note: light[1]!, next: undefined })
   expect(hand.rates[0]!.value).toBe(demo.rates[0]!.value)
-  expect(hand.filters[0]!.setValueAtTime.mock.calls[0]![0]).toEqual(
-    demo.filters[0]!.setValueAtTime.mock.calls[0]![0],
-  )
+  expect(hand.filters[0]!.value).toBe(demo.filters[0]!.value)
+  expect(hand.filters[0]!.setValueAtTime).not.toHaveBeenCalled()
   expect(hand.nodes).toHaveLength(1)
 })
 
@@ -812,8 +814,8 @@ test('同键快句的轻重取自谱面，独立起播、变速和按键选择�
   const demo = instrument('piano')
   const release = demo.synth.playDemo(track, 1, 1, 0, 0.5)
   const offset = demo.nodes[0]!.start.mock.calls[0]![1]
-  expect(offset).toBeGreaterThan(0)
-  expect(offset).toBeLessThan(0.012)
+  // 换用较轻的录音，仍从琴槌的起点触弦，不能再从中间截取。
+  expect(offset).toBe(0)
   expect(demo.nodes[0]!.start).toHaveBeenCalledWith(1, offset)
   release.retime!(1.18, 0.09, 1)
   expect(demo.nodes[0]!.start).toHaveBeenCalledTimes(1)
@@ -850,7 +852,10 @@ test('连唱从重转轻时放缓起音，手弹与示范不移拍也不多触�
   const hand = instrument('piano')
   hand.synth.playKey(note.midi, note.velocity, curve, 1, true, { note, next: undefined })
   const rise = demo.gains[2]!.linearRampToValueAtTime.mock.calls[0]![1] - 1
-  expect(rise).toBeGreaterThan(0.01)
+  const detached = instrument('piano')
+  detached.synth.playDemo(line(60, 80), 1, 1)
+  expect(rise).toBeGreaterThan(detached.gains[2]!.linearRampToValueAtTime.mock.calls[0]![1] - 1)
+  expect(rise).toBeCloseTo(0.006, 5)
   expect(hand.gains[2]!.linearRampToValueAtTime.mock.calls[0]![1]).toBeCloseTo(rise)
   expect(demo.nodes).toHaveLength(1)
   expect(hand.nodes).toHaveLength(1)
@@ -898,7 +903,7 @@ test.each([0.5, 1, 1.25])('速度 %s 时只在短气口提前制音，按键时�
   const { synth, nodes, gains } = instrument('piano')
   synth.playDemo(track, 0, 1, 0, speed)
   const when = gains[2]!.setValueAtTime.mock.calls.at(-1)![1]
-  expect(when).toBeCloseTo(1 + 0.33 / speed - 0.014 - breathLift(0.13, speed), 5)
+  expect(when).toBeCloseTo(1 + 0.33 / speed - 0.01 - breathLift(0.13, speed), 5)
   expect(when).toBeGreaterThan(1 + 0.2 / speed)
   const ring = Math.min(0.3, 0.208 / speed)
   expect(nodes[0]!.stop).toHaveBeenCalledWith(expect.closeTo(1 + 0.2 / speed + ring + 0.38, 5))
@@ -984,7 +989,7 @@ test('密集乐队里的弱音只收突出的槌声，明亮的元音和低精�
   }
 })
 
-test('同键重音随元音明暗改变槌声，示范、手弹和续播保留相同的琴键和音身', () => {
+test('同键的明暗变化不再扫动实录滤波器，示范、手弹和续播保留相同的琴键和音身', () => {
   function pair(light: number, edited = false) {
     const curve = {
       ...pianoCurve,
@@ -1006,13 +1011,14 @@ test('同键重音随元音明暗改变槌声，示范、手弹和续播保留�
   const dark = pair(16),
     bright = pair(55)
   const body = dark.filters[0]!
-  const attack = body.setValueAtTime.mock.calls[0]![0]
-  expect(body.value).toBeLessThan(bright.filters[0]!.value)
-  expect(attack).toBeLessThan(body.value)
+  expect(body.value).toBe(bright.filters[0]!.value)
+  expect(body.setValueAtTime).not.toHaveBeenCalled()
+  expect(body.exponentialRampToValueAtTime).not.toHaveBeenCalled()
   expect(dark.rates[0]!.value).toBe(bright.rates[0]!.value)
   expect(pair(16, true).filters[0]!.value).toBe(pair(55, true).filters[0]!.value)
   dark.synth.playKey(60, 84, dark.note.expression, 1, true, { note: dark.note, next: undefined })
-  expect(dark.filters[1]!.setValueAtTime).toHaveBeenCalledWith(attack, 0)
+  expect(dark.filters[1]!.value).toBe(body.value)
+  expect(dark.filters[1]!.setValueAtTime).not.toHaveBeenCalled()
   dark.synth.playDemo([dark.note], 0, 2, 0.1)
   expect(dark.filters[2]!.value).toBe(body.value)
   expect(dark.filters[2]!.setValueAtTime).not.toHaveBeenCalled()
@@ -1416,7 +1422,7 @@ test('手弹按原唱收轻音尾但继续持键，颤音和短音不额外衰�
 })
 
 test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限幅，未知响度仍按原力度', () => {
-  const gain = (backingDb?: number, midi = 81) => {
+  const gain = (backingDb?: number, midi = 84) => {
     const { synth, gains, nodes, equalizers } = instrument('piano')
     // 用中性明暗隔离伴奏响度的作用，避免同时触发滤波补偿。
     const curve = { ...pianoCurve, brightness: Array<number>(20).fill(32), backingDb }
@@ -1430,14 +1436,14 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
     expect(nodes[1]!.start).toHaveBeenCalledWith(0, 0)
     const shelves = equalizers.filter((filter) => filter.type === 'highshelf')
     expect(equalizers.some((filter) => filter.type === 'peaking')).toBe(false)
-    if (midi === 81 && backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
+    if (midi === 84 && backingDb !== undefined && backingDb > -39 && backingDb <= 0) {
       expect(shelves).toHaveLength(2)
       expect(shelves[0]!.gain.value).toBeLessThan(0)
       expect(shelves[0]!.gain.value).toBe(shelves[1]!.gain.value)
     } else expect(shelves).toHaveLength(0)
     return demo
   }
-  // 三角钢琴在制备时平衡了泛音，不再叠加原音源的高频搁架。
+  // 立式钢琴保留三档原始泛音，不再叠加原音源的高频搁架。
   // 两种录音各自比较轻重，避免用不同采样的包络增益推断实际声压。
   const quiet = gain(-53, 60)
   expect(gain(-30, 60)).toBeGreaterThan(quiet)
@@ -1810,7 +1816,7 @@ test('同键再击、级进和协和换指的旧弦依次放长，遇到长休�
   }
 })
 
-test.each([0.5, 1, 1.25])('%s 倍速同键连唱只多留起音所需的余响，变速不重敲', (speed) => {
+test.each([0.5, 1, 1.25])('%s 倍速同键连唱先轻抬指，余响托到下一击，变速不重敲', (speed) => {
   const curve = {
     ...pianoCurve,
     brightness: Array<number>(20).fill(43),
@@ -1820,7 +1826,7 @@ test.each([0.5, 1, 1.25])('%s 倍速同键连唱只多留起音所需的余响�
   const track = demoTrack(
     [
       [0, 200, 60, 72],
-      [200, 400, 60, 66],
+      [200, 400, 60, 64],
     ],
     [curve, curve],
   )
@@ -1829,9 +1835,9 @@ test.each([0.5, 1, 1.25])('%s 倍速同键连唱只多留起音所需的余响�
   const boundary = 1 + 0.2 / speed
   const envelope = gains[2]!
   const damp = envelope.setValueAtTime.mock.lastCall![1]
-  expect(damp).toBeGreaterThan(boundary)
-  expect(damp).toBeLessThanOrEqual(boundary + 0.008)
+  expect(damp).toBeCloseTo(boundary - 0.003, 6)
   const ramps = envelope.exponentialRampToValueAtTime.mock.calls
+  expect(ramps.at(-3)![1]).toBeGreaterThan(boundary)
   expect(ramps.at(-3)![1]).toBeLessThan(boundary + 0.05)
   expect(ramps.at(-1)![1]).toBeCloseTo(boundary + 0.38)
   first.retime!(1.04, 0.04 * speed, 1)

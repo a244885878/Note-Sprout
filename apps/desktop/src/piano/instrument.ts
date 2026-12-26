@@ -1,23 +1,24 @@
 import fluidBank from '../assets/FluidR3.bin?url&inline'
 import folkBank from '../assets/Folk.bin?url&inline'
-import grandBank from '../assets/Grand.bin?url&inline'
+import { decodeGrand, grandZones, type Layer } from './grand'
 import { timbres, type Tone } from './timbres'
 import { frequency } from '@notesprout/music-theory'
 
-// FluidR3 (MIT)、民乐 (CC0) 和 Salamander Grand Piano (CC BY 3.0) 共用 PCM16，
+// FluidR3 (MIT)、民乐 (CC0) 和 VSCO 2 CE 立式钢琴 (CC0) 共用 PCM16，
 // 每个采样按 3 字节对齐，避免在首次按键时解码整个音色库。
 type Tuning = [seconds: number, cents: number][]
-type Zone = [key: number, hz: number, offset: number, frames: number, loop: number, tuning: Tuning]
+export type Zone = [
+  key: number,
+  hz: number,
+  offset: number,
+  frames: number,
+  loop: number,
+  tuning: Tuning,
+  channels?: 2,
+]
 const rate = 24000
-type Layer = 'gentle' | 'normal' | 'firm'
 
-// 分轨人声只取一次实录。相邻音区最多移两个半音，范围外继续用全键盘音源。
-export function grandLayer(midi: number, strength: number): Layer | undefined {
-  if (midi < 37 || midi > 80) return
-  return strength < 61 ? 'gentle' : strength < 76 ? 'normal' : 'firm'
-}
-
-const zones = {} as Record<Tone | Layer, Zone[]>
+const zones = {} as Record<Tone, Zone[]>
 function openBank(bank: string, base = 0) {
   const start = bank.indexOf(',') + 1
   const data = start + 8 + (Number(atob(bank.slice(start, start + 8))) * 4) / 3
@@ -31,9 +32,22 @@ function openBank(bank: string, base = 0) {
 }
 const fluid = openBank(fluidBank)
 const folk = openBank(folkBank, fluid.bytes)
-const grand = openBank(grandBank, folk.base + folk.bytes)
 const cache = new WeakMap<BaseAudioContext, Map<Zone, AudioBuffer>>()
-type PianoSample = Pick<AudioBuffer, 'getChannelData'>
+type PianoSample = Pick<AudioBuffer, 'getChannelData'> &
+  Partial<Pick<AudioBuffer, 'numberOfChannels'>>
+const centers = new WeakMap<PianoSample, Float32Array>()
+// 两侧麦克风保留声像，响度与延音按照合成单声道之后的琴声测量。
+function center(buffer: PianoSample) {
+  const left = buffer.getChannelData(0)
+  if (buffer.numberOfChannels !== 2) return left
+  const saved = centers.get(buffer)
+  if (saved) return saved
+  const right = buffer.getChannelData(1)
+  const mid = new Float32Array(left.length)
+  for (let i = 0; i < mid.length; i++) mid[i] = (left[i]! + right[i]!) * 0.5
+  centers.set(buffer, mid)
+  return mid
+}
 const attacks = new WeakMap<PianoSample, number>()
 const pianoLevels = new WeakMap<PianoSample, number>()
 const sustainLevels = new WeakMap<PianoSample, number>()
@@ -45,7 +59,7 @@ export const hammerEnd = 0.135
 export function hammerGain(buffer: PianoSample) {
   const saved = attacks.get(buffer)
   if (saved !== undefined) return saved
-  const samples = buffer.getChannelData(0)
+  const samples = center(buffer)
   let peak = 0
   for (const sample of samples.subarray(0, rate * 0.1)) peak = Math.max(peak, Math.abs(sample))
   let gain = Math.min(1, 0.4 / Math.max(0.001, peak))
@@ -70,7 +84,7 @@ export function hammerGain(buffer: PianoSample) {
 function pianoLevel(buffer: PianoSample) {
   const saved = pianoLevels.get(buffer)
   if (saved !== undefined) return saved
-  const samples = buffer.getChannelData(0)
+  const samples = center(buffer)
   const from = 0.02 * rate,
     to = 0.14 * rate
   if (samples.length < to) return 1
@@ -103,7 +117,7 @@ export function pedalGain(buffer: PianoSample, midi: number, velocity: number) {
 export function sustainGain(buffer: PianoSample, loopStart: number) {
   const saved = sustainLevels.get(buffer)
   if (saved !== undefined) return saved
-  const samples = buffer.getChannelData(0)
+  const samples = center(buffer)
   const width = Math.round(0.12 * rate)
   const loop = Math.round(loopStart * rate)
   if (loop < 3 * width || loop > samples.length) return 1
@@ -119,7 +133,8 @@ export function sustainGain(buffer: PianoSample, loopStart: number) {
 }
 
 export function zoneFor(tone: Tone | Layer, midi: number) {
-  return zones[tone].reduce((a, b) => (Math.abs(midi - a[0]) <= Math.abs(midi - b[0]) ? a : b))
+  const rows = tone in zones ? zones[tone as Tone] : (grandZones(tone as Layer) ?? zones.piano)
+  return rows.reduce((a, b) => (Math.abs(midi - a[0]) <= Math.abs(midi - b[0]) ? a : b))
 }
 
 // 手弹与示范共用音色变化范围。萨克斯的高次泛音突出，避免把齿音放大成刺耳的峰。
@@ -141,10 +156,15 @@ function decode(context: BaseAudioContext, zone: Zone) {
   const hit = buffers.get(zone)
   if (hit) return hit
   const [, , offset, frames] = zone
-  const { bank, data, base } = offset >= grand.base ? grand : offset >= folk.base ? folk : fluid
+  const audio = context.createBuffer(zone[6] ?? 1, frames, rate)
+  if (zone[6] === 2) {
+    decodeGrand(audio, zone)
+    buffers.set(zone, audio)
+    return audio
+  }
+  const { bank, data, base } = offset >= folk.base ? folk : fluid
   const from = data + ((offset - base) * 4) / 3
   const bytes = atob(bank.slice(from, from + Math.ceil((frames * 2) / 3) * 4))
-  const audio = context.createBuffer(1, frames, rate)
   const mono = audio.getChannelData(0)
   for (let i = 0; i < frames; i++) {
     const pcm = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8)

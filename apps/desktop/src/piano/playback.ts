@@ -171,7 +171,8 @@ export function createPlayback(
     if (band) {
       const bandTime = band.startDelay ? played : elapsed + (now - anchor) * speed
       const slot = firstSlot + bandTime / eighth - (mode === 'perform' ? slotsPerBar : 0)
-      band.schedule(now, slot, eighth / speed)
+      // 录音的原速首拍与主奏同一时刻启播。画面还在预滚时不能提前启动。
+      band.schedule(band.startDelay ? Math.max(now, anchor) : now, slot, eighth / speed)
     }
     frame = requestAnimationFrame(update)
   }

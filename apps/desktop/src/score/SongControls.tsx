@@ -41,6 +41,7 @@ export interface Controls {
   immersion?: ReturnType<typeof useImmersion>
   unavailable?: boolean
   oldScore?: boolean
+  reviewFallback?: boolean
   preparing?: boolean
   backingError?: boolean
   suggestion?: string

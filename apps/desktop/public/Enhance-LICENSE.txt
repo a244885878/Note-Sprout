@@ -1372,7 +1372,7 @@ Emscripten is available under two separate licenses, the MIT license and the
 University of Illinois/NCSA Open Source License.  Both these licenses can be
 found in the LICENSE file.
 
-=== musl · exp / log2 · MIT ===
+=== musl · exp / exp2 / log2 · MIT ===
 
 Double-precision e^x function.
 
@@ -1404,13 +1404,14 @@ is preserved.
 === Enhance.wasm · SHA-256 ===
 Zig 0.14.1  c++ -target wasm32-wasi -std=c++17 -O3 -ffp-contract=off -fno-exceptions -fno-rtti -mexec-model=reactor -DNDEBUG -Wl,--strip-all
 
-f4d419e54fa2b585641428bec9f9d2e1fae9e17edf3286cf4f8b3589d514798f  tools/prepare-enhance.py
+a3805c2f28e3a30c7da5899938d564aa3265d6817bed93ee29cee5e4c551159c  tools/prepare-enhance.py
 9dd29faa4d3367b8ed3fa1701241a901049c308d6a76bbae6702e69fd87d5437  LICENSE
-5f493dc649f603114b44fc6f5406327b68d834458dd85660ef03217d8fc0a55a  native/src/wasm.cpp
+d5b5978fcab0e6d02524e21e222a42a4d79a53034643ad1fbf79d03fd3811ec9  native/src/wasm.cpp
 a184b6abd2ae9bcd318c8cc266c1005856b5b2050affb33f8553402783bda734  native/src/pitch.cpp
 a42d67c17e35687312807b8a763a13e9975bbd555845aa1ba57f387da2638743  native/src/phrase.cpp
 fd09f58c806f093922cf7cff7c90b0e082297e7ca8cf2addd20835de588ef625  native/src/analysis.hpp
+5b5187569fd53e52785acea05faed792bc46e2f7840f053ae93482581f78c341  native/src/articulation.hpp
 69c345e9976ef1f663285910be8976d8d2d1bae5a27ad52f34c5f5fc0202d395  native/src/phrase.hpp
 b49e6f60458d76912ef988be7f2a373e7ab0172722ed0d96bc64876c08d879ac  native/src/pitch.hpp
-3bd1263afd4f966b707c5c1af9200e28d46deaf1059166d5b9fa79d9004b8f64  apps/desktop/src/assets/Enhance.wasm
-d8871534822a31300392bc5b70ab9d4f738d972cca9dc21ea3d5ab3229f528aa  Enhance-LICENSE.txt (above)
+9a4ac85f21e49c1be5249310e5bb29eaeb0e22eb13761a9542bc51ee22117f3f  apps/desktop/src/assets/Enhance.wasm
+7bf660c70ab37a83992c3b4f9610d7b76e9ab98784bbe96420bbd0bffff36184  Enhance-LICENSE.txt (above)

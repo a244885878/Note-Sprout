@@ -42,7 +42,8 @@ export function usePiano() {
   }, [tone])
   const restart = useRef<{ mode: Mode; paused: boolean } | undefined>(undefined)
   const unavailable =
-    song.backing && !backing.audio && (bandEnabled || (song.legacyVoice && !backing.error))
+    backing.waitingForSamples ||
+    (song.backing && !backing.audio && (bandEnabled || (song.legacyVoice && !backing.error)))
   const track = useMemo(
     () =>
       bandEnabled && !song.backing && song.harmony
@@ -51,7 +52,7 @@ export function usePiano() {
     [song, arrangement, bandEnabled],
   )
   const { session, start, press, stop, browse, speed, changeSpeed, pause, resume, clock } =
-    useSession(score, track, bandEnabled ? backing.audio : undefined)
+    useSession(score, track, bandEnabled ? backing.audio : undefined, backing.samples)
   const [keys, setKeys] = useState<number[]>([])
   const [error, setError] = useState(false)
   const [autoDynamics, setAutoDynamics] = useState(true)
@@ -60,11 +61,12 @@ export function usePiano() {
   const pitchLocked = locked && session.mode !== 'demo'
   const withRecording = locked && bandEnabled && !!backing.audio
   useLayoutEffect(() => {
-    synth.current?.setRecording(
-      withRecording,
-      tone === 'piano' && !score.instrumental ? output / 100 : undefined,
-    )
-  }, [withRecording, tone, score.instrumental, output])
+    const player = synth.current
+    if (!player) return
+    const piano = tone === 'piano' && !score.instrumental
+    const shared = piano && !!backing.samples && speed === 1 && !score.transposition
+    player.setRecording(withRecording, piano ? output / 100 : undefined, shared)
+  }, [withRecording, tone, score.instrumental, score.transposition, speed, output, backing.samples])
   const preview = session.mode === 'idle' ? session.index : undefined
   const selected = locked ? session.index : preview
   const guide =
@@ -313,6 +315,7 @@ export function usePiano() {
       tuning: instrument.tuning,
       unavailable: !!unavailable,
       preparing: !!unavailable && backing.preparing,
+      reviewFallback: backing.reviewFallback && bandEnabled,
       oldScore:
         !!song.legacyInstrumental ||
         (!!song.legacyVoice && !!(backing.audio || backing.error) && !backing.restored),

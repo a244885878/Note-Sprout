@@ -2,6 +2,8 @@ import { needsVoiceReview, restoreScore, type Recovered } from '../transcribe/re
 import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
 import { originalFile } from '../collection/cache'
+import { prepareGrand, usesGrand } from '../piano/grand'
+import { readBacking } from './recordingPcm'
 import { releaseRecording } from './recordingPitch'
 
 function volumeOf(audio: HTMLAudioElement, volume: number) {
@@ -11,14 +13,27 @@ export function useBacking(song: Song, volume: number) {
   const id = song.backing ? song.localId : undefined
   // 切离又切回同一首时，不能复用已释放 URL 的旧播放器。
   const selection = useMemo(() => ({ song }), [song])
+  const standalone = !song.backing && !song.solo.instrumental && usesGrand(song.solo.demo)
   const [pitchError, setPitchError] = useState<HTMLAudioElement>()
   const [state, setState] = useState<{
     selection: typeof selection
     audio?: HTMLAudioElement
+    samples?: DataView
     error?: boolean
     restored?: Recovered
   }>()
   useEffect(() => {
+    const abort = new AbortController()
+    if (standalone) {
+      // 转谱工具导出的 JSON 可以只有人声表情。首次启播前决定音源，
+      // 避免前半句用备用钢琴，采样下载完成后又在同一乐句里换琴。
+      void prepareGrand(abort.signal)
+        .catch(() => false)
+        .then(() => {
+          if (!abort.signal.aborted) setState({ selection })
+        })
+      return () => abort.abort()
+    }
     if (!id) return
     let active = true,
       url = ''
@@ -29,16 +44,16 @@ export function useBacking(song: Song, volume: number) {
       if (active) setState({ selection })
     }, 180)
     let restored: Recovered | undefined
+    let samples: DataView | undefined
     const failed = () => {
       window.clearTimeout(preparing)
       // 播放器故障不应回退已经还原的曲谱，否则当前音符索引可能失效。
       if (active) setState({ selection, error: true, restored })
     }
     player.onerror = failed
-    const abort = new AbortController()
     player.oncanplay = () => {
       window.clearTimeout(preparing)
-      if (active) setState({ selection, audio: player, restored })
+      if (active) setState({ selection, audio: player, restored, samples })
     }
     void originalFile('backing:' + id)
       .then(async (blob) => {
@@ -49,6 +64,15 @@ export function useBacking(song: Song, volume: number) {
           restored = await restoreScore(song, blob, abort.signal).catch(() => undefined)
           if (!active) return
         }
+        const lead = restored?.solo ?? song.solo
+        if (!lead.instrumental && usesGrand(lead.demo)) {
+          const [pcm] = await Promise.all([
+            readBacking(blob).catch(() => undefined),
+            prepareGrand(abort.signal),
+          ])
+          if (!active) return
+          samples = pcm
+        }
         url = URL.createObjectURL(blob)
         player.src = url
       })
@@ -57,20 +81,29 @@ export function useBacking(song: Song, volume: number) {
       active = false
       window.clearTimeout(preparing)
       abort.abort()
+      if (samples) setState((old) => (old?.selection === selection ? undefined : old))
+      samples = undefined
+      player.oncanplay = null
+      player.onerror = null
       player.pause()
       releaseRecording(player)
       player.removeAttribute('src')
       player.load()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id, song, selection])
+  }, [id, song, selection, standalone])
   useEffect(() => {
     if (state?.audio) volumeOf(state.audio, volume)
   }, [state, volume])
   const current = state?.selection === selection ? state : undefined
   return {
     ...current,
+    waitingForSamples: standalone && !current,
+    reviewFallback:
+      !!current?.audio &&
+      needsVoiceReview(song) &&
+      (!current.restored || !!current.restored.fallback),
     pitchError: !!current?.audio && current.audio === pitchError,
-    preparing: !!current && !current.audio && !current.error,
+    preparing: standalone ? !current : !!current && !current.audio && !current.error,
   }
 }

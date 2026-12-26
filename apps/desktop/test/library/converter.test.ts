@@ -65,3 +65,39 @@ test('拒绝超出音域、不完整小节、非法和弦和无效力度', () =>
     ).toThrow()
   }
 })
+
+test('五分钟密集谱在 256 KB 内保留钢琴表情与力度，重新导入仍使用分轨音色', async () => {
+  const draft = unpack(
+    arrange({
+      title: '练习',
+      author: '测试',
+      bpm: 120,
+      sections: [{ name: '重复', bars: ['C 11111111'] }],
+    }),
+  )
+  draft.bars = Array(150).fill(draft.bars[0])
+  draft.phrasing = Array.from({ length: 1200 }, (_, i) => [250 * i, 250 * (i + 1), 60, 72])
+  draft.expression = draft.phrasing.map(() => ({
+    step: 0.01,
+    cents: Array(25).fill(-12),
+    levels: Array(25).fill(0.75),
+    brightness: Array(25).fill(42),
+    backingDb: -28,
+    pianoDipDb: 2.2,
+    pianoAccentDb: -0.18,
+    pianoBalanceDb: 1.25,
+    pianoDampDb: 1.48,
+  }))
+  const file = new File([JSON.stringify(pack(draft))], 'long.notes.json')
+  expect(file.size).toBeLessThanOrEqual(262144)
+  const song = buildSong(await readMusic(file, new AbortController().signal))
+  expect(song.solo.demo).toHaveLength(1200)
+  expect(song.solo.demo!.every((n) => n.expression?.brightness?.length)).toBe(true)
+  expect(song.solo.demo!.at(-1)!.expression).toMatchObject({
+    backingDb: -28,
+    pianoDipDb: 2.2,
+    pianoAccentDb: -0.18,
+    pianoBalanceDb: 1.25,
+    pianoDampDb: 1.48,
+  })
+})

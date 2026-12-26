@@ -1,12 +1,20 @@
 import { demoTrack } from '../../../apps/desktop/src/library/phrasing'
 import { createSynth, type Tone } from '../../../apps/desktop/src/piano/sound'
+import { prepareGrand, usesGrand } from '../../../apps/desktop/src/piano/grand'
+import { readBacking, recordedPcm } from '../../../apps/desktop/src/band/recordingPcm'
 import { voicings } from '../../../apps/desktop/src/library/arrangement'
 import type { Draft } from './score'
 
 let synth: ReturnType<typeof createSynth> | undefined
 let backing: HTMLAudioElement | undefined
+let recording: Blob | undefined
+let samples: Promise<DataView | undefined> | undefined
+let recorded = false
+let currentTone: Tone = 'piano'
 export function changeTone(tone: Tone) {
+  currentTone = tone
   synth?.changeTone(tone)
+  if (recorded) synth?.setRecording(true, tone === 'piano' ? 0.55 : undefined, tone === 'piano')
 }
 export function setBacking(blob?: Blob) {
   if (backing) {
@@ -14,6 +22,8 @@ export function setBacking(blob?: Blob) {
     URL.revokeObjectURL(backing.src)
   }
   backing = blob ? new Audio(URL.createObjectURL(blob)) : undefined
+  recording = blob
+  samples = undefined
 }
 let timer: number | undefined
 export function stop() {
@@ -21,6 +31,7 @@ export function stop() {
   window.clearInterval(timer)
   void synth?.context.close()
   synth = undefined
+  recorded = false
 }
 
 export async function play(
@@ -35,18 +46,35 @@ export async function play(
   const track = draft.phrasing && !single ? demoTrack(draft.phrasing, draft.expression) : undefined
   const player = createSynth(tone)
   synth = player
+  currentTone = tone
   player.volume.value = 0.55
   await player.context.resume()
   if (synth !== player) return
+  // 单文件版的采样已随页面下载。非钢琴开场也要允许中途切到钢琴。
+  const vocal = !draft.instrumental && usesGrand(track)
+  if (vocal) await prepareGrand()
+  if (synth !== player) return
+  const pcm =
+    vocal && recording && !single
+      ? await (samples ??= readBacking(recording).catch(() => undefined))
+      : undefined
+  if (synth !== player) return
+  const direct =
+    pcm &&
+    recordedPcm(player.context, { samples: pcm, bus: player.recordingBus(), volume: player.volume })
+  if (direct) {
+    recorded = true
+    player.setRecording(true, currentTone === 'piano' ? 0.55 : undefined, currentTone === 'piano')
+  }
   const step = 30 / draft.bpm
   const end = single ? start + 1 : draft.bars.length * 8
-  if (!single && backing) {
+  if (!single && backing && !direct) {
     backing.currentTime = start * step
     backing.volume = 0.55
     await backing.play()
     if (synth !== player) return
   }
-  const origin = player.context.currentTime + (backing && !single ? 0 : 0.05)
+  const origin = player.context.currentTime + (backing && !single && !direct ? 0 : 0.05)
   let event = 0
   let next = start,
     shown = -1
@@ -58,6 +86,7 @@ export async function play(
       done()
       return
     }
+    direct?.schedule(origin + Math.max(0, now), start * step + Math.max(0, now))
     if (cursor >= start && cursor < end && shown !== cursor) {
       shown = cursor
       show(cursor)

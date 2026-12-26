@@ -11,7 +11,10 @@ import { analysisVersion } from '../../src/transcribe/version'
 
 vi.mock('../../src/collection/cache', () => ({ originalFile: vi.fn() }))
 vi.mock('../../src/transcribe/residual', () => ({ recover: vi.fn(), recoverPcm: vi.fn() }))
-vi.mock('../../src/importer/pianoLevels', () => ({ pianoLevels: async () => [-2200] }))
+vi.mock('../../src/importer/pianoLevels', () => ({
+  pianoLevels: async () => [-2200],
+  pianoStrokes: async () => [{ attack: -22 }],
+}))
 vi.mock('../../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
 vi.mock('../../src/transcribe/vocal.worker?worker&inline', () => ({
   default: class {
@@ -84,11 +87,29 @@ test('载入曲库不读音频，首次选用当前自动谱只复核一次，�
   expect(raw).toBe('[00:00.00]练习')
 })
 
-test('新导入回退谱、手工谱、已增强谱、器乐和指弹不再复核', async () => {
+test('有完整标识的旧复核谱只补演奏处理，不分轨、不覆盖原谱和歌词', async () => {
+  const old = automatic({ nativeVersion: 1, nativeKey: 'a'.repeat(64) })
+  const before = structuredClone(old)
+  const { song, raw } = saved(old)
+  vi.mocked(runEnhancement).mockResolvedValueOnce([[60, 75, 200, 0]])
+  const result = await restoreScore(song, backing, signal)
+  expect(runEnhancement).toHaveBeenCalledWith(expect.objectContaining({ mode: 'timing' }), signal)
+  expect(recover).not.toHaveBeenCalled()
+  expect(result?.solo.phrasing).toEqual(before.sheet.phrasing)
+  expect(result?.vocal).toBe(song.vocal)
+  expect(raw).toBe('[00:00.00]练习')
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(runEnhancement).toHaveBeenCalledTimes(1)
+  expect(old).toEqual(before)
+})
+
+test('新导入回退谱、手工谱、已处理或缺少来源的旧谱、器乐和指弹不再复核', async () => {
   for (const song of [
     buildSong(automatic(), 'fresh'),
     saved(automatic({ title: '手工校对' })).song,
     saved(automatic({ nativeVersion: 1 })).song,
+    saved(automatic({ nativeVersion: 1, nativeKey: 'c'.repeat(64), performanceVersion: 1 })).song,
+    saved(automatic({ title: '已校正', nativeVersion: 1, nativeKey: 'c'.repeat(64) })).song,
     saved(automatic({ instrumental: true })).song,
     qingtian,
   ]) {
@@ -103,8 +124,10 @@ test('旧谱复核失败时先用还原谱，下次只重试复核，成功后�
   vi.mocked(runEnhancement).mockRejectedValueOnce(new Error('离线'))
   expect(song.legacyVoice).toBe(true)
   const fallback = await restoreScore(song, backing, signal)
+  expect(fallback?.fallback).toBe(true)
   expect(fallback?.solo.demo?.[0]?.midi).toBe(60)
   const result = await restoreScore(song, backing, signal)
+  expect(result?.fallback).toBeUndefined()
   expect(result?.solo.demo?.[0]?.midi).toBe(61)
   expect(result?.vocal).toBe(fallback?.vocal)
   expect(result?.harmony).toBe(fallback?.harmony)

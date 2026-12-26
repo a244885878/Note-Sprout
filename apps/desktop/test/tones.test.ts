@@ -1,8 +1,11 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { loadSamples } from './grand'
 import { frequency } from '@notesprout/music-theory'
 import { createSynth, toneLabels, type Tone } from '../src/piano/sound'
 import { instrument as makeVoice, zoneFor } from '../src/piano/instrument'
 import { toneFamilies } from '../src/piano/timbres'
+
+beforeAll(loadSamples)
 
 const param = () => ({
   value: 0,
@@ -42,9 +45,9 @@ function instrument(tone: Tone) {
       attack: param(),
       release: param(),
     }),
-    createBuffer: (_channels: number, length: number, sampleRate: number) => {
-      const data = new Float32Array(length)
-      return { sampleRate, getChannelData: () => data }
+    createBuffer: (numberOfChannels: number, length: number, sampleRate: number) => {
+      const data = Array.from({ length: numberOfChannels }, () => new Float32Array(length))
+      return { sampleRate, numberOfChannels, getChannelData: (i: number) => data[i]! }
     },
     createPeriodicWave: (_real: Float32Array, sine: Float32Array) => sine,
     createBufferSource: () => {
@@ -69,6 +72,10 @@ afterEach(() => vi.unstubAllGlobals())
 function spectrum(buffer: AudioBuffer, start: number, end: number) {
   const rate = buffer.sampleRate
   const x = buffer.getChannelData(0).slice(Math.round(start * rate), Math.round(end * rate))
+  if (buffer.numberOfChannels === 2) {
+    const right = buffer.getChannelData(1).subarray(Math.round(start * rate))
+    for (let i = 0; i < x.length; i++) x[i] = (x[i]! + right[i]!) / 2
+  }
   const rms = Math.sqrt(x.reduce((sum, v) => sum + v * v, 0) / x.length)
   const windowed = x.map((v, i) => v * (1 - Math.cos((2 * Math.PI * i) / (x.length - 1))))
   function level(hz: number) {
@@ -84,10 +91,10 @@ function spectrum(buffer: AudioBuffer, start: number, end: number) {
   return { rms, level }
 }
 
-test('钢琴分轨主奏三档实录逐区定音，交接处不跳区或削顶', () => {
+test('钢琴分轨主奏三档双声道逐区定音，合成单声道不丢基音，交接处不跳区或削顶', () => {
   const { context } = instrument('piano')
   for (const layer of ['gentle', 'normal', 'firm'] as const) {
-    for (let midi = 37; midi <= 80; midi++) {
+    for (let midi = 39; midi <= 83; midi++) {
       const [key, hz, , frames, loop, tuning] = zoneFor(layer, midi)
       expect(Math.abs(key - midi)).toBeLessThanOrEqual(2)
       if (key !== midi) continue
@@ -97,8 +104,11 @@ test('钢琴分轨主奏三档实录逐区定音，交接处不跳区或削顶',
       expect(rms).toBeCloseTo(0.133, 3)
       expect(level(hz)).toBeGreaterThan(level(hz / 2) + 15)
       expect(Math.abs(1200 * Math.log2(hz / frequency(key)))).toBeLessThan(25)
-      const pcm = sample.getChannelData(0)
-      expect(pcm.every((x) => Math.abs(x) < 0.9)).toBe(true)
+      expect(sample.numberOfChannels).toBe(2)
+      const left = sample.getChannelData(0)
+      const right = sample.getChannelData(1)
+      expect(left.some((v, i) => Math.abs(v - right[i]!) > 0.01)).toBe(true)
+      for (const pcm of [left, right]) expect(pcm.every((x) => Math.abs(x) < 0.9)).toBe(true)
       expect(source.loop).toBe(true)
       const period = (frames - loop) / sample.sampleRate
       const drift = 1200 * Math.log2(Math.round(hz * period) / (hz * period))
@@ -117,12 +127,12 @@ test('分轨钢琴按触键选实录，连击、续播与照谱手弹共用同�
     brightness: Array<number>(24).fill(45),
     backingDb: -23,
   }
-  const note = { midi: 60, start: 0, seconds: 0.24, velocity: 68, expression }
+  const note = { midi: 60, start: 0, seconds: 0.24, velocity: 64, expression }
   const repeat = { ...note, repeatTouch: 0.8 }
   synth.playDemo([note], 0, 1)
   synth.playDemo([repeat], 0, 2)
   synth.playDemo([repeat], 0, 3, 0.08, 0.8)
-  synth.playKey(60, 68, expression, 1, true, { note: repeat, next: undefined })
+  synth.playKey(60, 64, expression, 1, true, { note: repeat, next: undefined })
   synth.playDemo([{ ...note, velocity: 85 }], 0, 4)
   synth.playDemo([note], 0, 5, 0, 1, true)
   synth.play(60, 6, 0.24, 68, 0.2, 0.04)

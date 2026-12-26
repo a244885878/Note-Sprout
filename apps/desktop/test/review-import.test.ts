@@ -5,7 +5,10 @@ import { runEnhancement } from '../src/importer/runEnhancement'
 import { analysisVersion } from '../src/transcribe/version'
 import { unpack, revise } from '../../../tools/converter/src/score'
 
-vi.mock('../src/importer/pianoLevels', () => ({ pianoLevels: async () => [-2300] }))
+vi.mock('../src/importer/pianoLevels', () => ({
+  pianoLevels: async () => [-2300],
+  pianoStrokes: async () => [{ attack: -23 }, { attack: -25 }],
+}))
 vi.mock('../src/transcribe/residual', () => ({ recoverPcm: async () => new ArrayBuffer(11026) }))
 vi.mock('../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
 
@@ -31,6 +34,88 @@ const worker = vi.mocked(runEnhancement)
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻音符的曲线', async () => {
+  const curve = {
+    step: 0.01,
+    cents: Array.from({ length: 10 }, (_, i) => i),
+    levels: Array(10).fill(0.75),
+    brightness: Array(10).fill(45),
+    backingDb: -25,
+  }
+  const input = {
+    ...automatic,
+    sheet: {
+      ...automatic.sheet,
+      phrasing: [
+        [0, 100, 60, 75],
+        [100, 200, 60, 70],
+      ],
+      expression: [curve, curve],
+    },
+  }
+  for (const start of [90, 110]) {
+    worker.mockResolvedValueOnce([
+      [60, 75, start - 8, 0],
+      [60, 70, 200, start],
+    ])
+    const result = await reviewImport(input, file, band, signal, progress)
+    expect(result.data).toMatchObject({ sheet: { performanceVersion: 1 } })
+    const track = result.preview.solo.demo!
+    expect(track[0]!.seconds).toBeCloseTo((start - 8) / 1000)
+    expect(track[1]!.start).toBeCloseTo(start / 1000)
+    expect(track[1]!.expression?.cents).toEqual(
+      start === 90 ? [0, ...curve.cents] : curve.cents.slice(1),
+    )
+    expect(track[1]!.expression?.levels).toHaveLength((200 - start) / 10)
+  }
+  expect(input.sheet.phrasing[1]![0]).toBe(100)
+})
+
+test('拒绝伪造的首尾、过大移位、重叠、混合列数，导入回到原谱', async () => {
+  const input = {
+    ...automatic,
+    sheet: {
+      ...automatic.sheet,
+      phrasing: [
+        [0, 100, 60, 75],
+        [100, 200, 60, 70],
+      ],
+      expression: [null, null],
+    },
+  }
+  for (const rows of [
+    [
+      [60, 75, 100, 1],
+      [60, 70, 200, 100],
+    ],
+    [
+      [60, 75, 100, 0],
+      [60, 70, 199, 100],
+    ],
+    [
+      [60, 75, 100, 0],
+      [60, 70, 200, 121],
+    ],
+    [
+      [60, 75, 110, 0],
+      [60, 70, 200, 100],
+    ],
+    [
+      [60, 75, 95, 0],
+      [60, 70, 200],
+    ],
+    [
+      [60, 75, 95, 0],
+      [60, 70, 200, 99.5],
+    ],
+  ]) {
+    worker.mockResolvedValueOnce(rows)
+    const outcome = await reviewImport(input, file, band, signal, progress)
+    expect(outcome.data).toBe(input)
+    expect(outcome).toHaveProperty('fallback', true)
+  }
 })
 
 test('导入自动复核一次，试听和保存使用同一份复核结果', async () => {

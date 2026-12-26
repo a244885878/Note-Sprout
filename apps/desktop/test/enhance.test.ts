@@ -9,7 +9,7 @@ const engine = new WebAssembly.Module(
 )
 
 // 与 native/test/task_test.py 交给桌面版的四个合成事件一致。可平移到第六分钟末尾。
-function task(offset = 0): EnhancementTask {
+function task(offset = 0): Extract<EnhancementTask, { levels: number[] }> {
   const pcm = new ArrayBuffer(((offset + 1000) * rate * 2) / 1000)
   const tail = new DataView(pcm, pcm.byteLength - 2 * rate)
   for (let i = 0; i < rate; i++) {
@@ -50,6 +50,43 @@ test('拒绝损坏的采样、重叠音符、无效电平和超时长任务', ()
     { notes: [...input.notes].reverse() },
   ])
     expect(() => analyze(engine, { ...input, ...changed })).toThrow()
+})
+
+test('网页按元音安排同键抬指，保留长换气、句首、句尾和原调，长曲尾部没有累计漂移', () => {
+  function repeat(offset: number) {
+    const { pcm } = task(offset)
+    const notes: EnhancementTask['notes'] = [
+      [offset, offset + 200, 60, 67],
+      [offset + 200, offset + 438, 60, 70],
+      [offset + 438, offset + 670, 60, 74],
+      [offset + 850, offset + 980, 60, 75],
+    ]
+    const result = analyze(engine, { pcm, notes, mode: 'timing' })
+    return result.map(([k, v, b, a]) => [k, v, b! - offset, a! - offset])
+  }
+  const first = repeat(0)
+  expect(first[0]![3]).toBe(0)
+  expect(first[0]![2]).toBeLessThan(200)
+  expect(first[1]![3]).toBe(200)
+  expect(first[2]![3]).toBeGreaterThan(438)
+  expect(first[1]![2]).toBeLessThan(first[2]![3]!)
+  expect(first[2]![2]).toBe(670)
+  expect(first[3]).toEqual([60, 75, 980, 850])
+  expect(repeat(359000)).toEqual(first)
+})
+
+test('短转音、无声和重叠输入不被当作同键再击', () => {
+  const pcm = new ArrayBuffer(44100)
+  const notes: EnhancementTask['notes'] = [
+    [0, 240, 60, 76],
+    [240, 270, 61, 70],
+    [270, 480, 60, 67],
+    [480, 850, 60, 70],
+  ]
+  expect(analyze(engine, { pcm, notes, mode: 'performance' })).toEqual(
+    notes.map(([a, b, k, v]) => [k, v, b, a]),
+  )
+  expect(() => analyze(engine, { pcm, notes: notes.slice().reverse(), mode: 'timing' })).toThrow()
 })
 
 afterEach(() => {
