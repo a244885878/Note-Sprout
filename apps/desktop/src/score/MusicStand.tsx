@@ -225,7 +225,12 @@ export default function MusicStand({
           />
         </div>
 
-        <Lyrics key={song.title} selection={selection} session={session} index={index} />
+        <Lyrics
+          key={song.localId ?? song.title}
+          selection={selection}
+          session={session}
+          index={index}
+        />
       </div>
     </section>
   )

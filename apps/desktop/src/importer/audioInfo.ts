@@ -6,8 +6,14 @@ function artistName(value?: string) {
 }
 
 // 优先识别带空格的分隔符，保留 A-Lin 一类艺名中的连字符。
-function splitName(stem: string) {
-  const name = stem.replace(/^\d{1,3}\s*[.、－–—-]\s*/, '')
+function splitName(stem: string, artist?: string) {
+  const name = stripIndex(stem)
+  if (trackNumber(name)) return
+  // 标签已给出完整艺名时，A-Lin-曲名中的第一条横线也属于艺名。
+  if (artist && name.startsWith(artist)) {
+    const suffix = /^\s*[-－–—]\s*(.+)$/.exec(name.slice(artist.length))
+    if (suffix) return { author: artist, title: suffix[1]!.trim() }
+  }
   const separator = /\s+[-－–—]\s+/.exec(name) ?? /[-－–—]/.exec(name)
   if (!separator) return
   const author = artistName(name.slice(0, separator.index))
@@ -16,9 +22,23 @@ function splitName(stem: string) {
   return { author, title }
 }
 
+function stripIndex(stem: string) {
+  const prefix = /^(.+?)\s+[-－–—]\s+/.exec(stem)
+  if (prefix && trackNumber(prefix[1]!)) return stem.slice(prefix[0].length)
+  return stem.replace(/^\d{1,3}\s*(?:\.(?!\d)|[、－–—-])\s*/, '')
+}
+
 export function cachedAudioAuthor(title: string, author: string) {
   if (author.trim() && author !== '作者未知') return author
   return splitName(title)?.author ?? author
+}
+
+// 有些 CD 转录会把音轨序号同时写进多套标题标签。只识别完整的序号，
+// 不把数字歌名、含 Track 的正式曲名或带演出版本的标题当作占位符。
+function trackNumber(title: string) {
+  return /^(?:(?:(?:audio|cd)\s*)?track|音轨|曲目)\s*[-_#.]?\s*\d{1,3}$/i.test(
+    title.normalize('NFKC').trim(),
+  )
 }
 
 async function readTags(file: File, signal: AbortSignal) {
@@ -48,22 +68,49 @@ async function readTags(file: File, signal: AbortSignal) {
   }
 }
 
-export async function readAudioInfo(file: File, signal: AbortSignal) {
-  const tags = await readTags(file, signal)
-  signal.throwIfAborted()
-  const stem = file.name.replace(/\.[^.]+$/, '').trim()
-  const parts = splitName(stem)
-  let title = tags?.title
-  let author = tags?.artist
+function audioName(filename: string, title?: string, author?: string) {
+  const stem = filename.replace(/\.[^.]+$/, '').trim()
+  const parts = splitName(stem, author)
+  let fromName = stripIndex(stem)
   // 标签已明确歌手时，不能把曲名自身的连字符当成歌手分隔符。
   if (parts && (!author || author.includes(parts.author) || parts.author.includes(author))) {
     author ||= parts.author
+    fromName = parts.title
     if (!title || title === stem) title = parts.title
   }
+  if (
+    title &&
+    trackNumber(title) &&
+    fromName &&
+    fromName !== author &&
+    !trackNumber(fromName) &&
+    !/^\d{1,3}$/.test(fromName)
+  )
+    title = fromName
   // 文件名可能比曲名标签多出合作歌手或现场版本信息。
   if (parts && title === parts.title.split(/\s*[（(]/, 1)[0]) title = parts.title
   return {
-    title: (title || stem || '未命名曲目').slice(0, 30),
+    title: (title || stem || '未命名曲目')
+      .slice(0, 30)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd(),
+    author,
+  }
+}
+
+// 只有再次选择相同录音时才有原文件名可供比对。保留已保存的名称，等用户确认。
+export function suggestTrackTitle(filename: string, saved: string, artist: string) {
+  if (!trackNumber(saved)) return
+  const { title } = audioName(filename, saved, artistName(artist))
+  if (title && !trackNumber(title)) return title
+}
+
+export async function readAudioInfo(file: File, signal: AbortSignal) {
+  const tags = await readTags(file, signal)
+  signal.throwIfAborted()
+  const { title, author } = audioName(file.name, tags?.title, tags?.artist)
+  return {
+    title,
     author: (author || tags?.credit || '').slice(0, 50),
     ...(tags?.lyrics.length && { audioLyrics: tags.lyrics }),
   }

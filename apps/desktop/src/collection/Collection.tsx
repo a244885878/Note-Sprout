@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { buildSong, prepare, type Definition } from '../importer/definition'
 import { checkedAlignment, parseLines } from '../lyrics/timeline'
 import { commit, listSaved, storageError } from './cache'
+import { rememberVocal } from '../transcribe/restore'
 import {
   Collection,
   canRemove,
@@ -98,6 +99,20 @@ export default function CollectionProvider({ children }: { children: ReactNode }
       }
     }
   }
+  async function rename(row: Entry, title: string) {
+    if (!row.data || row.song.format !== '音频') throw new Error('这首曲子无法更名。')
+    const data = { ...row.data, title }
+    const name = prepare(
+      data,
+      row.raw,
+      rows.filter((item) => item.id !== row.id).map((item) => item.song.title),
+    )
+    // 沿用同一条记录和版本检查，不重写音频、分轨、歌词对齐或手工谱。
+    const song = { ...row.song, title }
+    rememberVocal(song, data)
+    await write({ ...row, data, song, name })
+    return song
+  }
   async function saveWords(row: Entry, raw: string, timed?: string) {
     if (raw) parseLines(raw, row.song)
     await write({ ...row, raw, aligned: checkedAlignment(row.song, raw, timed) })
@@ -107,6 +122,7 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     issue,
     reload,
     add,
+    rename,
     saveWords,
     remove,
     // 首次读取完成前，避免已删除的本地谱短暂出现在选曲列表里。

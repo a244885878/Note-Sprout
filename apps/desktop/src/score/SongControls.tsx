@@ -229,7 +229,7 @@ export default function SongControls({
               className="edition"
               aria-label="曲谱版本"
               value={arrangement}
-              onChange={(value) => choose(song, value)}
+              onChange={(value) => selection.changeBand(value === 'solo')}
               options={[
                 { label: '主旋律', value: 'solo' },
                 { label: '弹唱伴奏', value: 'vocal' },

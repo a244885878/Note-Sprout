@@ -153,7 +153,7 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
                     setListeningId(undefined)
                     setEditing(entry)
                   }}
-                  selected={entry.song.title === current.title}
+                  selected={entry.song === current}
                   choose={() => select(entry.song)}
                 />
               ))}

@@ -98,6 +98,32 @@ test('缺少标签时从文件名补全歌手，保留合作信息和艺名中�
   expect((await readMusic(recording('01 - 雨点.mp3'), signal, song)).author).toBe('')
 })
 
+test('音轨编号让位给文件名里的曲名，曲库、独奏和转谱工具使用同一结果', async () => {
+  const file = recording('青叶-窗边练习.mp3', '青叶', 'track 07')
+  const info = { title: '窗边练习', author: '青叶' }
+  expect(await readMusic(file, signal, song)).toMatchObject(info)
+  expect(await readMusic(file, signal, { ...song, mode: 'solo' })).toMatchObject(info)
+  expect((await read(file, signal, 'song', vi.fn())).draft).toMatchObject(info)
+})
+
+test.each([
+  ['窗边练习.mp3', '青叶', 'TRACK07', '窗边练习'],
+  ['02 - A-Lin - 雨点（现场版）.mp3', 'A-Lin', 'Track #02', '雨点（现场版）'],
+  ['A-Lin-雨点.mp3', 'A-Lin', 'track 03', '雨点'],
+  ['青叶-3.14.mp3', '青叶', 'Track 7', '3.14'],
+  ['Track 07 - 窗边练习.mp3', '青叶', 'Track 7', '窗边练习'],
+  ['07 - 青叶.mp3', '青叶', 'track 07', 'track 07'],
+  ['青叶-雨点 (with 小白).mp3', '', '音轨 ０７', '雨点 (with 小白)'],
+  ['雨点-现场版.mp3', '青叶', 'Audio Track 3', '雨点-现场版'],
+  ['青叶-别名.mp3', '青叶', 'Track 07 (Live)', 'Track 07 (Live)'],
+  ['青叶-别名.mp3', '青叶', '第七曲', '第七曲'],
+  ['青叶-别名.mp3', '青叶', '2002', '2002'],
+  ['青叶-Track 07.mp3', '青叶', 'Track 07', 'Track 07'],
+  ['07.mp3', '青叶', 'Track 07', 'Track 07'],
+])('曲名回退时保留有效标签和版本信息 · %s / %s / %s', async (name, artist, tag, title) => {
+  expect((await readMusic(recording(name, artist, tag), signal, song)).title).toBe(title)
+})
+
 test('旧版分轨曲目按标题补全未知作者，保留手填作者和原始记录', async () => {
   const data = await readMusic(recording('雨点.mp3'), signal, song)
   const old = { ...data, title: '青叶-雨点', author: '作者未知' }

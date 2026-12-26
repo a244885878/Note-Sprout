@@ -82,6 +82,7 @@ type Model = {
   issue: string
   reload: () => void
   add: (data: Definition, lyrics: string, details: ImportDetails) => Promise<Song>
+  rename: (row: Entry, title: string) => Promise<Song>
   saveWords: (row: Entry, raw: string, aligned?: string) => Promise<void>
   remove: (row: Entry) => Promise<void>
 }
@@ -98,6 +99,7 @@ export const Collection = createContext<Model>({
   issue: '',
   reload: () => {},
   add: unavailable,
+  rename: unavailable,
   saveWords: unavailable,
   remove: unavailable,
 })

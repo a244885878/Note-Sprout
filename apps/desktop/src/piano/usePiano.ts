@@ -4,6 +4,7 @@ import { initialSong, type Song } from '../library/catalog'
 import type { Arrangement } from '../library/arrangement'
 import { arrangeBand } from '../band/parts'
 import { useBacking } from '../band/useBacking'
+import { useCollection } from '../collection/context'
 import { useSession } from './useSession'
 import type { Mode } from './session'
 import { guideNotes } from './fingering'
@@ -20,6 +21,12 @@ export function usePiano() {
   const playing = useRef(new Map<string, Voice>())
   const ringing = useRef(new Map<number, () => void>())
   const [song, setSong] = useState(() => initialSong(globalThis.location?.search ?? ''))
+  const { entries } = useCollection()
+  // 其他标签页更名时，只同步当前记录的展示信息。播放继续用启播时的谱和伴奏。
+  const displayed = useMemo(
+    () => (song.localId && entries.find((row) => row.id === song.localId)?.song) || song,
+    [entries, song],
+  )
   const [arrangement, setArrangement] = useState<Arrangement>('solo')
   const [volume, setVolume] = useState(65)
   const bandEnabled = !!song.vocal && arrangement === 'solo'
@@ -341,7 +348,7 @@ export function usePiano() {
       openLibrary: () => stopAll(true),
     },
     selection: {
-      song,
+      song: displayed,
       arrangement,
       score,
       ...(backing.restored ? { restored: backing.restored } : {}),

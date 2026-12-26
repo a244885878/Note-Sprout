@@ -51,7 +51,7 @@ type Props = {
   setBusy: (busy: boolean) => void
 }
 export default function ImportForm({ back, select, busy, setBusy, source }: Props) {
-  const { add, ready, entries } = useCollection()
+  const { add, rename, ready, entries } = useCollection()
   const attempt = useRef<AbortController | null>(null)
   const fileBlock = useRef<HTMLDivElement>(null)
   const previousHeight = useRef(0)
@@ -76,7 +76,12 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const [raw, setRaw] = useState<string | undefined>(source?.raw)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState<File[]>()
-  const [duplicate, setDuplicate] = useState<{ id: string; otherVersion?: File[] }>()
+  const [duplicate, setDuplicate] = useState<{
+    id: string
+    revision: number
+    otherVersion?: File[]
+    suggestedTitle?: string
+  }>()
   const [reading, setReading] = useState<Pick<File, 'name'>>()
   const [slow, setSlow] = useState(false)
   const loading = !!reading
@@ -86,6 +91,13 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const preview = item?.preview
   const existing = duplicate && entries.find((row) => row.id === duplicate.id)
   const otherVersion = duplicate?.otherVersion
+  // 提示显示期间，另一页可能更改这份谱，或用建议的名称保存了另一首曲子。
+  const suggestion =
+    duplicate?.suggestedTitle &&
+    existing?.revision === duplicate.revision &&
+    !byTitle(entries, duplicate.suggestedTitle)
+      ? duplicate.suggestedTitle
+      : undefined
   const sameFile = !source && item?.fileKey && entries.find((row) => row.fileKey === item.fileKey)
   const nativeKey = enhancedKey(item?.data)
   const sameResult = nativeKey && entries.find((row) => enhancedKey(row.data) === nativeKey)
@@ -184,6 +196,8 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           previousHeight.current = fileBlock.current?.getBoundingClientRect().height ?? 0
           setDuplicate({
             id: result.duplicate.id,
+            revision: result.duplicate.revision,
+            suggestedTitle: result.suggestedTitle,
             otherVersion: result.identical ? undefined : files,
           })
           return
@@ -219,6 +233,19 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   }
   const disabled = busy || loading || enhancing
   const canSave = ready && !!item && !disabled && !!title.trim() && !conflict
+  async function correctTitle() {
+    if (disabled || !ready || !existing || !suggestion || saving.current) return
+    saving.current = true
+    setBusy(true)
+    setError('')
+    try {
+      select(await rename(existing, suggestion))
+    } catch (reason) {
+      saving.current = false
+      setBusy(false)
+      setError(reason instanceof Error ? reason.message : '未能更名，请重试。')
+    }
+  }
   async function submit() {
     if (!canSave || !item || saving.current) return
     saving.current = true
@@ -301,23 +328,42 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
                 }}
                 title={'曲库里已有《' + existing.song.title + '》'}
                 description={
-                  !otherVersion
-                    ? '不用重新识别，选用后就能弹。'
-                    : existing.song.preset === 'fingerstyle'
-                      ? '已有吉他指弹谱，新版本会单独保存。'
-                      : '曲名相同，新版本会单独保存。'
+                  suggestion
+                    ? '从文件名读到《' + suggestion + '》。更名会保留原谱和歌词。'
+                    : !otherVersion
+                      ? '不用重新识别，选用后就能弹。'
+                      : existing.song.preset === 'fingerstyle'
+                        ? '已有吉他指弹谱，新版本会单独保存。'
+                        : '曲名相同，新版本会单独保存。'
                 }
                 action={
                   <>
-                    <LocalUpload multiple accept={musicFiles + ',' + lyricFiles} onFiles={read}>
-                      <Button type="text">换个文件</Button>
+                    <LocalUpload
+                      disabled={disabled}
+                      multiple
+                      accept={musicFiles + ',' + lyricFiles}
+                      onFiles={read}
+                    >
+                      <Button type="text" disabled={disabled}>
+                        换个文件
+                      </Button>
                     </LocalUpload>
+                    {suggestion && (
+                      <Button disabled={!ready || disabled} onClick={correctTitle}>
+                        更名并选用
+                      </Button>
+                    )}
                     {otherVersion && (
                       <Button onClick={() => void read(otherVersion, false, true)}>
                         导入新版本
                       </Button>
                     )}
-                    <Button autoFocus type="primary" onClick={() => select(existing.song)}>
+                    <Button
+                      autoFocus
+                      disabled={disabled}
+                      type="primary"
+                      onClick={() => select(existing.song)}
+                    >
                       {otherVersion ? '选用原谱' : '直接选用'}
                     </Button>
                   </>

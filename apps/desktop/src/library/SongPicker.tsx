@@ -35,7 +35,7 @@ function Search({
   const [cursor, setCursor] = useState(() =>
     Math.max(
       0,
-      entries.findIndex((row) => row.song.title === current.title),
+      entries.findIndex((row) => row.song === current),
     ),
   )
   const results = entries.filter(({ song }) => matches(song, query))
@@ -86,7 +86,7 @@ function Search({
               type="text"
               key={entry.id}
               role="option"
-              aria-selected={current.title === song.title}
+              aria-selected={current === song}
               data-cursor={i === active}
               onMouseMove={() => setCursor(i)}
               onClick={() => select(song)}
@@ -100,7 +100,7 @@ function Search({
                 </small>
               </span>
               <Source song={song} />
-              {song.title === current.title && <CheckOutlined aria-hidden="true" />}
+              {song === current && <CheckOutlined aria-hidden="true" />}
             </Button>
           )
         })}

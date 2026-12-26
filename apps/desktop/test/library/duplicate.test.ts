@@ -35,11 +35,29 @@ test('同一音频改名也在自动分轨前命中，不读取已有音轨，�
   const result = await inspectImport(file, signal, options, [entry])
   expect(result.duplicate).toBe(entry)
   expect(result.identical).toBe(true)
+  expect(result.suggestedTitle).toBeUndefined()
   expect(result.duplicate?.raw).toBe('手填歌词')
   expect(separate).not.toHaveBeenCalled()
   expect(originalFile).not.toHaveBeenCalled()
   expect(options.progress).not.toHaveBeenCalled()
   expect(options.store).not.toHaveBeenCalled()
+})
+
+test('旧曲名仅为音轨编号时可建议更名，不改原数据，不分轨或覆盖同名曲', async () => {
+  const entry = saved(key, 'track 07')
+  const file = audio('练习-窗边.mp3')
+  const result = await inspectImport(file, signal, options, [entry])
+  expect(result).toMatchObject({ duplicate: entry, identical: true, suggestedTitle: '窗边' })
+  expect(entry.data!.title).toBe('track 07')
+  const taken = await inspectImport(file, signal, options, [entry, saved('other', '《窗 边》')])
+  expect(taken.suggestedTitle).toBeUndefined()
+  for (const name of ['07.mp3', 'Track 12.mp3', '练习-Track 03.wav', '练习-《》.mp3']) {
+    expect(
+      (await inspectImport(audio(name), signal, options, [entry])).suggestedTitle,
+    ).toBeUndefined()
+  }
+  expect(separate).not.toHaveBeenCalled()
+  expect(originalFile).not.toHaveBeenCalled()
 })
 
 test('旧库逐首核对原音并复用摘要，同大小不同内容仍可导入', async () => {
@@ -52,6 +70,43 @@ test('旧库逐首核对原音并复用摘要，同大小不同内容仍可导�
   expect(repeat.duplicate).toBe(entry)
   expect(originalFile).toHaveBeenCalledExactlyOnceWith('one')
   expect(separate).toHaveBeenCalledTimes(1)
+})
+
+test('同一原音有多份复核结果时只为唯一的音轨编号建议更名，不受记录顺序影响', async () => {
+  const first = saved(key, 'Track 07')
+  const copy = { ...saved(key, '手动复核过的谱'), id: 'copy' }
+  const file = audio('练习-窗边.mp3')
+  for (const entries of [
+    [copy, first],
+    [first, copy],
+  ]) {
+    const result = await inspectImport(file, signal, options, entries)
+    expect(result.duplicate).toBe(first)
+    expect(result.suggestedTitle).toBe('窗边')
+  }
+  const another = { ...saved(key, 'Track 08'), id: 'another' }
+  const uncertain = await inspectImport(file, signal, options, [copy, another, first])
+  expect(uncertain.suggestedTitle).toBeUndefined()
+  expect(uncertain.duplicate).toBe(copy)
+  expect(originalFile).not.toHaveBeenCalled()
+  expect(separate).not.toHaveBeenCalled()
+})
+
+test.each([key, undefined])('未存摘要的旧编号和复核谱共存时仍能安全更名 · %s', async (digest) => {
+  vi.mocked(originalFile).mockResolvedValue(audio())
+  const old = saved(undefined, 'Track 07')
+  const revised = { ...saved(digest, '手动复核过的谱'), id: 'revised' }
+  const other = { ...saved(undefined, '另一首练习'), id: 'other' }
+  for (const rows of [
+    [revised, old, other],
+    [old, revised, other],
+  ]) {
+    const result = await inspectImport(audio('练习-窗边.mp3'), signal, options, rows)
+    expect(result.duplicate).toBe(old)
+    expect(result.suggestedTitle).toBe('窗边')
+  }
+  expect(originalFile).not.toHaveBeenCalledWith('other')
+  expect(separate).not.toHaveBeenCalled()
 })
 
 test('仅同名先提示；确认版本才开始识别，不能用此入口绕过同文件检查', async () => {
