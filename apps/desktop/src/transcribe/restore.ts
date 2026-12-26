@@ -8,6 +8,7 @@ import { demoTrack } from '../library/phrasing'
 import { recover } from './residual'
 import { maxAudioBytes } from './audio'
 import VocalWorker from './vocal.worker?worker&inline'
+import { analysisResource, type Download, type RetryProgress } from './resources'
 
 type VocalTake = { sheet: ReturnType<typeof import('./vocalScore').vocalScore> }
 export type Recovered = Pick<Song, 'solo' | 'vocal' | 'harmony'> & { fallback?: true }
@@ -26,14 +27,20 @@ export function needsVoiceReview(song: Song) {
   return !!song.legacyVoice || sources.has(song) || restored.has(song)
 }
 
-async function rebuildVoice(song: Song, file: Blob, backing: Blob, signal: AbortSignal) {
+export async function rebuildVoice(
+  song: Song,
+  file: Blob,
+  backing: Blob,
+  signal: AbortSignal,
+  onDownload?: (progress?: Download) => void,
+): Promise<ReviewSource | undefined> {
   const recovered = await recover(file, backing, signal)
   if (!recovered || signal.aborted) return
   const { voice, band } = recovered
   const take = await new Promise<VocalTake | undefined>((resolve) => {
     const worker = new VocalWorker()
     const stop = () => finish()
-    const timeout = window.setTimeout(stop, 30000)
+    let timeout = window.setTimeout(stop, 30000)
     function finish(result?: VocalTake) {
       signal.removeEventListener('abort', stop)
       window.clearTimeout(timeout)
@@ -42,14 +49,24 @@ async function rebuildVoice(song: Song, file: Blob, backing: Blob, signal: Abort
     }
     signal.addEventListener('abort', stop, { once: true })
     worker.onerror = worker.onmessageerror = stop
-    worker.onmessage = ({ data }: MessageEvent<VocalTake | { error: true }>) =>
+    worker.onmessage = ({ data }: MessageEvent<VocalTake | { error: true } | RetryProgress>) => {
+      if ('received' in data || 'ready' in data) {
+        // 只在主动重试时按下载进度续期，自动选用旧曲仍限制等待时间。
+        if (!onDownload || signal.aborted) return
+        window.clearTimeout(timeout)
+        timeout = window.setTimeout(stop, 30000)
+        onDownload('ready' in data ? undefined : data)
+        return
+      }
       finish('error' in data ? undefined : data)
-    const detector = new URL('./pitch/detect.mjs', location.href).href
+    }
+    const detector = analysisResource('pitch/detect.mjs').href
     // 旧库只有混合伴奏，用低音和中音两个频带估计和弦，共享同一缓冲。
     worker.postMessage(
       {
         voice,
         detector,
+        retry: !!onDownload,
         bass: band,
         harmony: band,
         rhythm: band,

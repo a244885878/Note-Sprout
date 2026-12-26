@@ -2,10 +2,11 @@ import { analyzeSolo, checkDuration, maxAudioBytes, maxAudioSeconds, type Melody
 import { clearSolo } from './pitch'
 import type { Stems, vocalScore, instrumentalScore } from './vocalScore'
 import VocalWorker from './vocal.worker?worker&inline'
+import { analysisResource, type Download, type PitchResources } from './resources'
 
 export type ImportOptions = {
   mode: 'auto' | 'solo' | 'song' | 'instrumental'
-  progress: (value: number) => void
+  progress: (value: number, download?: Download) => void
   store: (backing: Blob) => void
 }
 export class SeparationError extends Error {}
@@ -39,24 +40,28 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
   if (options.mode === 'auto' && clearSolo(first, second, audio.sampleRate))
     return analyzeSolo(audio, signal)
   options.progress(0)
+  signal.throwIfAborted()
   const left = first.slice()
   const right = second.slice()
-  const path = location.pathname.endsWith('/downloads/NoteSprout-Converter.html')
-    ? '../voice.mjs'
-    : './voice.mjs'
-  const url = new URL(path, location.href)
-  url.searchParams.set('v', '5')
+  const url = analysisResource('voice.mjs')
+  url.searchParams.set('v', '6')
   return new Promise<Score | Melody>((resolve, reject) => {
-    let worker: Worker
+    let worker: Worker | undefined
     try {
       worker = new Worker(url, { type: 'module' })
     } catch {
       return reject(new SeparationError(missing))
     }
     let timer: number
-    const stop = () => {
+    function release() {
       window.clearTimeout(timer)
+      if (!worker) return
+      worker.onmessage = worker.onmessageerror = worker.onerror = null
       worker.terminate()
+      worker = undefined
+    }
+    function stop() {
+      release()
       signal.removeEventListener('abort', abort)
     }
     function abort() {
@@ -68,44 +73,53 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
       reject(new SeparationError(missing))
     }
     function monitor() {
+      if (!worker) return
       window.clearTimeout(timer)
       timer = window.setTimeout(fail, 180000)
       worker.onerror = worker.onmessageerror = fail
     }
     signal.addEventListener('abort', abort, { once: true })
     monitor()
+    const separator = worker
     worker.onmessage = ({
       data,
     }: MessageEvent<
-      Stems & {
-        progress?: number
-        wav: ArrayBuffer
-        bed?: Int16Array
-        center?: Int16Array
-        error?: boolean | 'silent'
-      }
+      Stems &
+        Partial<Download> & {
+          progress?: number
+          wav: ArrayBuffer
+          resources?: PitchResources
+          bed?: Int16Array
+          center?: Int16Array
+          error?: boolean | 'silent'
+        }
     >) => {
+      if (worker !== separator) return
       if (data.error === 'silent') {
         stop()
         return reject(new Error('这段音频里没有声音，请检查录音或换个文件。'))
       }
       if (data.error) return fail()
       if (data.progress !== undefined) {
-        options.progress(data.progress)
         monitor()
+        const { progress, received, total } = data
+        if (received !== undefined && total) options.progress(progress, { received, total })
+        else options.progress(progress)
         return
       }
-      worker.terminate()
-      const { voice, bass, harmony, rhythm, wav, bed, center } = data
+      release()
+      const { voice, bass, harmony, rhythm, wav, bed, center, resources } = data
       const backing = bed ? { bed, center, wav, auto: options.mode === 'auto' } : undefined
       options.progress(97)
+      if (signal.aborted) return
       try {
         worker = new VocalWorker()
         monitor()
         worker.onmessage = ({ data: result }: MessageEvent<Result>) => {
+          if (!worker) return
           if ('progress' in result) {
-            options.progress(result.progress)
             monitor()
+            options.progress(result.progress)
             return
           }
           stop()
@@ -122,8 +136,9 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
           options.store(new Blob([result.wav ?? wav], { type: 'audio/wav' }))
           resolve(result.sheet)
         }
-        const detector = new URL('pitch/detect.mjs', url).href
-        worker.postMessage({ voice, bass, harmony, rhythm, detector, backing }, [
+        const detector = analysisResource('pitch/detect.mjs').href
+        worker.postMessage({ voice, bass, harmony, rhythm, detector, backing, resources }, [
+          ...Object.values(resources ?? {}),
           voice.buffer,
           bass.buffer,
           harmony.buffer,

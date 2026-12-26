@@ -18,16 +18,44 @@ const firstVersion = voiceDigests[0].slice(0, 16)
 const bytes = 180534758
 const chunkSize = 16 * 1024 * 1024
 
-async function read(url, valid) {
+const runtimeBytes = 14848852
+export const runtimeDigest = '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d'
+
+// HTTPS 和本机页面检查实际内容，兼容没有 Web Crypto 的局域网预览。
+async function valid(data, digest) {
+  if (!globalThis.crypto?.subtle) return true
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('') === digest
+}
+
+// 每个分片只写自己的区间。重试仍有流量，但不重复计算同一段的字节数。
+async function read(url, target, verify, { receive, signal } = {}) {
+  let peak = 0
   for (const cache of ['force-cache', 'reload']) {
     try {
-      const response = await fetch(url, { cache })
-      if (response.ok) {
-        const chunk = new Uint8Array(await response.arrayBuffer())
-        if (await valid(chunk)) return chunk
-      } else if (response.status === 404) break
+      const response = await fetch(url, { cache, signal })
+      // 静态站更新时也可能命中旧的缺失响应。绕过缓存核实一次。
+      if (!response.ok || !response.body) continue
+      const reader = response.body.getReader()
+      let offset = 0
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) {
+          if (offset === target.length && (await verify(target))) return
+          break
+        }
+        if (!value.length) continue
+        if (offset + value.length > target.length) {
+          await reader.cancel()
+          break
+        }
+        target.set(value, offset)
+        offset += value.length
+        receive?.(Math.max(0, offset - peak))
+        peak = Math.max(peak, offset)
+      }
     } catch (error) {
-      if (cache === 'reload') throw error
+      if (signal?.aborted || cache === 'reload') throw error
     }
   }
   throw new Error('分轨资源不完整')
@@ -38,33 +66,150 @@ export async function loadModel(post, total = bytes, size = chunkSize, digests =
   const model = new Uint8Array(total)
   let next = 0,
     received = 0
+  function receive(count) {
+    received += count
+    post(Math.min(11, Math.floor((12 * received) / total)), received)
+  }
   async function download() {
     while (next * size < total) {
       const index = next++
       const offset = index * size
       const url = './engine/voice-' + index + '.bin?v=' + (index === 0 ? firstVersion : version)
-      const chunk = await read(url, async (data) => {
-        if (data.length !== Math.min(size, total - offset)) return false
-        // HTTPS 和本机页面检查实际内容，兼容没有 Web Crypto 的局域网预览。
-        if (!globalThis.crypto?.subtle) return true
-        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
-        return (
-          Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('') === digests[index]
-        )
-      })
-      model.set(chunk, offset)
-      received += chunk.length
-      post(Math.round((12 * received) / total))
+      await read(
+        url,
+        model.subarray(offset, offset + size),
+        (data) => valid(data, digests[index]),
+        { receive },
+      )
     }
   }
   await Promise.all(Array.from({ length: 4 }, download))
+  post(12, total)
   return model.buffer
 }
 
-export async function loadRuntime() {
-  const wasm = await read(
-    './engine/ort-wasm-simd-threaded.wasm?v=1.31.1',
-    (data) => data[0] === 0 && data[1] === 97 && data[2] === 115 && data[3] === 109,
-  )
+export async function loadRuntime(post, size = runtimeBytes, digest = runtimeDigest) {
+  const wasm = new Uint8Array(size)
+  let received = 0
+  const verify = (data) =>
+    data[0] === 0 && data[1] === 97 && data[2] === 115 && data[3] === 109 && valid(data, digest)
+  const url = new URL('./engine/ort-wasm-simd-threaded.wasm?v=1.31.1', import.meta.url).href
+  await read(url, wasm, verify, {
+    receive(count) {
+      received += count
+      post?.(received)
+    },
+  })
   return wasm.buffer
+}
+
+const pitchFiles = {
+  swift: [
+    'swift-f0-0.3.0.onnx',
+    135090,
+    '6385e8c2ebc3872e82c9ff5946228de44cd3be77a750ea53698b7dbfe94b0a22',
+  ],
+  basic: [
+    'basic-pitch-0.4.0.onnx',
+    230444,
+    '2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec',
+  ],
+  classifier: [
+    'yamnet-v1-int8.onnx',
+    3344347,
+    'f86ea2bd300ab054675532a1c7dd27a24ffa18f15dedee1ea711f887630a513c',
+  ],
+}
+
+export async function loadPitch(name, options) {
+  const [file, size, digest] = pitchFiles[name]
+  const data = new Uint8Array(size)
+  const url = new URL('./pitch/' + file, import.meta.url).href
+  await read(url, data, (part) => valid(part, digest), options)
+  return data.buffer
+}
+
+// 音高模型共约 366 KB。仅自动模式另取歌声分类器。分轨结束后才开始
+// 计算停传时间，单项缺失不影响其他模型，后续线程不重读损坏的缓存。
+export function preparePitch(auto = false, onReceive) {
+  const names = auto ? ['swift', 'basic', 'classifier'] : ['swift', 'basic']
+  const available = {}
+  const controller = new AbortController()
+  let timer, notify
+  const expire = () => controller.abort()
+  function receive(count) {
+    onReceive?.(count)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = setTimeout(expire, 10000)
+    notify?.()
+  }
+  const ready = Promise.allSettled(
+    names.map(async (name) => {
+      available[name] = await loadPitch(name, { signal: controller.signal, receive })
+    }),
+  )
+  return async (onActivity) => {
+    notify = onActivity
+    timer = setTimeout(expire, 10000)
+    await ready
+    clearTimeout(timer)
+    return available
+  }
+}
+
+// 主动恢复基础谱时，浏览器可能已回收分轨时的运行库。先补齐资源，再开始音高计时。
+export async function retryPitch(post) {
+  const total = runtimeBytes + pitchFiles.swift[1] + pitchFiles.basic[1]
+  let last = -Infinity,
+    weights = 0,
+    engine = 0
+  function report() {
+    const now = performance.now()
+    if (now - last < 500) return
+    last = now
+    post({ received: weights + engine, total })
+  }
+  const collect = preparePitch(false, (count) => {
+    weights += count
+    report()
+  })
+  const runtime = await loadRuntime((received) => {
+    engine = received
+    report()
+  })
+  const pitch = await collect()
+  if (!pitch.swift) throw new Error('人声音高模型不可用')
+  post({ ready: true })
+  return { ...pitch, runtime }
+}
+
+// 仅有新流量时续期。慢网也能看到下载量，停传时仍由主线程按原时限终止。
+export async function loadEngine(post) {
+  const total = bytes + runtimeBytes
+  let model = 0,
+    runtime = 0,
+    last = -1,
+    sent = performance.now()
+  function report() {
+    const received = model + runtime
+    const progress = Math.min(11, Math.floor((12 * received) / total))
+    const now = performance.now()
+    if (last === progress && now - sent < 1000) return
+    last = progress
+    sent = now
+    post(progress, received, total)
+  }
+  const result = await Promise.all([
+    loadModel((_, n) => {
+      model = n
+      report()
+    }),
+    loadRuntime((n) => {
+      runtime = n
+      report()
+    }),
+  ])
+  post(12, total, total)
+  return result
 }

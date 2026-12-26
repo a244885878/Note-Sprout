@@ -6,7 +6,7 @@ import { runEnhancement } from '../../src/importer/runEnhancement'
 import { qingtian } from '../../src/library/qingtian'
 import * as grid from '../../src/transcribe/melodyGrid'
 import { recover, recoverPcm } from '../../src/transcribe/residual'
-import { needsVoiceReview, restoreScore } from '../../src/transcribe/restore'
+import { needsVoiceReview, rebuildVoice, restoreScore } from '../../src/transcribe/restore'
 import { analysisVersion } from '../../src/transcribe/version'
 
 vi.mock('../../src/collection/cache', () => ({ originalFile: vi.fn() }))
@@ -16,13 +16,23 @@ vi.mock('../../src/importer/pianoLevels', () => ({
   pianoStrokes: async () => [{ attack: -22 }],
 }))
 vi.mock('../../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
+const { detect } = vi.hoisted(() => ({ detect: vi.fn() }))
 vi.mock('../../src/transcribe/vocal.worker?worker&inline', () => ({
   default: class {
     onmessage?: (event: { data: unknown }) => void
-    postMessage() {
+    postMessage(input: { detector: string; retry?: boolean }) {
+      detect(input.detector)
+      if (input.retry) {
+        setTimeout(() => this.onmessage?.({ data: { received: 1200000, total: 15214386 } }), 19000)
+        setTimeout(() => this.onmessage?.({ data: { ready: true } }), 36000)
+        setTimeout(() => this.onmessage?.({ data: { sheet: automatic().sheet } }), 52000)
+        return
+      }
       this.onmessage?.({ data: { sheet: automatic().sheet } })
     }
-    terminate() {}
+    terminate() {
+      this.onmessage = undefined
+    }
   },
 }))
 
@@ -62,6 +72,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
@@ -143,6 +154,37 @@ test('新导入回退谱、手工谱、已处理或缺少来源的旧谱、器�
     expect(await restoreScore(song, backing, signal)).toBeUndefined()
   }
   expect(originalFile).not.toHaveBeenCalled()
+})
+
+test.each(['', 'index.html', 'downloads/NoteSprout-Converter.html?mode=online'])(
+  '从 %s 重试音高分析时复用同站点的模型路径',
+  async (page) => {
+    vi.stubGlobal('location', new URL('https://localhost/Note-Sprout/' + page))
+    const { song } = saved(automatic({ vocalAnalysis: 'periodic' }))
+    expect(await rebuildVoice(song, original, backing, signal)).toBeDefined()
+    expect(detect).toHaveBeenCalledWith('https://localhost/Note-Sprout/pitch/detect.mjs')
+  },
+)
+
+test('主动重试音高时按实际流量续期，取消后不接收完成消息', async () => {
+  vi.useFakeTimers()
+  const { song } = saved(automatic({ vocalAnalysis: 'periodic' }))
+  const progress = vi.fn()
+  const result = rebuildVoice(song, original, backing, signal, progress)
+  await vi.advanceTimersByTimeAsync(52000)
+  expect(progress).toHaveBeenCalledWith({ received: 1200000, total: 15214386 })
+  expect(progress).toHaveBeenLastCalledWith(undefined)
+  expect(await result).toBeDefined()
+  expect(vi.getTimerCount()).toBe(0)
+
+  const request = new AbortController()
+  const stopped = rebuildVoice(song, original, backing, request.signal, progress)
+  await vi.advanceTimersByTimeAsync(15000)
+  request.abort()
+  await vi.advanceTimersByTimeAsync(40000)
+  expect(await stopped).toBeUndefined()
+  expect(progress).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 test('旧谱复核失败时先用还原谱，下次只重试复核，成功后复用结果', async () => {

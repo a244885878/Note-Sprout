@@ -168,7 +168,8 @@ jobs:
             test -s "$file" || { echo "::error::缺少发布文件 $file"; exit 1; }
           done
           node --input-type=module -e '
-            import {voiceDigests} from "./model.mjs"
+            import {voiceDigests, runtimeDigest} from "./model.mjs"
+            console.log(runtimeDigest + "  engine/ort-wasm-simd-threaded.wasm")
             voiceDigests.forEach((hash, i) => console.log(hash + "  engine/voice-" + i + ".bin"))
           ' | sha256sum --check
           printf '{"commit":"%s"}\n' "$GITHUB_SHA" > build.json

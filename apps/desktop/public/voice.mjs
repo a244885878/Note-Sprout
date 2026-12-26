@@ -3,8 +3,8 @@ import * as ort from './engine/ort.wasm.min.mjs'
 import { DemucsProcessor, prepareModelInput } from './engine/processor.js'
 import { CONSTANTS } from './engine/constants.js'
 import { fft, ifft, getHannWindow } from './engine/fft.js'
-import { loadModel, loadRuntime } from './model.mjs?v=2'
-import { detectSinging, loadClassifier } from './pitch/singing.mjs?v=3'
+import { loadEngine, preparePitch } from './model.mjs?v=3'
+import { detectSinging } from './pitch/singing.mjs?v=4'
 import { silentWindow, spectrumReader, stemWindows } from './stem-windows.mjs?v=1'
 
 const post = (progress) => globalThis.postMessage({ progress })
@@ -19,10 +19,12 @@ const stride = Math.floor(size * (1 - overlap))
 async function loadSession() {
   ort.env.wasm.numThreads = 1
   ort.env.wasm.wasmPaths = new URL('./engine/', import.meta.url).href
-  const [model, runtime] = await Promise.all([loadModel(post), loadRuntime()])
+  const [model, runtime] = await loadEngine((progress, received, total) =>
+    globalThis.postMessage({ progress, received, total }),
+  )
   ort.env.wasm.wasmBinary = runtime
   const engine = new DemucsProcessor({ ort, sessionOptions: { executionProviders: ['wasm'] } })
-  return engine.loadModel(model)
+  return { session: await engine.loadModel(model), runtime }
 }
 
 async function separate(session, left, right, mode) {
@@ -71,8 +73,9 @@ globalThis.onmessage = async ({ data: { left, right, mode = 'song' } }) => {
       globalThis.postMessage({ error: 'silent' })
       return
     }
-    const session = await loadSession()
-    const classifier = mode === 'auto' ? loadClassifier() : undefined
+    // 推理会长时间占用线程，先启动音高和自动分类所需的下载。
+    const collectPitch = preparePitch(mode === 'auto')
+    const { session, runtime } = await loadSession()
     post(14)
     let output
     try {
@@ -81,11 +84,15 @@ globalThis.onmessage = async ({ data: { left, right, mode = 'song' } }) => {
       await session.release()
     }
     const tracks = output.tracks
+    const { classifier, ...pitch } = await collectPitch(() => post(96))
     const instrumental =
       mode === 'instrumental' ||
       (mode === 'auto' && !(await detectSinging(tracks, ort, fft, getHannWindow, classifier)))
     const { wav, bed, center } = output.finish(instrumental)
-    globalThis.postMessage({ ...tracks, wav, bed, center }, [
+    // 分类完成后移交同一份 WASM，避免下一线程再等一次冷缓存下载。
+    const resources = { ...pitch, runtime }
+    globalThis.postMessage({ ...tracks, wav, bed, center, resources }, [
+      ...Object.values(resources),
       ...Object.values(tracks).map((track) => track.buffer),
       wav,
       ...(bed ? [bed.buffer] : []),

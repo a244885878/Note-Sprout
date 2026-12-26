@@ -6,20 +6,21 @@ const hop = 256
 const block = 1250
 const scalar = (value) => new ort.Tensor('float32', Float32Array.of(value), [])
 
-async function read(path) {
-  const response = await fetch(new URL(path, import.meta.url), { cache: 'force-cache' })
-  if (!response.ok) throw new Error('音高分析资源不可用')
-  return response.arrayBuffer()
+async function read(resources, name) {
+  if (resources) {
+    if (!resources[name]) throw new Error('音高分析资源不可用')
+    return resources[name]
+  }
+  // 恢复旧谱不经过分轨线程，仍需单独加载并校验。
+  const { loadPitch, loadRuntime } = await import('../model.mjs?v=3')
+  return name === 'runtime' ? loadRuntime() : loadPitch(name)
 }
 
 // 复用分轨的本地 WASM。新导入和从伴奏还原的旧曲都从同一 8 kHz 采样原点开始。
-export async function estimate(pcm, deadline = Infinity, instrumental = false) {
+export async function estimate(pcm, deadline = Infinity, instrumental = false, resources) {
   ort.env.wasm.numThreads = 1
   ort.env.wasm.wasmPaths = new URL('../engine/', import.meta.url).href
-  const [model, runtime] = await Promise.all([
-    read('swift-f0-0.3.0.onnx'),
-    read('../engine/ort-wasm-simd-threaded.wasm?v=1.31.1'),
-  ])
+  const [model, runtime] = await Promise.all([read(resources, 'swift'), read(resources, 'runtime')])
   ort.env.wasm.wasmBinary = runtime
   const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
   const size = Math.floor((pcm.length * 2) / hop)
@@ -96,8 +97,15 @@ async function observe(session, pcm, ranges, deadline) {
 }
 
 // estimate 成功后复用同一 Worker 和 WASM，不引入另一份运行时。
-export async function verifyKeys(voice, harmony, singing, instrumental, deadline = Infinity) {
-  const model = await read('basic-pitch-0.4.0.onnx')
+export async function verifyKeys(
+  voice,
+  harmony,
+  singing,
+  instrumental,
+  deadline = Infinity,
+  resources,
+) {
+  const model = await read(resources, 'basic')
   if (performance.now() >= deadline) return {}
   const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] })
   try {

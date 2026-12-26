@@ -6,20 +6,29 @@ import { preludeBars } from './intro'
 import { verificationRanges, type Span } from './keyEvidence'
 import { analysisVersion } from './version'
 import { tonalPrior } from './harmony'
+import type { PitchResources, RetryProgress } from './resources'
 
 type Input = Stems & {
   detector: string
+  resources?: PitchResources
+  retry?: boolean
   backing?: { bed: Int16Array; center?: Int16Array; wav: ArrayBuffer; auto: boolean }
 }
 
 type Detector = {
-  estimate: (pcm: Float32Array, deadline: number, instrumental?: boolean) => Promise<Float32Array>
+  estimate: (
+    pcm: Float32Array,
+    deadline: number,
+    instrumental: boolean,
+    resources?: PitchResources,
+  ) => Promise<Float32Array>
   verifyKeys: (
     voice: Float32Array,
     harmony: Float32Array,
     singing: Span[],
     instrumental: Span[],
     deadline: number,
+    resources?: PitchResources,
   ) => Promise<Pick<Stems, 'voiceModel' | 'harmonyModel'>>
 }
 
@@ -44,10 +53,17 @@ async function instrument(data: Input, backing: NonNullable<Input['backing']>, s
   const focus = isolation.focus(pcm, bed)
   // 先从较清楚的声像追踪连续基频，复音键位则在完整声部上判断。
   // 全曲主奏依赖完整结果，不能用只分析到一半的窗口生成剩余部分。
-  const detected = await detector.estimate(focus, Infinity, true)
+  const detected = await detector.estimate(focus, Infinity, true, data.resources)
   globalThis.postMessage({ progress: 98 })
   const seconds = pcm.length / analysisRate
-  const { harmonyModel } = await detector.verifyKeys(voice, pcm, [], [[0, seconds]], Infinity)
+  const { harmonyModel } = await detector.verifyKeys(
+    voice,
+    pcm,
+    [],
+    [[0, seconds]],
+    Infinity,
+    data.resources,
+  )
   if (!harmonyModel) throw new Error('主奏识别资源不可用')
   const solo = isolatedInstrument(pcm, rhythm, bass, harmonyModel)
   const ensemble = solo ? undefined : { mix: pcm, foreground: voice }
@@ -86,17 +102,25 @@ async function optional<T>(fn: () => Promise<T>, ms: number) {
 
 globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
   try {
+    if (data.retry) {
+      const url = new URL('../model.mjs?v=3', data.detector).href
+      const { retryPitch } = await import(/* @vite-ignore */ url)
+      data.resources = await retryPitch((value: RetryProgress) => globalThis.postMessage(value))
+    }
     // 同一个 Worker 内按需加载两个本机模型。额外核对与基频分析共用
     // 等待预算，慢设备或缺少某个模型时仍保留已完成的分轨和谱面。
     const deadline = performance.now() + 20000
-    const source = data.detector + '?v=' + analysisVersion
+    const source = data.detector + '?v=' + analysisVersion + '&resources=1'
     if (data.backing) {
       await instrument(data, data.backing, source)
       return
     }
     const result = await optional(async () => {
       const detector: Detector = await import(/* @vite-ignore */ source)
-      return { detector, detected: await detector.estimate(data.voice, deadline) }
+      return {
+        detector,
+        detected: await detector.estimate(data.voice, deadline, false, data.resources),
+      }
     }, deadline - performance.now())
     data.detected = result?.detected
     const take = draft(data)
@@ -112,7 +136,14 @@ globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
       if (singing.length || instrumental.length) {
         const maps = await optional(
           () =>
-            result.detector.verifyKeys(data.voice, data.harmony, singing, instrumental, deadline),
+            result.detector.verifyKeys(
+              data.voice,
+              data.harmony,
+              singing,
+              instrumental,
+              deadline,
+              data.resources,
+            ),
           deadline - performance.now(),
         )
         if (maps) Object.assign(data, maps)

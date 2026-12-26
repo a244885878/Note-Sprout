@@ -146,25 +146,24 @@ export function features(voice, windows, fft, getHannWindow) {
   return block
 }
 
-// 模型仅供自动模式使用。趁分离声部时并行下载，取消分析会随 Worker 一起停止。
-// 只预取权重，等分轨模型释放内存后再实例化分类器。
+// 已打开的旧页面可能仍使用单独预取分类器的分轨线程。
 export async function loadClassifier() {
   try {
-    const url = new URL('yamnet-v1-int8.onnx', import.meta.url)
-    const response = await fetch(url, { cache: 'force-cache', signal: AbortSignal.timeout(120000) })
-    if (response.ok) return await response.arrayBuffer()
+    const { loadPitch } = await import('../model.mjs?v=3')
+    return await loadPitch('classifier', { signal: AbortSignal.timeout(120000) })
   } catch {
-    // 缺少可选分类器时仍可依据分轨特征判断。
+    return undefined
   }
 }
 
+// 分轨模型释放内存后再实例化分类器。缺少预取的权重时仍可依据分轨特征判断。
 export async function detectSinging(stems, ort, fft, getHannWindow, weights) {
   const windows = vocalWindows(stems)
   if (!windows.length) return false
   const attacks = consonants(stems.voice, windows)
   let session
   try {
-    const bytes = await (weights ?? loadClassifier())
+    const bytes = await weights
     if (!bytes) return hasSinging(windows, undefined, attacks)
     session = await ort.InferenceSession.create(bytes, {
       executionProviders: ['wasm'],
