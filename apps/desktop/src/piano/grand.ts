@@ -8,7 +8,7 @@ let bank: Bank | undefined
 let buffered: Bank | undefined
 let reload = false
 const sampleBytes = 6_021_303
-const sampleDigest = 'a82b89868a610346620eb274110a6c3ab7d7c2dced5b2c1ca23e8d881c4e19df'
+const sampleDigest = 'b58124489da0246fbdb650faf10040655422eb186898c646cd5a0f18e82759c7'
 const waitMs = 15000
 type Progress = (received: number, total: number) => void
 

@@ -1,6 +1,6 @@
 """开发用  python -B tools/prepare-grand.py <VSCO-2-CE/Keys/Upright Piano>
 
-只读 33 个独立琴键的原始 WAV，来源与许可见 Grand-LICENSE.txt。
+读取 33 个独立琴键的原始 WAV 和项目内的 FluidR3.bin，来源与许可见 Grand-LICENSE.txt。
 Python 3.13, SoundFile 0.14.0, NumPy 2.3.5, SciPy 1.16.3.
 """
 import hashlib
@@ -13,6 +13,7 @@ import soundfile as sf
 
 from intonation import pitch_error, tuning_curve
 from pcm_bank import rate, rms, save_bank
+from piano_attack import mix_attack, piano_keys
 
 keys = range(41, 82, 4)
 layers = {'gentle': 1, 'normal': 2, 'firm': 3}
@@ -80,13 +81,17 @@ if digest.hexdigest() != '555ef4bdfd140908e65069f20121f140f55b98efe574d9e4f5655f
 
 index = {}
 payload = bytearray()
+attacks = piano_keys()
+presence = {'gentle': -15, 'normal': -11.4, 'firm': -10}
 for name, velocity in layers.items():
     rows = []
     for key in keys:
         x, hz, point = prepare(key, velocity)
         tuning = tuning_curve('grand', key, hz, x.mean(axis=1), point, 0, rate)
         rows.append([key, hz, len(payload), len(x), point, tuning, 2])
-        payload.extend(np.rint(x.T*32767).astype('<i2').tobytes())
+        pcm = np.rint(x*32767).astype('<i2')
+        voiced = mix_attack(pcm, key, hz, point, attacks, presence[name])
+        payload.extend(voiced.T.tobytes())
         payload.extend(bytes(-len(payload) % 3))
     index[name] = rows
 save_bank('Grand.bin', index, payload)

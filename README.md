@@ -80,7 +80,7 @@ pnpm dev
 
 分轨后的谱面、示范、跟谱练习和正式演奏共用逐音起止时间（`phrasing`）。跨小节的延音只按一次。人声谱的示范还会让持续音色跟随原唱的音高、响度和明暗曲线（`expression`）。自己弹对目标键时，持续音色跟随该音的滑音，松键和下一音仍由你控制。
 
-**人声旋律自动复核**　选好音频后，网页会在本机分轨、识谱，用前后乐句和人声的泛音核对叠唱，按咬字、换气和实际琴声调整轻重与衔接。选钢琴时，人声主奏会自动使用三档力度的立体声实录。完成后可直接试听、保存和演奏，无需安装。重新选用旧的自动人声谱时，网页会用本机缓存补做缺少的处理，保留原谱、手工修改、调性、音量设置和分轨伴奏。
+**人声旋律自动复核**　选好音频后，网页会在本机分轨、识谱，用前后乐句和人声的泛音核对叠唱，按咬字、换气和实际琴声调整轻重与衔接。钢琴主奏使用三档力度的立体声实录，融入自由弹奏时的琴槌声。完成后可直接试听、保存和演奏，无需安装。重新选用旧的自动人声谱时，网页会用本机缓存补做缺少的处理，保留原谱、手工修改、调性、音量设置和分轨伴奏。播放音色随网页更新，刷新后重新选曲即可。
 
 音高分析或复核中断后，可以先试听基础谱。网络恢复时，在原窗口点击「重试复核」，直接沿用已有的伴奏。取消或再次失败都会保留原稿。在网页转谱工具里，如果已经手动校对，替换前会先请你确认。
 
@@ -162,4 +162,4 @@ Vite 8 使用 Rolldown 打包。桌面端和共享包使用 TypeScript 7，根�
 
 ## 许可与本地资源
 
-自有代码与原创示例采用 [MIT](LICENSE)。《晴天》的曲谱和歌词不适用该许可。示范曲和插画随源码提供，其中 18 件乐器的采样来自 [FluidR3 GM 3.1](https://packages.debian.org/stable/fluid-soundfont-gm)，原作者 Frank Wen，随附 [MIT 许可](apps/desktop/public/FluidR3-LICENSE.txt)。另有 3 件中国乐器使用 CC0 实录，详见[民乐采样来源及许可](apps/desktop/public/Folk-LICENSE.txt)。分轨人声的钢琴主奏按需加载 Simon Dalzell 录制的 [VSCO 2 CE 立式钢琴](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Keys/Upright%20Piano)，详见[采样来源、处理与 CC0 声明](apps/desktop/public/Grand-LICENSE.txt)。私人音源、录音保存在设备本地。个人练习谱放在已忽略的 `local-resources/scores/`。请勿把私人文件放到 Web 的 `public/` 或通过代码导入，详见[资源边界](docs/技术/本地资源与开源边界.md)。
+自有代码与原创示例采用 [MIT](LICENSE)。《晴天》的曲谱和歌词不适用该许可。示范曲和插画随源码提供，其中 18 件乐器的采样来自 [FluidR3 GM 3.1](https://packages.debian.org/stable/fluid-soundfont-gm)，原作者 Frank Wen，随附 [MIT 许可](apps/desktop/public/FluidR3-LICENSE.txt)。另有 3 件中国乐器使用 CC0 实录，详见[民乐采样来源及许可](apps/desktop/public/Folk-LICENSE.txt)。分轨人声的钢琴主奏按需加载处理过的单音，琴身来自 Simon Dalzell 录制的 [VSCO 2 CE 立式钢琴](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Keys/Upright%20Piano)（CC0），击弦细节来自 FluidR3（MIT）。详见[钢琴采样来源与许可](apps/desktop/public/Grand-LICENSE.txt)。私人音源、录音保存在设备本地。个人练习谱放在已忽略的 `local-resources/scores/`。请勿把私人文件放到 Web 的 `public/` 或通过代码导入，详见[资源边界](docs/技术/本地资源与开源边界.md)。

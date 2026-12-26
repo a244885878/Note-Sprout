@@ -65,14 +65,13 @@ export function useBacking(song: Song, volume: number) {
           if (!active) return
         }
         const lead = restored?.solo ?? song.solo
-        if (!lead.instrumental && usesGrand(lead.demo)) {
-          const [pcm] = await Promise.all([
-            readBacking(blob).catch(() => undefined),
-            prepareGrand(abort.signal),
-          ])
-          if (!active) return
-          samples = pcm
-        }
+        // 能直接读的伴奏共用演奏时钟和峰值保护，只有分轨人声需要额外的钢琴采样。
+        const [pcm] = await Promise.all([
+          readBacking(blob).catch(() => undefined),
+          !lead.instrumental && usesGrand(lead.demo) && prepareGrand(abort.signal),
+        ])
+        if (!active) return
+        samples = pcm
         url = URL.createObjectURL(blob)
         player.src = url
       })

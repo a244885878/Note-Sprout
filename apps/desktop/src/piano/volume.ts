@@ -21,10 +21,12 @@ const solo = softLimit(0.75, 0.2, 0)
 // 避免直接把连续强音削平。最后一级只处理残余尖峰。
 const ensemble = softLimit(0.175, 0.03, -5.95)
 
-// 钢琴和伴奏共用输出时，不再为每颗音都扣掉伴奏的最大可能峰值。
-// 两路分别保持原增益，只有它们恰好同时很响时才保护最终输出。
-const piano = softLimit(0.405, 0.065, -6.48)
-const combined = softLimit(0.945, 0.049, 20 * Math.log10(2))
+// 共用输出时只在两路同时很响时保护总峰值。WaveShaper 在 ±1 处截断输入，
+// 主奏和总线都先减半，再在各自的曲线中恢复，给琴槌和拨弦的尖峰留出软限幅空间。
+const restore = 20 * Math.log10(2)
+const piano = softLimit(0.405, 0.065, restore - 6.48)
+const instrument = softLimit(0.405, 0.065, restore - 3.35)
+const combined = softLimit(0.945, 0.049, restore)
 
 // 原来的上限按伴奏最大音量预留。在常用的 65% 下，连续琴键的
 // 波峰也会被削平，产生额外泛音。按实际伴奏音量分配剩余空间。
@@ -43,15 +45,15 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
   const drive = context.createGain()
   const compressor = context.createDynamicsCompressor()
   const lead = context.createGain()
+  const input = context.createGain()
   const limiter = context.createWaveShaper()
   drive.connect(compressor)
-  lead.connect(limiter).connect(context.destination)
+  lead.connect(input).connect(limiter).connect(context.destination)
   let bus: GainNode | undefined
   function recordingBus() {
     if (!bus) {
       const guard = context.createWaveShaper()
       guard.curve = combined
-      // WaveShaper 输入只能落在 ±1 内，先减半再在曲线中恢复。
       bus = context.createGain()
       bus.gain.value = 0.5
       bus.connect(guard).connect(context.destination)
@@ -59,7 +61,7 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
     return bus
   }
   // 强音连续触发压缩会把下一字也压低。先给琴槌留出 4 dB，
-  // 再在压缩后补回大部分响度。伴奏由媒体元素独立播放。
+  // 再在压缩后补回大部分响度。
   const headroom = 4
   function balance(start: number, backingDb: number) {
     if (!active && start <= context.currentTime) return
@@ -81,17 +83,29 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
     lead.gain.setTargetAtTime(1, now, 0.015)
   }
   let active: boolean | undefined
+  let onBus = false
   let previous: Float32Array | undefined
   function setRecording(recording: boolean, pianoVolume?: number, shared = false) {
-    const curve = recording ? (shared ? piano : recordingLimit(pianoVolume)) : solo
-    if (previous !== curve) {
-      if ((previous === piano) !== (curve === piano)) {
-        limiter.disconnect()
-        limiter.connect(curve === piano ? recordingBus() : context.destination)
-      }
-      limiter.curve = curve
-      previous = curve
+    const together = recording && shared
+    const sharedCurve = pianoVolume === undefined ? instrument : piano
+    const curve = together ? sharedCurve : recording ? recordingLimit(pianoVolume) : solo
+    if (previous === curve) return
+    if (onBus !== together) {
+      input.gain.value = together ? 0.5 : 1
+      limiter.disconnect()
+      limiter.connect(together ? recordingBus() : context.destination)
+      onBus = together
     }
+    limiter.curve = curve
+    previous = curve
+    // 实录钢琴单独做过逐句响度匹配。其余乐器让音头穿过压缩器，
+    // 在共用总线上兜住叠加峰值。切换乐器时保留正在响的伴奏。
+    const open = curve === instrument
+    compressor.threshold.value = open ? -16 : recording ? -20 : -12
+    compressor.knee.value = recording ? 5 : 10
+    compressor.ratio.value = recording && !open ? 16 : 8
+    compressor.attack.value = recording && !open ? 0.0004 : 0.003
+    compressor.release.value = open ? 0.105 : recording ? 0.06 : 0.18
     if (active === recording) return
     // 首批示范音符早于界面切入播放状态就已排好。启用时保留这些
     // 自动化事件，离开合奏时取消它们，独奏始终直通原限幅器。
@@ -103,11 +117,6 @@ export function connectOutput(context: BaseAudioContext, output: GainNode) {
     output.connect(recording ? drive : compressor)
     compressor.connect(recording ? lead : limiter)
     active = recording
-    compressor.threshold.value = recording ? -20 : -12
-    compressor.knee.value = recording ? 5 : 10
-    compressor.ratio.value = recording ? 16 : 8
-    compressor.attack.value = recording ? 0.0004 : 0.003
-    compressor.release.value = recording ? 0.06 : 0.18
   }
   setRecording(false)
   return {

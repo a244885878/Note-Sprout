@@ -169,24 +169,28 @@ test.each(['正常', '等待定位', '再次变速'])('变速切回原速后媒�
 })
 
 test('主奏合奏只在叠加峰值过强时保护总线，切回独奏恢复原来的输出', () => {
-  const { context } = setup()
+  const { context, outputs } = setup()
   const limit = { ...gain(), curve: new Float32Array() }
   const guard = { ...gain(), curve: new Float32Array() }
   const createWaveShaper = vi.fn().mockReturnValueOnce(limit).mockReturnValueOnce(guard)
   const output = gain()
+  const compressor = {
+    ...gain(),
+    threshold: { value: 0 },
+    knee: { value: 0 },
+    ratio: { value: 0 },
+    attack: { value: 0 },
+    release: { value: 0 },
+  }
   Object.assign(context, {
     destination: {},
     createWaveShaper,
-    createDynamicsCompressor: () => ({
-      ...gain(),
-      threshold: {},
-      knee: {},
-      ratio: {},
-      attack: {},
-      release: {},
-    }),
+    createDynamicsCompressor: () => compressor,
   })
   const mix = connectOutput(context, output as unknown as GainNode)
+  const input = outputs.find((node) =>
+    node.connect.mock.calls.some(([target]) => target === (limit as unknown as AudioNode)),
+  )!
   const solo = limit.curve
   mix.setRecording(true, 0.65)
   const fallback = limit.curve
@@ -194,6 +198,7 @@ test('主奏合奏只在叠加峰值过强时保护总线，切回独奏恢复�
   mix.setRecording(true, 0.65, true)
   const bus = mix.recordingBus()
   expect(bus.gain.value).toBe(0.5)
+  expect(input.gain.value).toBe(0.5)
   expect(limit.connect).toHaveBeenLastCalledWith(bus)
   expect(limit.curve.at(-1)).toBeGreaterThan(fallback.at(-1)!)
   for (const value of [-0.875, -0.25, 0, 0.125, 0.875])
@@ -201,6 +206,24 @@ test('主奏合奏只在叠加峰值过强时保护总线，切回独奏恢复�
   expect(guard.curve.at(-1)).toBeLessThan(1)
   expect(guard.curve.at(-1)).toBeGreaterThan(0.98)
   expect(guard.curve[0]).toBe(-guard.curve.at(-1)!)
+  // 原始峰值超过 1 后仍沿软限幅曲线上升。换乐器保留伴奏连接与时间轴。
+  const piano = limit.curve
+  expect(piano[3072]).toBeLessThan(piano[3328]!)
+  expect(piano[2048 + 256]).toBeCloseTo(0.25 * 10 ** (-6.48 / 20), 6)
+  const connections = limit.connect.mock.calls.length
+  mix.setRecording(true, undefined, true)
+  expect(limit.curve).not.toBe(piano)
+  expect(limit.curve[2304]).toBeCloseTo(0.25 * 10 ** (-3.35 / 20), 6)
+  expect(compressor.attack.value).toBe(0.003)
+  expect(compressor.ratio.value).toBe(8)
+  mix.setRecording(true, 0.65, true)
+  expect(limit.curve).toBe(piano)
+  expect(compressor.attack.value).toBe(0.0004)
+  expect(limit.connect).toHaveBeenCalledTimes(connections)
+  mix.setRecording(true)
+  expect(limit.connect).toHaveBeenLastCalledWith(context.destination)
+  expect(input.gain.value).toBe(1)
+  expect(limit.curve.at(-1)).toBeLessThan(0.206)
   mix.setRecording(false)
   expect(limit.connect).toHaveBeenLastCalledWith(context.destination)
   expect(limit.curve).toBe(solo)

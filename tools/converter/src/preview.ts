@@ -9,12 +9,17 @@ let synth: ReturnType<typeof createSynth> | undefined
 let backing: HTMLAudioElement | undefined
 let recording: Blob | undefined
 let samples: Promise<DataView | undefined> | undefined
-let recorded = false
+let mix: { shared: boolean; instrumental: boolean } | undefined
 let currentTone: Tone = 'piano'
+function applyMix() {
+  if (!mix) return
+  const piano = currentTone === 'piano' && !mix.instrumental
+  synth?.setRecording(true, piano ? 0.55 : undefined, mix.shared)
+}
 export function changeTone(tone: Tone) {
   currentTone = tone
   synth?.changeTone(tone)
-  if (recorded) synth?.setRecording(true, tone === 'piano' ? 0.55 : undefined, tone === 'piano')
+  applyMix()
 }
 export function setBacking(blob?: Blob) {
   if (backing) {
@@ -31,7 +36,7 @@ export function stop() {
   window.clearInterval(timer)
   void synth?.context.close()
   synth = undefined
-  recorded = false
+  mix = undefined
 }
 
 export async function play(
@@ -55,16 +60,17 @@ export async function play(
   if (vocal) await prepareGrand()
   if (synth !== player) return
   const pcm =
-    vocal && recording && !single
+    recording && !single
       ? await (samples ??= readBacking(recording).catch(() => undefined))
       : undefined
   if (synth !== player) return
   const direct =
     pcm &&
     recordedPcm(player.context, { samples: pcm, bus: player.recordingBus(), volume: player.volume })
-  if (direct) {
-    recorded = true
-    player.setRecording(true, currentTone === 'piano' ? 0.55 : undefined, currentTone === 'piano')
+  if (backing && !single) {
+    // 老版本伴奏仍可能经过独立的媒体元素播放，给两路叠加保留安全余量。
+    mix = { shared: !!direct, instrumental: !!draft.instrumental }
+    applyMix()
   }
   const step = 30 / draft.bpm
   const end = single ? start + 1 : draft.bars.length * 8

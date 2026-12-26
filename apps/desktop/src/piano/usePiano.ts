@@ -72,7 +72,7 @@ export function usePiano() {
     const player = synth.current
     if (!player) return
     const piano = tone === 'piano' && !score.instrumental
-    const shared = piano && !!backing.samples && speed === 1 && !score.transposition
+    const shared = !!backing.samples && speed === 1 && !score.transposition
     player.setRecording(withRecording, piano ? output / 100 : undefined, shared)
   }, [withRecording, tone, score.instrumental, score.transposition, speed, output, backing.samples])
   const preview = session.mode === 'idle' ? session.index : undefined

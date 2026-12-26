@@ -134,7 +134,17 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         : 0
     const bodyShade =
       color * (vocal?.bodyShade ?? 0) * (layer === 'firm' ? 1 : layer === 'normal' ? 0.69 : 0.1)
-    const { source, start: begin, unit, body } = instrument(context, tone, midi, velocity, layer)
+    // 伴奏中的轻拨保留一部分手弹时的拨弦声，只影响滤波，不改变键的实际力度。
+    const colorVelocity =
+      decay && tone !== 'piano' && curve?.backingDb !== undefined
+        ? velocity + 0.46 * Math.max(0, 82 - velocity)
+        : velocity
+    const {
+      source,
+      start: begin,
+      unit,
+      body,
+    } = instrument(context, tone, midi, colorVelocity, layer)
     const balance = pianoLead && source.buffer ? leadGain(source.buffer) : 1
     if (backingDb !== undefined) mix.balance(start, backingDb)
     // 密集连唱时放轻弱字，连续元音间少一点槌声，重新咬字时保留起音。
@@ -205,19 +215,15 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       const cutoff = pianoLead
         ? (vocal?.cutoff ??
           1150 + 6000 * (velocity / 110) ** 2.05 * (1 - 0.34 * touch) + 90 * presence)
-        : 520 + 3300 * (velocity / 110) ** 2
+        : // 弹唱的轻触只收一次高频，保留分解和弦里相邻的落键。
+          800 + 4900 * (velocity / 110) ** 2
       const floor = pianoLead ? unit * 3 : frequency(midi) * 1.25
-      if (pianoLead) body.Q.value = -5.5
+      if (pianoLead) body.Q.value = -3.5
       const ceiling = body.frequency.value
       const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
       // 三档实录已经包含击弦的明暗变化，避免再扫动截止频率。
-      const normal = limit(
-        layer
-          ? 4800
-          : recorded
-            ? 0.6 * cutoff + 0.4 * (1150 + 1300 * (velocity / 100) ** 2)
-            : cutoff,
-      )
+      // 其余琴键从手弹的明亮度出发，保留一半由元音、力度或踏板带来的变化。
+      const normal = limit(layer ? 6800 : (cutoff + ceiling) / 2)
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
       if (!layer && vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
@@ -233,18 +239,8 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         const shelf = context.createBiquadFilter()
         shelf.type = 'highshelf'
         shelf.frequency.value = 670
-        shelf.gain.value = vocal.shelfDb
+        shelf.gain.value = recorded ? vocal.shelfDb / 2 : vocal.shelfDb
         filtered = body.connect(shelf)
-      } else if (withPedal) {
-        // 弹唱前奏常有轻触的高音。两级缓降能保留基音，收掉尖亮的槌击泛音。
-        const mellow = context.createBiquadFilter()
-        mellow.type = 'lowpass'
-        mellow.Q.value = -3
-        mellow.frequency.value = Math.max(
-          1.42 * frequency(midi),
-          680 + 3800 * (velocity / 110) ** 2,
-        )
-        filtered = body.connect(mellow)
       }
     }
     const release = pianoLead ? 0.38 : timbres[tone].release
@@ -694,7 +690,9 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         )
       }
       const strength = note.velocity * (1 - offset / note.seconds)
-      return voice(note.midi, start, held + 0.07, strength)
+      return voice(note.midi, start, held + 0.07, strength, {
+        curve: tone === 'piano' ? undefined : note.expression,
+      })
     })
   }
 

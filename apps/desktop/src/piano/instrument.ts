@@ -145,9 +145,11 @@ export function toneCutoff(
   strength: number,
   brightness: number,
 ) {
-  return tone === 'saxophone' && expressive
-    ? Math.max(750, pitch * 2.3) + strength * 730 + brightness * 1150
-    : Math.max(1200, pitch * 2.5) + strength * 2000 + brightness * 3800
+  if (expressive && tone === 'saxophone')
+    return Math.max(1170, pitch * 2.3) + strength * 1230 + brightness * 2270
+  // 人声曲线已经在调节吹奏、运弓的音量。轻声处留住音头，避免音色也随之消失。
+  const cutoff = Math.max(1200, pitch * 2.5) + strength * 2000 + brightness * 3800
+  return expressive ? cutoff + 950 - brightness * 420 : cutoff
 }
 
 function decode(context: BaseAudioContext, zone: Zone) {

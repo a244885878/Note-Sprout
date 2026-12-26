@@ -137,6 +137,7 @@ function instrument(tone: Tone) {
   // 单独记录合奏时压缩前后的增益，单键包络仍按原顺序检查。
   const drive = gains.splice(1, 1)[0]!
   const lead = gains.splice(1, 1)[0]!
+  gains.splice(1, 1) // 主奏限幅前的输入余量
   return { nodes, gains, filters, equalizers, context, rates, limiter, synth, drive, lead }
 }
 afterEach(() => vi.unstubAllGlobals())
@@ -449,6 +450,76 @@ const pianoCurve = {
 }
 
 const instrumentalAhead = 0.013
+
+test('钢琴主奏、弹唱和手弹各保留一次落键，踏板不再叠加第二层低通', () => {
+  const expression = { ...pianoCurve, brightness: Array<number>(20).fill(40), backingDb: -22 }
+  const track = demoTrack([[0, 200, 60, 80]], [expression])
+  const { synth, filters, rates, nodes } = instrument('piano')
+  synth.playDemo(track, 0, 0)
+  synth.playKey(60, 80, expression, 1, true, { note: track[0]!, next: undefined })
+  synth.play(60, 1, 1, 65, 0.25, 0.4)
+  synth.playKey(60, 65, undefined, 1, false, { seconds: 0.25, lift: 0.4 })
+  expect(nodes).toHaveLength(4)
+  expect(filters).toHaveLength(4)
+  expect(filters[0]!.value).toBeGreaterThan(5300)
+  expect(filters[0]!.value).toBe(filters[1]!.value)
+  expect(rates[0]!.value).toBe(rates[1]!.value)
+  expect(filters[2]!.value).toBeGreaterThan(3000)
+  expect(filters[2]!.value).toBe(filters[3]!.value)
+})
+
+test('指弹和器乐主奏在轻触时仍保留手弹的音头，跟弹与示范亮度一致', () => {
+  const { synth, filters, nodes } = instrument('piano')
+  const track = demoTrack([[0, 220, 60, 48]])
+  synth.playKey(60, 48)
+  synth.playDemo(track, 0, 1, 0, 1, true, true)
+  synth.playDemo(track, 0, 2, 0, 1, true)
+  synth.playKey(60, 48, undefined, 1, true)
+  expect(nodes).toHaveLength(4)
+  const [free, solo, lead, hand] = filters
+  expect(solo!.value).toBeGreaterThan(free!.value * 0.85)
+  expect(solo!.value).toBeLessThan(free!.value)
+  expect(lead!.value).toBe(solo!.value)
+  expect(hand!.value).toBe(lead!.value)
+})
+
+test('实录音域外的备用钢琴保留手弹的高频，跟弹与示范仍随元音变暗', () => {
+  const color = (brightness: number) => {
+    const { synth, filters, equalizers } = instrument('piano')
+    const curve = { ...pianoCurve, brightness: Array<number>(20).fill(brightness), backingDb: -23 }
+    const track = demoTrack([[0, 200, 84, 80]], [curve])
+    synth.playKey(84, 80)
+    synth.playDemo(track, 0, 1)
+    synth.playKey(84, 80, track[0]!.expression)
+    const [free, demo, pressed] = filters.filter((_, i) => equalizers[i]!.type === 'lowpass')
+    expect(demo!.value).toBeGreaterThan(free!.value * 0.6)
+    expect(demo!.value).toBeLessThan(free!.value)
+    expect(pressed!.value).toBe(demo!.value)
+    const shelf = equalizers.find((f) => f.type === 'highshelf')!
+    expect(shelf.gain.value).toBeGreaterThan(-1.6)
+    expect(shelf.gain.value).toBeLessThan(0)
+    return demo!.value
+  }
+  expect(color(60)).toBeGreaterThan(color(24))
+})
+
+test('分轨人声轻拨时跟弹和示范一致，保持原键力度及普通谱的手弹音色', () => {
+  const expression = { ...pianoCurve, brightness: Array<number>(20).fill(45), backingDb: -22 }
+  const track = demoTrack([[0, 200, 60, 55]], [expression])
+  const { synth, filters, gains, rates } = instrument('acoustic')
+  synth.playDemo(track, 0, 0)
+  synth.playKey(60, 55, expression)
+  synth.playDemo([{ ...track[0]!, expression: undefined }], 0, 0)
+  synth.playKey(60, 55)
+  expect(filters[0]!.value).toBe(filters[1]!.value)
+  expect(filters[2]!.value).toBe(filters[3]!.value)
+  expect(filters[0]!.value).toBeGreaterThan(filters[2]!.value)
+  expect(rates.every((r) => r.value === rates[0]!.value)).toBe(true)
+  const peak = gains[2]!.linearRampToValueAtTime.mock.calls[0]![0]
+  expect(peak).toBeGreaterThan(0)
+  for (const index of [4, 6, 8])
+    expect(gains[index]!.linearRampToValueAtTime.mock.calls[0]![0]).toBe(peak)
+})
 
 test('快句以实际间隔、换气和原唱轻重分组，不影响慢音、器乐和手动改写的键', () => {
   const curve = { ...pianoCurve, brightness: Array<number>(20).fill(40), backingDb: -26 }
