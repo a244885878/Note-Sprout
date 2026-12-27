@@ -9,8 +9,10 @@ import type { Definition } from './definition'
 import { pianoLevels, pianoStrokes } from './pianoLevels'
 import { applyDynamics, vocalStrokes, type Stroke } from './performanceDynamics'
 import { enhancedKey, fileKey } from './fileKey'
+import type { EnhancementTask } from './enhanceCore'
 import { runEnhancement } from './runEnhancement'
 import { splitVowels } from './vowelBoundary'
+import { checkVocalTurns, vocalTurns } from './vocalTurns'
 
 export const nativeDownloads = [
   {
@@ -70,9 +72,13 @@ export function canReviewPerformance(data: Definition): data is VocalDraft {
   if (!data.sheet.nativeVersion) return !data.sheet.performanceVersion
   if (!enhancedKey(data)) return false
   const { performanceVersion, phrasing, expression } = data.sheet
-  if (performanceVersion === 2) {
+  if (performanceVersion === 2 || performanceVersion === 3) {
     const notes = readPhrasing(phrasing, maxAudioSeconds)
-    return !!notes?.some((_, i) => isolatedPeak(notes, i, expression as unknown[]))
+    if (!notes || !Array.isArray(expression)) return false
+    return (
+      (performanceVersion === 2 && notes.some((_, i) => isolatedPeak(notes, i, expression))) ||
+      checkVocalTurns(notes, expression, data.sheet.bpm)
+    )
   }
   return !performanceVersion || performanceVersion === 1
 }
@@ -119,12 +125,18 @@ export async function enhanceHere(
 ) {
   const { originalScore, pcm } = await prepare(data, original, backing, signal, true)
   const { sheet } = originalScore.data
-  if (sheet.performanceVersion === 2) {
-    const changes = await runEnhancement(
-      { notes: originalScore.notes, pcm, mode: 'layers' },
-      signal,
-    )
-    return applyChanges(originalScore, changes, signal, 'peaks')
+  if (sheet.performanceVersion === 2 || sheet.performanceVersion === 3) {
+    const { notes } = originalScore
+    // 已有实测力度的谱只听可疑片段。只有第二版遗留的异常跳高还需重新运行声部分析。
+    if (
+      sheet.performanceVersion === 2 &&
+      notes.some((_, i) => isolatedPeak(notes, i, sheet.expression as unknown[]))
+    ) {
+      const task: EnhancementTask = { notes, pcm, mode: 'layers' }
+      const rows = await runEnhancement(task, signal)
+      return applyChanges(originalScore, rows, signal, { mode: 'peaks', pcm: task.pcm })
+    }
+    return applyChanges(originalScore, undefined, signal, { mode: 'turns', pcm })
   }
   // 只在网页自动复核时恢复被合并的字头。原谱、文件任务和它们的摘要保持不变。
   const { notes, curves } = splitVowels(
@@ -136,8 +148,15 @@ export async function enhanceHere(
   const voice = vocalStrokes(pcm, notes)
   const { nativeVersion, performanceVersion } = sheet
   const mode = performanceVersion === 1 ? 'layers' : nativeVersion ? 'timing' : 'performance'
-  const changes = await runEnhancement({ notes, pcm, mode }, signal)
-  return applyChanges({ ...originalScore, notes }, changes, signal, { voice, backing }, curves)
+  const task: EnhancementTask = { notes, pcm, mode }
+  const changes = await runEnhancement(task, signal)
+  return applyChanges(
+    { ...originalScore, notes },
+    changes,
+    signal,
+    { mode: 'full', voice, backing, pcm: task.pcm },
+    curves,
+  )
 }
 
 // v1 固定 22.05 kHz 单声道小端 PCM。文件只携带人声残差和音符，不包含原文件名、歌词或伴奏。
@@ -242,14 +261,17 @@ async function applyChanges(
   { data, source, score, notes }: Awaited<ReturnType<typeof identify>>,
   rows: unknown,
   signal: AbortSignal,
-  performance?: { voice: Stroke[]; backing: Blob } | 'peaks',
+  performance?:
+    | { mode: 'full'; voice: Stroke[]; backing: Blob; pcm: ArrayBuffer }
+    | { mode: 'peaks' | 'turns'; pcm: ArrayBuffer },
   curves = data.sheet.expression as unknown[],
 ) {
   signal.throwIfAborted()
-  const timed = !!performance && Array.isArray(rows) && rows[0]?.length === 4
-  const layers = data.sheet.performanceVersion === 1 || performance === 'peaks'
-  const phrasing = readChanges(rows, notes, timed, layers)
-  if (performance === 'peaks') {
+  const turnsOnly = performance?.mode === 'turns'
+  const timed = turnsOnly || (!!performance && Array.isArray(rows) && rows[0]?.length === 4)
+  const layers = data.sheet.performanceVersion === 1 || performance?.mode === 'peaks'
+  const phrasing = turnsOnly ? notes : readChanges(rows, notes, timed, layers)
+  if (performance?.mode === 'peaks') {
     for (const [i, original] of notes.entries()) {
       const key = phrasing[i]![2]
       const drop = original[2] - key
@@ -295,9 +317,9 @@ async function applyChanges(
     }
   })
   let expression = aligned
-  const identity: unknown[] = [source, score, phrasing]
+  const calibration: string[] = []
   // 只校准这次新生成的自动谱。已有实测补偿的旧曲和文件任务保持原样。
-  if (timed && performance && !layers) {
+  if (timed && performance?.mode === 'full' && !layers) {
     const { voice, backing } = performance
     const samples = await readBacking(backing)
     const hear = async (curves: unknown[]) => {
@@ -309,12 +331,21 @@ async function applyChanges(
       expression = applyDynamics(phrasing, expression, voice, await hear(expression), true)
       // 主动重新识别时，落键可能相同但实测校准已变化。保留旧谱和
       // 文件任务的标识；同一版本的重复识别仍指向同一份结果。
-      identity.push('piano-strokes-v2')
+      calibration.push('piano-strokes-v2')
     }
   }
   signal.throwIfAborted()
+  const reviewed =
+    timed && performance
+      ? await vocalTurns(performance.pcm, phrasing, expression, data.sheet.bpm, signal)
+      : { notes: phrasing, curves: expression, changes: 0 }
+  touchChanges += reviewed.changes
+  signal.throwIfAborted()
+  const identity = [source, score, reviewed.notes, ...calibration]
   const sections =
-    pitchChanges || touchChanges ? reviewedSections(data.sheet, phrasing) : data.sheet.sections
+    pitchChanges || touchChanges
+      ? reviewedSections(data.sheet, reviewed.notes)
+      : data.sheet.sections
   const nativeKey = await fileKey(new Blob([JSON.stringify(identity)]), signal)
   return {
     data: {
@@ -322,10 +353,10 @@ async function applyChanges(
       sheet: {
         ...data.sheet,
         nativeVersion: 1,
-        ...(timed && { performanceVersion: 3 }),
+        ...(timed && { performanceVersion: 4 }),
         nativeKey,
-        phrasing,
-        expression,
+        phrasing: reviewed.notes,
+        expression: reviewed.curves,
         sections,
       },
     },

@@ -181,6 +181,61 @@ test('第二版录音谱只在首次选用时核对孤立高音，其余按键�
   expect(recover).not.toHaveBeenCalled()
 })
 
+test('第二、三版自动谱借原始发声校对半音，不重复运行分轨和声部分析，手校与新版不再读录音', async () => {
+  const phrasing = [
+    [100, 245, 60, 72],
+    [250, 518, 61, 67],
+  ]
+  const expression = phrasing.map(([a, b]) => {
+    const n = Math.ceil((b! - a!) / 10)
+    return {
+      step: 0.01,
+      cents: Array(n).fill(0),
+      levels: Array(n).fill(1),
+      brightness: Array(n).fill(50),
+      backingDb: -26,
+      pianoDipDb: 0,
+    }
+  })
+  const pcm = new ArrayBuffer(44100)
+  const samples = new DataView(pcm)
+  let phase = 0
+  for (let i = 0; i < 22050; i++) {
+    const key = 60 + Math.max(0, Math.min(1, (i / 22.05 - 186) / 130))
+    phase += ((2 * Math.PI * 440) / 22050) * 2 ** ((key - 69) / 12)
+    samples.setInt16(2 * i, Math.round(9000 * Math.sin(phase)), true)
+  }
+  vi.mocked(recoverPcm).mockResolvedValue(pcm)
+  for (const performanceVersion of [2, 3]) {
+    const data = stacked({ performanceVersion, phrasing, expression })
+    const before = structuredClone(data)
+    const { song } = saved(data)
+    expect(needsVoiceReview(song)).toBe(true)
+    const reviewed = await restoreScore(song, backing, signal)
+    expect(reviewed?.solo.phrasing).toEqual([[100, 518, 61, 70]])
+    expect(reviewed?.solo.demo).toHaveLength(1)
+    expect(reviewed?.harmony).toBe(song.harmony)
+    expect(reviewed?.vocal).toBe(song.vocal)
+    expect(await restoreScore(song, backing, signal)).toBe(reviewed)
+    expect(data).toEqual(before)
+    expect(song.solo.phrasing).toEqual(before.sheet.phrasing)
+  }
+  for (const change of [
+    { title: '手校' },
+    { performanceVersion: 4 },
+    { expression: [null, expression[1]] },
+    { nativeKey: undefined },
+  ]) {
+    const { song } = saved(stacked({ phrasing, expression, performanceVersion: 3, ...change }))
+    expect(needsVoiceReview(song)).toBe(false)
+    expect(await restoreScore(song, backing, signal)).toBeUndefined()
+  }
+  expect(recoverPcm).toHaveBeenCalledTimes(2)
+  expect(originalFile).toHaveBeenCalledTimes(2)
+  expect(runEnhancement).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+})
+
 test('孤立高音缺少来源、手改表情、跨休止或已更新时不复核，缺少录音时继续保留原谱', async () => {
   const untouched = stacked().sheet.phrasing
   for (const data of [

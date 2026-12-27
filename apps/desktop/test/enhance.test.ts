@@ -318,3 +318,39 @@ test('取消与超时都会终止后台处理，允许重新开始', async () =>
   expect(terminate).toHaveBeenCalledTimes(2)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+test('后台交回原人声缓冲区，丢失或截断时拒绝继续切分', async () => {
+  const terminate = vi.fn()
+  vi.stubGlobal('location', { href: 'https://localhost/' })
+  const rows = [[60, 70, 200, 0]]
+  let response: 'ok' | 'short' | 'missing' = 'ok'
+  vi.stubGlobal(
+    'Worker',
+    class {
+      terminate = terminate
+      onmessage?: (event: { data: unknown }) => void
+      postMessage(request: { task: EnhancementTask }, transfer: ArrayBuffer[]) {
+        const { pcm } = structuredClone(request.task, { transfer })
+        const returned =
+          response === 'missing' ? undefined : response === 'short' ? pcm.slice(2) : pcm
+        const data = structuredClone(
+          { rows, pcm: returned },
+          { transfer: returned ? [returned] : [] },
+        )
+        this.onmessage?.({ data })
+      }
+    },
+  )
+  const signal = new AbortController().signal
+  const input = task()
+  const before = input.pcm
+  const samples = new Uint8Array(before).slice()
+  await expect(runEnhancement(input, signal)).resolves.toEqual(rows)
+  expect(before.byteLength).toBe(0)
+  expect(new Uint8Array(input.pcm)).toEqual(samples)
+  response = 'short'
+  await expect(runEnhancement(task(), signal)).rejects.toThrow('增强未完成')
+  response = 'missing'
+  await expect(runEnhancement(task(), signal)).rejects.toThrow('增强未完成')
+  expect(terminate).toHaveBeenCalledTimes(3)
+})
