@@ -33,7 +33,7 @@ function param() {
 
 const connect = <T>(node: T) => node
 
-test.each(['lead', 'pedal'] as const)(
+test.each(['lead', 'pedal', 'vocal'] as const)(
   '钢琴 %s 只保留高通后的短反射，声卡切换不改变中音区的强弱',
   (mode) => {
     function response(sampleRate: number) {
@@ -80,7 +80,7 @@ const oscillator = () => ({
   connect,
 })
 
-function instrument(tone: Tone) {
+function instrument(tone: Tone, realSamples = false) {
   const nodes: ReturnType<typeof oscillator>[] = []
   const gains: ReturnType<typeof param>[] = []
   const rates: ReturnType<typeof param>[] = []
@@ -122,7 +122,16 @@ function instrument(tone: Tone) {
       attack: param(),
       release: param(),
     }),
-    createBuffer: () => ({ getChannelData: () => new Float32Array(8) }),
+    createBuffer(channels: number, frames: number, sampleRate: number) {
+      if (!realSamples) return { getChannelData: () => new Float32Array(8) }
+      const pcm = Array.from({ length: channels }, () => new Float32Array(frames))
+      return {
+        numberOfChannels: channels,
+        sampleRate,
+        duration: frames / sampleRate,
+        getChannelData: (ch: number) => pcm[ch]!,
+      }
+    },
     createPeriodicWave: vi.fn(),
     createGain() {
       const gain = param()
@@ -458,6 +467,65 @@ const pianoCurve = {
 
 const instrumentalAhead = 0.013
 
+function repeatedGrand(next: number, gap: number) {
+  const { nodes, context, synth } = instrument('piano', true)
+  const curve = {
+    step: 0.01,
+    levels: Array(30).fill(1),
+    cents: Array(30).fill(0),
+    brightness: Array(30).fill(40),
+    backingDb: -31,
+    pianoDipDb: 0,
+  }
+  const score = compileScore(
+    [
+      [
+        [60, null, null, null, 62, null, null, null],
+        [80, 80],
+      ],
+    ],
+    120,
+    [
+      [0, 300, 60, 50],
+      [300 + gap, 600 + gap, next, 50],
+      [600 + gap, 900 + gap, next, 50],
+    ],
+    [curve, curve, curve],
+  )
+  synth.beginTake(score.demo, new DataView(new ArrayBuffer(22050 * 4 * 2)))
+  return { nodes, context, synth, score }
+}
+
+test('变速撤销预排的同键时，下一击仍对齐正在发声的琴弦', () => {
+  const reference = repeatedGrand(60, 0)
+  const track = reference.score.demo!
+  reference.synth.playDemo(track, 0, 0.03)
+  reference.synth.playDemo(track, 1, 0.38)
+  const shift = reference.nodes[1]!.start.mock.calls[0]![1]
+  expect(shift).toBeGreaterThan(0)
+  const { nodes, context, synth, score } = repeatedGrand(60, 0)
+  const player = createPlayback('demo', 0, 1, synth, vi.fn(), score)
+  context.currentTime = 0.18
+  player.setSpeed(0.75)
+  expect(nodes[0]!.start).toHaveBeenCalledExactlyOnceWith(0.03, 0)
+  expect(nodes[1]!.stop).toHaveBeenLastCalledWith(0.18)
+  expect(nodes[2]!.stop).toHaveBeenLastCalledWith(0.18)
+  expect(nodes[3]!.start).toHaveBeenCalledExactlyOnceWith(expect.closeTo(0.38), shift)
+  player.stop()
+})
+
+test('半速暂停能收掉跨过气隙、仍在制音的上一根弦', () => {
+  const { nodes, context, synth, score } = repeatedGrand(62, 100)
+  const player = createPlayback('demo', 0, 0.5, synth, vi.fn(), score)
+  context.currentTime = 1.35
+  const stop = nodes[0]!.stop
+  expect(stop.mock.calls.at(-1)![0]).toBeGreaterThan(context.currentTime + 0.045)
+  vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0](0)
+  player.pause()
+  expect(stop).toHaveBeenLastCalledWith(expect.closeTo(1.395))
+  player.stop()
+})
+
 test('同一乐句的连续触键只放缓琴槌，手弹与示范同拍，续播跳过字头', () => {
   const curve = { ...pianoCurve, brightness: Array(20).fill(40), backingDb: -26, pianoDipDb: 1 }
   const track = demoTrack(
@@ -492,6 +560,27 @@ test('同一乐句的连续触键只放缓琴槌，手弹与示范同拍，续�
   expect(rates[0]!.value).toBe(rates[1]!.value)
   expect(nodes[4]!.start).toHaveBeenCalledWith(4, expect.any(Number))
   expect(nodes[4]!.start.mock.calls[0]![1]).toBeGreaterThan(0)
+})
+
+test('同谱同伴奏重播复用触键计划，换谱或换伴奏时重新测量', () => {
+  const track = demoTrack(
+    [[0, 200, 60, 65]],
+    [{ ...pianoCurve, brightness: Array(20).fill(35), backingDb: -26 }],
+  )
+  const samples = new DataView(new ArrayBuffer(22050 * 4))
+  const { synth } = instrument('piano')
+  const read = vi.spyOn(samples, 'getInt16')
+  synth.beginTake(track, samples)
+  expect(read).toHaveBeenCalled()
+  read.mockClear()
+  synth.beginTake(track, samples)
+  expect(read).not.toHaveBeenCalled()
+  synth.beginTake([...track], samples)
+  expect(read).toHaveBeenCalled()
+  const next = new DataView(samples.buffer.slice(0))
+  const readOther = vi.spyOn(next, 'getInt16')
+  synth.beginTake(track, next)
+  expect(readOther).toHaveBeenCalled()
 })
 
 test('有伴奏的连奏续播时只接回音身，同一时刻换成安静伴奏后重新判断', () => {
@@ -1644,7 +1733,7 @@ test('有伴奏的钢琴轻重随录音分段调整，示范和手弹共用限�
     } else expect(shelves).toHaveLength(0)
     return demo
   }
-  // 立式钢琴保留三档原始泛音，不再叠加原音源的高频搁架。
+  // 主奏钢琴保留三档原始泛音，不再叠加原音源的高频搁架。
   // 两种录音各自比较轻重，避免用不同采样的包络增益推断实际声压。
   const quiet = gain(-53, 60)
   expect(gain(-30, 60)).toBeGreaterThan(quiet)

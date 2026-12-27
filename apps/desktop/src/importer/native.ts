@@ -3,6 +3,7 @@ import { readExpression } from '../library/expression'
 import { readPhrasing, type Phrasing } from '../library/phrasing'
 import { maxAudioBytes, maxAudioSeconds } from '../transcribe/audio'
 import { recoverPcm } from '../transcribe/residual'
+import { readBacking } from '../band/recordingPcm'
 import { analysisVersion } from '../transcribe/version'
 import type { Definition } from './definition'
 import { pianoLevels, pianoStrokes } from './pianoLevels'
@@ -42,12 +43,38 @@ export function canEnhance(data: Definition): data is VocalDraft {
   return automatic(data) && !data.sheet.nativeVersion && !data.sheet.performanceVersion
 }
 
+// 第二版已经有实测力度。只核对连唱中两侧都大跳、三颗音都保留自动测量值的高音。
+function isolatedPeak(notes: Phrasing, i: number, curves: unknown[]) {
+  if (i < 2 || i + 2 >= notes.length) return false
+  const [start, end, key] = notes[i]!
+  const left = notes[i - 1]!
+  const right = notes[i + 1]!
+  if (
+    end - start < 165 ||
+    start - left[1] > 70 ||
+    right[0] - end > 70 ||
+    key - Math.max(left[2], right[2]) < 7
+  )
+    return false
+  for (let j = i - 1; j <= i + 1; j++) {
+    const [from, to] = notes[j]!
+    const curve = readExpression(curves[j], to - from)
+    if (!curve?.brightness?.length || curve.backingDb == null || curve.pianoBalanceDb == null)
+      return false
+  }
+  return true
+}
+
 export function canReviewPerformance(data: Definition): data is VocalDraft {
   if (!automatic(data)) return false
   if (!data.sheet.nativeVersion) return !data.sheet.performanceVersion
-  return (
-    !!enhancedKey(data) && (!data.sheet.performanceVersion || data.sheet.performanceVersion === 1)
-  )
+  if (!enhancedKey(data)) return false
+  const { performanceVersion, phrasing, expression } = data.sheet
+  if (performanceVersion === 2) {
+    const notes = readPhrasing(phrasing, maxAudioSeconds)
+    return !!notes?.some((_, i) => isolatedPeak(notes, i, expression as unknown[]))
+  }
+  return !performanceVersion || performanceVersion === 1
 }
 
 async function identify(data: Definition, original: Blob, signal: AbortSignal, web = false) {
@@ -92,6 +119,13 @@ export async function enhanceHere(
 ) {
   const { originalScore, pcm } = await prepare(data, original, backing, signal, true)
   const { sheet } = originalScore.data
+  if (sheet.performanceVersion === 2) {
+    const changes = await runEnhancement(
+      { notes: originalScore.notes, pcm, mode: 'layers' },
+      signal,
+    )
+    return applyChanges(originalScore, changes, signal, 'peaks')
+  }
   // 只在网页自动复核时恢复被合并的字头。原谱、文件任务和它们的摘要保持不变。
   const { notes, curves } = splitVowels(
     pcm,
@@ -103,7 +137,7 @@ export async function enhanceHere(
   const { nativeVersion, performanceVersion } = sheet
   const mode = performanceVersion === 1 ? 'layers' : nativeVersion ? 'timing' : 'performance'
   const changes = await runEnhancement({ notes, pcm, mode }, signal)
-  return applyChanges({ ...originalScore, notes }, changes, signal, voice, curves)
+  return applyChanges({ ...originalScore, notes }, changes, signal, { voice, backing }, curves)
 }
 
 // v1 固定 22.05 kHz 单声道小端 PCM。文件只携带人声残差和音符，不包含原文件名、歌词或伴奏。
@@ -208,13 +242,27 @@ async function applyChanges(
   { data, source, score, notes }: Awaited<ReturnType<typeof identify>>,
   rows: unknown,
   signal: AbortSignal,
-  voice?: Stroke[],
+  performance?: { voice: Stroke[]; backing: Blob } | 'peaks',
   curves = data.sheet.expression as unknown[],
 ) {
   signal.throwIfAborted()
-  const timed = !!voice && Array.isArray(rows) && rows[0]?.length === 4
-  const layers = data.sheet.performanceVersion === 1
+  const timed = !!performance && Array.isArray(rows) && rows[0]?.length === 4
+  const layers = data.sheet.performanceVersion === 1 || performance === 'peaks'
   const phrasing = readChanges(rows, notes, timed, layers)
+  if (performance === 'peaks') {
+    for (const [i, original] of notes.entries()) {
+      const key = phrasing[i]![2]
+      const drop = original[2] - key
+      if (!drop) continue
+      if (
+        !isolatedPeak(notes, i, curves) ||
+        (drop !== 12 && (drop < 3 || drop > 5)) ||
+        Math.max(Math.abs(notes[i - 1]![2] - key), Math.abs(notes[i + 1]![2] - key)) > 4
+      ) {
+        phrasing[i] = original
+      }
+    }
+  }
   let pitchChanges = 0,
     touchChanges = notes.length - (data.sheet.phrasing as Phrasing).length
   const aligned = phrasing.map(([start, stop, key, touch], i) => {
@@ -246,27 +294,35 @@ async function applyChanges(
       cents: extend(curve.cents.map((c) => Math.max(-350, Math.min(350, c - offset)))),
     }
   })
-  const expression =
-    // 已按实际琴声平衡过的旧自动谱不重复叠加力度补偿。
-    timed && voice && !layers
-      ? applyDynamics(
-          phrasing,
-          aligned,
-          voice,
-          await pianoStrokes(phrasing, aligned, notes, signal),
-        )
-      : aligned
+  let expression = aligned
+  const identity: unknown[] = [source, score, phrasing]
+  // 只校准这次新生成的自动谱。已有实测补偿的旧曲和文件任务保持原样。
+  if (timed && performance && !layers) {
+    const { voice, backing } = performance
+    const samples = await readBacking(backing)
+    const hear = async (curves: unknown[]) => {
+      signal.throwIfAborted()
+      return pianoStrokes(phrasing, curves, notes, signal, samples)
+    }
+    expression = applyDynamics(phrasing, aligned, voice, await hear(aligned))
+    if (samples) {
+      expression = applyDynamics(phrasing, expression, voice, await hear(expression), true)
+      // 主动重新识别时，落键可能相同但实测校准已变化。保留旧谱和
+      // 文件任务的标识；同一版本的重复识别仍指向同一份结果。
+      identity.push('piano-strokes-v2')
+    }
+  }
   signal.throwIfAborted()
   const sections =
     pitchChanges || touchChanges ? reviewedSections(data.sheet, phrasing) : data.sheet.sections
-  const nativeKey = await fileKey(new Blob([JSON.stringify([source, score, phrasing])]), signal)
+  const nativeKey = await fileKey(new Blob([JSON.stringify(identity)]), signal)
   return {
     data: {
       ...data,
       sheet: {
         ...data.sheet,
         nativeVersion: 1,
-        ...(timed && { performanceVersion: 2 }),
+        ...(timed && { performanceVersion: 3 }),
         nativeKey,
         phrasing,
         expression,

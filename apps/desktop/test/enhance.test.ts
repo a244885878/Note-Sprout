@@ -132,6 +132,97 @@ test('叠唱抢先跳到和声时，须有两遍相同上下文与本次基音�
   expect(analyze(engine, opposed)[12]![0]).toBe(67)
 })
 
+// 三次参照加一次叠唱，七个合成元音互不重叠。调节最后一个中间音
+// 的奇次分音和上声部，区分低音较轻、二次谐波偏强和真高音。
+function repeatedPeak(
+  mode: 'octave' | 'upper' | 'unison' | 'third' | 'evenOnly' | 'brief',
+  opposed = false,
+  pulseCenter?: number,
+) {
+  const notes: EnhancementTask['notes'] = []
+  const pcm = new ArrayBuffer((opposed ? 22 : 17) * rate * 2)
+  const samples = new Int16Array(pcm)
+  const isThird = mode === 'third'
+  for (let take = 0; take < (opposed ? 5 : 4); take++) {
+    for (let j = 0; j < 7; j++) {
+      const center = take === 3 && j === 3
+      const key = 54 + (j % 2 === 0 ? (isThird ? -3 : 3) : 0) + (take === 4 && j === 3 ? 12 : 0)
+      const start = take * 5000 + j * 244
+      const end = start + 228
+      notes.push([start, end, key + (center ? (isThird ? 4 : 12) : 0), 70])
+      for (let i = Math.ceil((start * rate) / 1000); i < (end * rate) / 1000; i++) {
+        const phase = (2 * Math.PI * 440 * 2 ** ((key - 69) / 12) * i) / rate
+        function voice(p: number) {
+          return Math.sin(p) + 0.5 * Math.sin(2 * p) + 0.36 * Math.sin(3 * p)
+        }
+        let sample = voice(phase)
+        if (center) {
+          if (isThird) {
+            sample += Math.sin(2 * phase) + 0.84 * voice(phase * 2 ** (4 / 12))
+          } else {
+            const elapsed = (i * 1000) / rate - start
+            const brief =
+              mode === 'brief' &&
+              (pulseCenter === undefined ? elapsed < 24 : Math.abs(elapsed - pulseCenter) < 27.5)
+            const low = mode === 'octave' || mode === 'unison' || brief
+            const high = mode === 'upper' || mode === 'unison'
+            sample =
+              (low ? 0.8 * voice(phase) : 0) + (high ? voice(2 * phase) : Math.sin(2 * phase))
+          }
+        }
+        samples[i] = Math.round(5500 * sample)
+      }
+    }
+  }
+  return { pcm, notes, mode: 'layers' as const }
+}
+
+test('孤立的高八度只有在多遍同句和连续奇次分音都支持低音时才修正', () => {
+  const input = repeatedPeak('octave')
+  const [start, end] = input.notes[24]!
+  expect(analyze(engine, input)[24]).toEqual([54, 70, end, start])
+  for (const mode of ['upper', 'unison', 'evenOnly', 'brief'] as const)
+    expect(analyze(engine, repeatedPeak(mode))[24]![0]).toBe(66)
+  // 参照不足、跨句或其他一遍有可信的原键，均保留当前唱法。
+  input.notes[1]![2]++
+  expect(analyze(engine, input)[24]![0]).toBe(66)
+  const pause = repeatedPeak('octave')
+  pause.notes[23]![1] -= 88
+  expect(analyze(engine, pause)[24]![0]).toBe(66)
+  const contrary = repeatedPeak('octave', true)
+  expect(analyze(engine, contrary)[24]![0]).toBe(66)
+})
+
+test('短低声部只穿过一个高音时，改变和声落点不会把整颗音降八度', () => {
+  for (const center of [52, 99, 114, 128, 173]) {
+    const signal = repeatedPeak('brief', false, center)
+    expect(analyze(engine, signal)[24]![0], String(center)).toBe(66)
+  }
+})
+
+test('重复的短伴奏型不算长句，跳过一个经过音之后不能再用同一颗音佐证更远的匹配', () => {
+  const short = repeatedPeak('octave')
+  short.notes[0]![2]++
+  short.notes[6]![2]++
+  expect(analyze(engine, short)[24]![0]).toBe(66)
+  const extra = repeatedPeak('octave')
+  const { notes } = extra
+  notes[0]![2]++
+  notes[5]![2] = 57
+  notes[5]![1] -= 66
+  notes[6]![0] -= 66
+  notes[6]![2] = 54
+  notes[27]![2] = 54
+  expect(analyze(engine, extra)[24]![0]).toBe(66)
+})
+
+test('多次重复的孤立高音可识别基音略强但泛音更清晰的下声部', () => {
+  const input = repeatedPeak('third')
+  expect(analyze(engine, input)[24]![0]).toBe(54)
+  input.notes[1]![2]++
+  expect(analyze(engine, input)[24]![0]).toBe(58)
+})
+
 test('连续掉八度须整组有证据，两边跨气口或能听到真正低声部时保持原键', () => {
   const keys = [60, 61, 63, 64, 65, 64]
   for (const lower of [0, 0.8]) {

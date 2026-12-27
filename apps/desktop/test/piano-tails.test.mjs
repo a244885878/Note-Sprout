@@ -32,7 +32,9 @@ test('主奏钢琴保留三档琴槌亮度，音身一致且中音区轻击仍�
   const layers = JSON.parse(bank.toString('utf8', 6, end))
   const levels = ['gentle', 'normal', 'firm'].map((layer) => {
     const bright = []
-    expect(layers[layer]).toHaveLength(11)
+    expect(layers[layer].map(([key]) => key)).toEqual(
+      Array.from({ length: 11 }, (_, i) => 41 + 4 * i),
+    )
     for (const [key, , offset, frames] of layers[layer]) {
       const sample = (i) => bank.readInt16LE(end + offset + i * 2) / 32768
       const mid = Float64Array.from(
@@ -49,6 +51,34 @@ test('主奏钢琴保留三档琴槌亮度，音身一致且中音区轻击仍�
   })
   expect(levels[1] - levels[0]).toBeGreaterThan(2)
   expect(levels[2]).toBeGreaterThan(levels[1])
+})
+
+test('主奏采样包含完整的落槌和双声道长按循环，循环的有效音高回到原键', () => {
+  const bank = readFileSync(new URL('../src/assets/Grand.bin', import.meta.url))
+  const end = 6 + Number(bank.toString('utf8', 0, 6))
+  const layers = JSON.parse(bank.toString('utf8', 6, end))
+  for (const rows of Object.values(layers)) {
+    for (const [key, hz, offset, frames, loop, tuning, channels] of rows) {
+      const length = (frames - loop) / 24000
+      expect(length).toBeGreaterThan(0.24)
+      expect(loop / 24000).toBeGreaterThan(0.76)
+      expect(channels).toBe(2)
+      const [at, cents] = tuning.at(-1)
+      expect(at).toBeCloseTo(loop / 24000, 3)
+      const loopHz = Math.round(hz * length) / length
+      expect(1200 * Math.log2(loopHz / hz) + cents).toBeCloseTo(0, 1)
+      for (let channel = 0; channel < channels; channel++) {
+        const sample = (i) => bank.readInt16LE(end + offset + (channel * frames + i) * 2) / 32768
+        expect(Math.abs(sample(0))).toBeLessThan(0.001)
+        // 对比接缝与循环区内的自然斜率，两个声道应各自衔接。
+        let step = 0
+        for (let i = loop + 1; i < frames; i++) {
+          step = Math.max(step, Math.abs(sample(i) - sample(i - 1)))
+        }
+        expect(Math.abs(sample(loop) - sample(frames - 1)), 'MIDI ' + key).toBeLessThan(step * 1.2)
+      }
+    }
+  }
 })
 
 test('高音钢琴采样在踏板保留的尾段没有二次强起音', () => {

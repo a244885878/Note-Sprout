@@ -8,8 +8,16 @@ async function renderPiano(
   notes: Phrasing,
   expression: unknown,
   signal: AbortSignal,
-  measure: (first: number, last: number, from: number, a: Float32Array, b: Float32Array) => void,
+  measure: (
+    first: number,
+    last: number,
+    from: number,
+    a: Float32Array,
+    b: Float32Array,
+    maskDb: (index: number) => number,
+  ) => void,
   anchors?: Phrasing,
+  backing?: DataView,
 ) {
   const track = demoTrack(notes, expression)
   const grand = usesGrand(track)
@@ -30,19 +38,27 @@ async function renderPiano(
     }
     const context = new OfflineAudioContext(2, Math.ceil((until - from) * rate), rate)
     const player = createPlayer('piano', context)
+    // 只播放琴声，同时用与示范相同的伴奏窗口安排触键。为预滚和
+    // 分块两端的乐句留出邻音，避免每十秒从头扫描整首伴奏。
+    let begin = first,
+      stop = last
+    while (begin > 0 && track[begin - 1]!.start + track[begin - 1]!.seconds > from) begin--
+    while (stop < track.length && track[stop]!.start < until) stop++
+    const masked =
+      grand && backing
+        ? player.beginTake(track.slice(Math.max(0, begin - 3), stop + 3), backing)
+        : undefined
     player.volume.value = 0.65
     player.setRecording(true, 0.65, grand)
-    for (let i = 0; i < track.length; i++) {
+    for (let i = begin; i < stop; i++) {
       const note = track[i]!
-      if (note.start >= until) break
-      if (note.start + note.seconds <= from) continue
       player.playDemo(track, i, Math.max(0, note.start - from), Math.max(0, from - note.start))
     }
     const buffer = await context.startRendering()
     signal.throwIfAborted()
     const a = buffer.getChannelData(0),
       b = buffer.getChannelData(1)
-    measure(first, last, from, a, b)
+    measure(first, last, from, a, b, (index) => masked?.(track[index]!.start) ?? 0)
     first = last
   }
 }
@@ -71,16 +87,18 @@ export async function pianoStrokes(
   expression: unknown,
   anchors: Phrasing,
   signal: AbortSignal,
+  backing?: DataView,
 ) {
   const strokes: Stroke[] = []
   await renderPiano(
     notes,
     expression,
     signal,
-    (first, last, from, a, b) => {
+    (first, last, from, a, b, maskDb) => {
       const power = measurePower(a.length, (i) => (a[i]! + b[i]!) / 2, Math.round(from * 1000))
       for (let i = first; i < last; i++) {
         const sample = stroke(power, anchors, i)
+        sample.attack -= maskDb(i)
         if (i === last - 1) delete sample.dip
         strokes.push(sample)
       }
@@ -88,6 +106,7 @@ export async function pianoStrokes(
       if (first > 0) strokes[first - 1]!.dip = stroke(power, anchors, first - 1).dip
     },
     anchors,
+    backing,
   )
   return strokes
 }

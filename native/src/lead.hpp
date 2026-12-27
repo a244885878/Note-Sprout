@@ -9,19 +9,37 @@ namespace notesprout::lead {
 
 // 复听疑似被和声抢走的字。两边的旋律及起音相对位置都要重复，
 // 允许另一遍多唱一个经过音。只使用当前录音，不推断未唱出的音。
-inline bool sameLine(const std::vector<Note>& notes, int i, int j) {
+inline bool sameLine(const std::vector<Note>& notes, int i, int j, bool extend) {
+    const int size = static_cast<int>(notes.size());
     const auto at = [&](int p, int q) {
         return std::abs((notes[p].start - notes[i].start) - (notes[q].start - notes[j].start));
     };
+    bool enough = !extend;
     for (const int d : {-1, 1}) {
         if (notes[i + d].key != notes[j + d].key || at(i + d, j + d) > 160) return false;
         const auto match = [&](int k) {
-            return k >= 0 && k < static_cast<int>(notes.size()) &&
-                   notes[i + 2 * d].key == notes[k].key && at(i + 2 * d, k) <= 185;
+            return k >= 0 && k < size && notes[i + 2 * d].key == notes[k].key &&
+                   at(i + 2 * d, k) <= 185;
         };
-        if (!match(j + 2 * d) && !match(j + 3 * d)) return false;
+        const int second = match(j + 2 * d) ? 2 : 3;
+        if (second == 3 && !match(j + 3 * d)) return false;
+        // 短伴奏型可能反复出现。孤立高音还要在四个近邻之外对上另一个音，
+        // 跳过经过音后，已用过的参照不能在下一次匹配重复计数。
+        if (enough) continue;
+        for (int k = 3; k <= 4 && !enough; ++k) {
+            const int p = i + k * d;
+            if (p < 0 || p >= size || std::abs(notes[p].start - notes[i].start) > 1600) break;
+            for (int r = second + 1; r <= 5; ++r) {
+                const int q = j + r * d;
+                if (q < 0 || q >= size) break;
+                if (notes[p].key == notes[q].key && at(p, q) <= 90) {
+                    enough = true;
+                    break;
+                }
+            }
+        }
     }
-    return true;
+    return enough;
 }
 
 // 用相同的窗长扫描两个候选音的基音和上方两条谐波。滑过的中间音、
@@ -53,13 +71,16 @@ inline Peak estimate(const std::vector<double>& signal, int rate, int key) {
 }
 
 inline bool present(const std::vector<float>& voice, int rate, const Note& note,
-                    int key, bool competing, bool oneShortTake = false) {
+                    int key, bool competing, int references = 0) {
     const int width = rate * 80 / 1000;
     const int count = std::clamp((note.end - note.start - 80) / 25 + 1, 4, 11);
     std::vector<double> window(width), signal(width);
     for (int i = 0; i < width; ++i)
         window[i] = (1 - std::cos(6.283185307179586 * i / (width - 1))) * (2. / (width - 1));
     int supported = 0, opposed = 0;
+    // 只有三次以上独立参照、两侧都大跳时，才允许从高声部回看主线。
+    const bool lower = competing && key == note.key - 12;
+    int oddFrames = 0, longest = 0, onsetFrames = 0;
     for (int t = 0; t < count; ++t) {
         const double time = note.start + (note.end - note.start - 80.) * t / (count - 1);
         const int start = static_cast<int>(std::round(time * rate / 1000));
@@ -72,16 +93,40 @@ inline bool present(const std::vector<float>& voice, int rate, const Note& note,
         }
         const auto p = estimate(signal, rate, key);
         const auto original = competing ? estimate(signal, rate, note.key) : Peak{};
+        if (lower) {
+            // 低声部的二次泛音会与高声部基音重合。除了基音，还要求
+            // 连续多窗中能听到低声部独有的三次泛音。高音自身有明显
+            // 谐波时按真实的两个声部保留，不把一次短滑音当成整颗低音。
+            const bool odd = p.base > std::max(.00006, .1 * original.base) &&
+                             p.third > std::max(.00001, .025 * original.base) &&
+                             (p.base + p.third) * width > .035 * energy &&
+                             p.second > .15 * p.base;
+            oddFrames = odd ? oddFrames + 1 : 0;
+            longest = std::max(longest, oddFrames);
+            // 两个相邻的 80 ms 窗会听到同一段短和声。只有这两个窗
+            // 从字头就支持低音、高音基频又不占主导时，才算低音起声。
+            // 窗权重之和为 2，匹配正弦的均方值约为 base / 2。
+            if (t == onsetFrames && odd && original.base * width < energy)
+                ++onsetFrames;
+            if (original.second + original.third > .12 * original.base) ++opposed;
+            continue;
+        }
         const bool higher = key == note.key + 12;
         // 只有一处短句参照时更保守。低八度的奇次分音达到上声部功率的
         // 2% 就视为两人同唱，避免把较弱、但实际存在的低音整体抬高。
-        const double bassLimit = oneShortTake ? .02 : .055;
+        const double bassLimit = references == 1 ? .02 : .055;
+        // 多遍复唱都指向同一低声部时，基音可以只略强，但合计功率须更突出。
+        const bool supportedBelow = references >= 3 && key < note.key &&
+                                    p.strength() > 2 * original.strength();
         const bool hasBass = higher && original.base + original.third > bassLimit * p.strength();
-        if (!hasBass && p.base > .00006 && p.base > 1.65 * original.base &&
+        if (!hasBass && p.base > .00006 && p.base > (supportedBelow ? 1.2 : 1.65) * original.base &&
             p.second + p.third > .04 * p.base && p.strength() * width > .16 * energy &&
             p.strength() > (higher ? 1.1 : 1.85) * original.strength()) ++supported;
         if (hasBass || original.strength() > 1.5 * p.strength()) ++opposed;
     }
+    if (lower)
+        return references >= 3 && (longest >= 3 || onsetFrames >= 2) &&
+               longest >= count * .33 && opposed <= count * .15;
     return supported >= count * .61 && opposed <= count * .15;
 }
 
@@ -161,7 +206,7 @@ inline bool dropped(const std::vector<float>& voice, int rate, const std::vector
     if (!repeats || (oneShortTake && !extended)) return false;
     for (int k = 0; k < count; ++k) {
         const auto& n = notes[i + k];
-        if (!present(voice, rate, n, n.key + 12, true, oneShortTake)) return false;
+        if (!present(voice, rate, n, n.key + 12, true, oneShortTake ? 1 : 0)) return false;
     }
     return true;
 }
@@ -191,15 +236,18 @@ inline void review(const std::vector<float>& voice, int rate, const std::vector<
         };
         if (notes[i].key != n.key || duration < 165 || n.start - left.end > 130 ||
             right.start - n.end > 130 || jump(n.key) < 5) continue;
+        const bool peak = n.key - std::max(left.key, right.key) >= 7 &&
+                          n.start - left.end <= 70 && right.start - n.end <= 70;
         int candidate = 0, votes = 0, last = -4000;
         for (int j = 2; j + 2 < size; ++j) {
             const auto& ref = input[j];
             const int difference = std::abs(ref.key - n.key);
+            const bool octave = peak && ref.key == n.key - 12;
             if (std::abs(ref.start - n.start) < 4000 || ref.end - ref.start < 130 ||
                 std::abs((ref.end - ref.start) - duration) > std::max(120, duration / 2) ||
-                (difference && (difference < 3 || difference > 5 || jump(ref.key) > 4 ||
+                (difference && (difference < 3 || (difference > 5 && !octave) || jump(ref.key) > 4 ||
                                 jump(ref.key) + 2 > jump(n.key))) ||
-                !sameLine(input, i, j)) continue;
+                !sameLine(input, i, j, peak && difference)) continue;
             // 若另一次也有可信的原键，或参考唱法不一致，保留当前唱法。
             if (observed[j] == -1) observed[j] = present(voice, rate, ref, ref.key, false);
             if (!observed[j]) continue;
@@ -213,7 +261,8 @@ inline void review(const std::vector<float>& voice, int rate, const std::vector<
                 ++votes;
             }
         }
-        if (votes >= 2 && present(voice, rate, n, candidate, true)) notes[i].key = candidate;
+        if (votes >= 2 && present(voice, rate, n, candidate, true, peak ? votes : 0))
+            notes[i].key = candidate;
     }
 }
 }  // namespace notesprout::lead

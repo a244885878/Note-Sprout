@@ -65,7 +65,8 @@ test('导入持续收到采样时超过十五秒仍能复核，等待手弹的�
   expect(request.mock.calls[0]![1].signal!.aborted).toBe(false)
   await chunk(0.75, 1)
   expect(await loading).toBe(true)
-  expect(progress).toHaveBeenCalledWith(4_515_977, 6_021_303)
+  const bytes = samples().length
+  expect(progress).toHaveBeenCalledWith(Math.floor(bytes * 0.75), bytes)
   expect(request).toHaveBeenCalledTimes(1)
   expect(vi.getTimerCount()).toBe(0)
 })

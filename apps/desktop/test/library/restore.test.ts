@@ -130,6 +130,75 @@ test('已有乐句的自动谱只核对声部，不重复改时值与力度，�
   expect(recover).not.toHaveBeenCalled()
 })
 
+function stacked(changes: Record<string, unknown> = {}) {
+  const phrasing = [54, 57, 53, 65, 53, 57, 55].map((key, i) => [i * 200, i * 200 + 200, key, 72])
+  const curve = {
+    step: 0.01,
+    cents: Array(20).fill(0),
+    levels: Array(20).fill(1),
+    brightness: Array(20).fill(45),
+    backingDb: -23,
+    pianoBalanceDb: -0.84,
+  }
+  return automatic({
+    nativeVersion: 1,
+    nativeKey: 'd'.repeat(64),
+    performanceVersion: 2,
+    phrasing,
+    expression: phrasing.map(() => curve),
+    ...changes,
+  })
+}
+
+test('第二版录音谱只在首次选用时核对孤立高音，其余按键、时值和实测力度保持不变', async () => {
+  const old = stacked()
+  const before = structuredClone(old)
+  const { song } = saved(old)
+  expect(needsVoiceReview(song)).toBe(true)
+  expect(originalFile).not.toHaveBeenCalled()
+  const rows = old.sheet.phrasing.map(([s, e, k, v], i) => [
+    i === 3 ? 53 : i === 1 ? k! + 12 : k,
+    v,
+    e,
+    s,
+  ])
+  vi.mocked(recoverPcm).mockResolvedValueOnce(new ArrayBuffer(2 * 44100))
+  vi.mocked(runEnhancement).mockResolvedValueOnce(rows)
+  const result = await restoreScore(song, backing, signal)
+  expect(runEnhancement).toHaveBeenCalledWith(
+    expect.objectContaining({ mode: 'layers', notes: before.sheet.phrasing }),
+    signal,
+  )
+  expect(result?.fallback).toBeUndefined()
+  expect(result?.solo.phrasing).toEqual(
+    before.sheet.phrasing.map((n, i) => (i === 3 ? [600, 800, 53, 72] : n)),
+  )
+  expect(result?.solo.demo?.[3]?.expression?.pianoBalanceDb).toBe(-0.84)
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(originalFile).toHaveBeenCalledTimes(1)
+  expect(old).toEqual(before)
+  expect(song.solo.phrasing).toEqual(before.sheet.phrasing)
+  expect(recover).not.toHaveBeenCalled()
+})
+
+test('孤立高音缺少来源、手改表情、跨休止或已更新时不复核，缺少录音时继续保留原谱', async () => {
+  const untouched = stacked().sheet.phrasing
+  for (const data of [
+    stacked({ nativeKey: undefined }),
+    stacked({ title: '手工校正' }),
+    stacked({ performanceVersion: 3 }),
+    stacked({ expression: untouched.map(() => null) }),
+    stacked({ phrasing: untouched.map((row, i) => (i === 2 ? [400, 517, 53, 72] : row)) }),
+  ]) {
+    expect(needsVoiceReview(saved(data).song)).toBe(false)
+  }
+  vi.mocked(originalFile).mockResolvedValueOnce(undefined)
+  const { song } = saved(stacked())
+  expect(await restoreScore(song, backing, signal)).toBeUndefined()
+  expect(runEnhancement).not.toHaveBeenCalled()
+  expect(song.solo.phrasing).toEqual(untouched)
+})
+
 test('新导入回退谱、手工谱、已处理或缺少来源的旧谱、器乐和指弹不再复核', async () => {
   for (const song of [
     buildSong(automatic(), 'fresh'),

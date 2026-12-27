@@ -36,7 +36,7 @@ export function analyze(module: WebAssembly.Module, { pcm, notes, levels, mode }
   // native/src/wasm.cpp 中 Note 按五个 32 位整数排列。扩容后需重新读取内存视图。
   const rows = () => new Int32Array(core.memory.buffer, core.rows(), notes.length * 5)
   const fields = rows()
-  // 未渲染时用 -100 dB 跳过旧版力度校正。网页在新时值上只校准一次。
+  // 未渲染时用 -100 dB 跳过旧版力度校正。网页按新时值和实际伴奏另行测量。
   notes.forEach((note, i) => fields.set([...note, levels?.[i] ?? -10000], i * 5))
   const reviewed = { performance: 0, timing: 1, layers: 2 }
   if ((mode ? core.perform(reviewed[mode]) : core.analyze()) !== 1) throw new Error()

@@ -1,5 +1,6 @@
 import type { DemoEvent } from '../library/phrasing'
 import type { Expression } from '../library/expression'
+import type { articulation, phraseTouch } from './articulation'
 
 // 录音的疏密只作缓和补偿。伴奏变响时托住轻声的音身，保留槌击的明暗差。
 // 分析与实际演奏共用同一组数值，原伴奏增益保持不变。
@@ -105,6 +106,7 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
     // 只有交界和前一字尾都没有收声，才让前一根弦托住下一次槌击。
     repeatCarry: nextStrike && !nextStrike.release && dip !== undefined ? Math.max(0, 1 - dip) : 0,
     recordedNext,
+    interval,
     gap,
     overlap,
     leap,
@@ -212,35 +214,129 @@ export function pianoContour(
   curve: Expression,
   join: ReturnType<typeof pianoJoin>,
   ending?: ReturnType<typeof pianoEnding>,
+  gesture?: Pick<ReturnType<typeof articulation>, 'motion' | 'pedal'> & {
+    lift?: number
+    phrase?: ReturnType<typeof phraseTouch>
+  },
+  resumed = false,
+  decay?: { early: number; fall: number },
 ) {
-  const contour = vowelContour(curve, join, ending)
-  const drop = curve.pianoDampDb
+  const pedal = gesture?.pedal ?? 0
+  let motion = gesture?.motion
+  let contour = vowelContour(curve, join, ending, gesture?.lift)
+  // 将同键接续的部分力道留到音身，按实录本身的衰减校正。
+  // 中途续播不重放槌音，余振与抬指仍沿用本键的时间轴。
+  const line = gesture?.phrase
+  if (line?.room && join.seconds > 0.11) {
+    const { room, flow, opening } = line
+    const { early = 0, fall = 0 } = decay ?? {}
+    // 前一字确实收声时，琴槌随下一字重新落下。连续的元音不触发。
+    const force = Math.min(1, Math.max(0, ((curve.levels[0] ?? 0) - 0.68) / 0.52))
+    const restart = line.restart * (2.25 + 1.58 * force) * (1 - 0.38 * line.short)
+    const shape = [
+      { time: 0.01, db: -0.78 * flow - 1.13 * room - opening + restart },
+      ...(restart
+        ? [{ time: 0.019, db: 0.82 * restart - 0.64 * flow - 0.72 * room - opening }]
+        : []),
+      { time: 0.035, db: -0.45 * flow - 0.16 * room - 0.92 * opening + 0.64 * restart },
+      {
+        time: 0.077,
+        db: 0.47 * flow + 0.14 * room - 0.09 * opening - 0.08 * early - 0.3 * line.restart,
+      },
+      { time: 0.14, db: 0.34 * room + 0.32 * opening + 0.8 * early },
+      { time: 0.3, db: 0.66 * room + fall },
+      { time: 0.55, db: 0.66 * room + 0.7 * fall },
+      { time: 0.92, db: 0.66 * room },
+    ]
+    const release = join.repeatRelease
+    if (line.stop && release && join.seconds < 0.34) {
+      const unit = (x: number) => Math.min(1, Math.max(0, x))
+      // 短音里的元音有时只占前半截。把力道放回这几十毫秒，
+      // 避免中间的轻字从头到尾都被前一键盖住。
+      const voiced = join.seconds - release.duration
+      const short = unit((0.34 - join.seconds) / 0.114) * unit((0.11 - voiced) / 0.033)
+      const quiet = unit((0.3 - join.seconds) / 0.14) * unit((release.duration - 0.065) / 0.046)
+      const amount = line.stop * Math.max(short, 0.63 * quiet)
+      if (amount) {
+        const pulse =
+          line.stop *
+          line.light *
+          force *
+          unit((0.123 - voiced) / 0.044) *
+          unit(1 - (curve.pianoBalanceDb ?? 0) / 2.5)
+        const peak = Math.max(0.048, Math.min(0.098, voiced - 0.028)) - 0.013 * pulse
+        const rise = 4.42 * pulse + 4.2 * amount * (0.53 + 0.47 * (join.restrike?.softer ?? 0))
+        const finger = [
+          { time: 0.006, db: (0.45 + 0.16 * pulse) * rise },
+          { time: peak, db: rise },
+          { time: peak + 0.022, db: (0.61 + 0.11 * pulse) * rise },
+          {
+            time: Math.min(peak + 0.083 - 0.021 * pulse, join.seconds - 0.012),
+            db: -9.2 * amount - 4 * pulse,
+          },
+        ]
+        motion = motion?.length ? addContour(motion, finger) : finger
+      }
+    }
+    if (line.yieldToNext) {
+      const close = join.seconds
+      const low = 4.91 * line.yieldToNext
+      const taper = [
+        { time: 0.52 * close, db: 0 },
+        { time: close - 0.012, db: -0.87 * low },
+        { time: close, db: -low },
+      ]
+      motion = motion?.length ? addContour(motion, taper) : taper
+    }
+    motion = motion?.length ? addContour(motion, shape) : shape
+  }
+  if (resumed && motion?.length) {
+    const tail = motion.filter((point) => point.time > 0.1)
+    // 短元音可能已经在 100 ms 前收声。续播跳过槌头的加重，
+    // 但不能重新托起已抬指的弦。更早切入时从原收声位置渐落。
+    const db = Math.min(0, levelAt(motion, 0.1))
+    const release = db < 0 && line?.stop ? [{ time: 0.06, db: 0 }] : []
+    motion = tail.length ? [...release, { time: 0.1, db }, ...tail] : undefined
+  }
+  if (motion?.length) contour = contour ? addContour(contour, motion) : motion
+  // 原唱滑出或辅音已经收声时，不能因交界两边都很轻再反向放大余音。
+  const damp = curve.pianoDampDb ?? 0
+  const lifted = damp < 0 && ending && ending.gain < 1 ? (gesture?.lift ?? 0) : 0
+  const drop = damp * (1 - 0.7 * pedal) * (1 - 0.6 * lifted)
   if (!drop || !join.recordedNext || join.gap > 0.1 || join.seconds < 0.04) return contour
   // 实测余音和声学制音共用一条增益曲线，续播、换速时也只衰减一次。
   const end = Math.max(join.seconds * 0.76, join.seconds + Math.min(0.02, join.gap) - 0.02)
   const begin = Math.max(join.seconds * 0.36, end - 0.052)
-  const points = contour ?? [{ time: 0, db: 0 }]
-  function level(time: number) {
-    const i = points.findIndex((point) => point.time >= time)
-    if (i < 0) return points.at(-1)!.db
-    if (i === 0) return points[0]!.db
-    const a = points[i - 1]!,
-      b = points[i]!
-    return a.db + ((b.db - a.db) * (time - a.time)) / (b.time - a.time)
-  }
-  const times = new Set([begin, end, ...points.map((point) => point.time)])
+  return addContour(contour ?? [{ time: 0, db: 0 }], [
+    { time: begin, db: 0 },
+    { time: end, db: -drop },
+  ])
+}
+
+// 按原速时间合并两条分贝曲线，保留任意一侧的折点。抬键、变速和
+// 中途续播都沿用同一个增益节点，避免两段包络先后写入相互覆盖。
+type Contour = { time: number; db: number }[]
+function levelAt(points: Contour, time: number) {
+  const i = points.findIndex((point) => point.time >= time)
+  if (i < 0) return points.at(-1)!.db
+  if (i === 0) return points[0]!.db
+  const a = points[i - 1]!,
+    b = points[i]!
+  return a.db + ((b.db - a.db) * (time - a.time)) / (b.time - a.time)
+}
+
+export function addContour(left: Contour, right: Contour) {
+  const times = new Set([...left, ...right].map((point) => point.time))
   return [...times]
     .sort((a, b) => a - b)
-    .map((time) => ({
-      time,
-      db: level(time) - drop * Math.min(1, Math.max(0, (time - begin) / (end - begin))),
-    }))
+    .map((time) => ({ time, db: levelAt(left, time) + levelAt(right, time) }))
 }
 
 function vowelContour(
   curve: Expression,
   join: ReturnType<typeof pianoJoin>,
   ending?: ReturnType<typeof pianoEnding>,
+  released = 0,
 ) {
   const { seconds, recorded, gap, dip } = join
   const { levels, step } = curve
@@ -273,8 +369,8 @@ function vowelContour(
     ? 1 + 0.55 * clamp((join.repeatRelease.duration - 0.1) / 0.03, 0, 1)
     : 0.55
   const lift = join.repeatRelease
-    ? Math.min(recovery * support, Math.max(0, drop - 0.8))
-    : recovery * support
+    ? Math.min(recovery * support, Math.max(0, drop - 0.8)) * (1 - 0.72 * released)
+    : recovery * support * (1 - 0.7 * released)
   const supportDb = ending?.early
     ? lift * clamp(1 - (dip ?? 0) / 2, 0, 1)
     : dip === undefined

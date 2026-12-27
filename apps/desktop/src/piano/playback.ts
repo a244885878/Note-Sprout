@@ -1,4 +1,5 @@
 import { original } from './demo'
+import { maxRing, releaseTime } from './articulation'
 import { vocalExpression } from '../library/expression'
 import { slotsPerBar, type ScoreData } from '../library/score'
 import type { createBand } from '../band/transport'
@@ -16,7 +17,7 @@ type Audio = {
 }
 type Voice = { start: number; end: number; release: Release }
 // 示范钢琴会连住短辅音并保留制音尾声，在此期间暂停、切曲仍能关掉声源。
-const demoTail = 0.68
+const demoTail = maxRing + releaseTime(1)
 type Snapshot = ReturnType<typeof position>
 
 // 用原速下经过的秒数保存进度，包含预备拍和音符内部的小数部分。

@@ -4,6 +4,8 @@ import { fileKey } from '../src/importer/fileKey'
 import { recoverPcm } from '../src/transcribe/residual'
 import { createReviewRetry, reviewImport } from '../src/importer/reviewImport'
 import { prepareGrand } from '../src/piano/grand'
+import { pianoStrokes } from '../src/importer/pianoLevels'
+import * as recording from '../src/band/recordingPcm'
 import { runEnhancement } from '../src/importer/runEnhancement'
 import { analysisVersion } from '../src/transcribe/version'
 import { rebuildVoice } from '../src/transcribe/restore'
@@ -12,7 +14,7 @@ import { unpack, revise, read } from '../../../tools/converter/src/score'
 
 vi.mock('../src/importer/pianoLevels', () => ({
   pianoLevels: async () => [-2300],
-  pianoStrokes: async () => [{ attack: -23 }, { attack: -25 }],
+  pianoStrokes: vi.fn(async () => [{ attack: -23 }, { attack: -25 }]),
 }))
 vi.mock('../src/piano/grand', async (actual) => ({
   ...(await actual<typeof import('../src/piano/grand')>()),
@@ -98,7 +100,7 @@ test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻�
       [60, 70, 200, start],
     ])
     const result = await reviewImport(input, file, band, signal, progress)
-    expect(result.data).toMatchObject({ sheet: { performanceVersion: 2 } })
+    expect(result.data).toMatchObject({ sheet: { performanceVersion: 3 } })
     const track = result.preview.solo.demo!
     expect(track[0]!.seconds).toBeCloseTo((start - 8) / 1000)
     expect(track[1]!.start).toBeCloseTo(start / 1000)
@@ -108,6 +110,100 @@ test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻�
     expect(track[1]!.expression?.levels).toHaveLength((200 - start) / 10)
   }
   expect(input.sheet.phrasing[1]![0]).toBe(100)
+})
+
+test('校准和复听共用同一份伴奏与原字头，第一遍中断就不再复听或写回', async () => {
+  const curve = {
+    step: 0.01,
+    cents: Array(10).fill(0),
+    levels: Array(10).fill(1),
+    brightness: Array(10).fill(32),
+    backingDb: -25,
+  }
+  const input = {
+    ...automatic,
+    sheet: {
+      ...automatic.sheet,
+      phrasing: [
+        [0, 100, 60, 75],
+        [100, 200, 60, 70],
+      ],
+      expression: [curve, curve],
+    },
+  }
+  const keys = [
+    [60, 75, 102, 0],
+    [60, 70, 200, 110],
+  ]
+  const samples = new DataView(new ArrayBuffer(22050 * 4))
+  const load = vi.spyOn(recording, 'readBacking').mockResolvedValue(samples)
+  const strokes = vi.mocked(pianoStrokes)
+  try {
+    worker.mockResolvedValueOnce(keys)
+    const reviewed = await enhanceHere(input, file, band, signal)
+    expect(load).toHaveBeenCalledExactlyOnceWith(band)
+    expect(strokes).toHaveBeenCalledTimes(2)
+    for (const [track, , anchors, , pcm] of strokes.mock.calls) {
+      expect(pcm).toBe(samples)
+      expect(anchors).toEqual(input.sheet.phrasing)
+      expect(track).toEqual(reviewed.data.sheet.phrasing)
+    }
+    expect(strokes.mock.calls[0]![1]).not.toEqual(strokes.mock.calls[1]![1])
+    expect(input.sheet.expression[0]).not.toHaveProperty('pianoBalanceDb')
+    strokes.mockClear()
+    const controller = new AbortController()
+    worker.mockResolvedValueOnce(keys)
+    strokes.mockImplementationOnce(async () => {
+      controller.abort()
+      return [{ attack: -23 }, { attack: -25 }]
+    })
+    await expect(enhanceHere(input, file, band, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(strokes).toHaveBeenCalledOnce()
+    expect(input.sheet.expression[0]).not.toHaveProperty('pianoBalanceDb')
+  } finally {
+    load.mockRestore()
+  }
+})
+
+test('重新识别得到相同落键时可另存新校准，反复识别同一版本仍能去重', async () => {
+  const source = await fileKey(file, signal)
+  const phrasing = [
+    [0, 100, 60, 75],
+    [100, 200, 60, 70],
+  ]
+  const curve = {
+    step: 0.01,
+    cents: Array(10).fill(0),
+    levels: Array(10).fill(1),
+    brightness: Array(10).fill(32),
+    backingDb: -25,
+  }
+  const input = {
+    ...automatic,
+    sheet: { ...automatic.sheet, phrasing, expression: [curve, curve] },
+  }
+  const score = await fileKey(new Blob([JSON.stringify(phrasing)]), signal)
+  const original = await fileKey(new Blob([JSON.stringify([source, score, phrasing])]), signal)
+  const load = vi.spyOn(recording, 'readBacking')
+  async function identify() {
+    worker.mockResolvedValueOnce([
+      [60, 75, 100, 0],
+      [60, 70, 200, 100],
+    ])
+    return (await enhanceHere(input, file, band, signal)).data.sheet.nativeKey
+  }
+  try {
+    load.mockResolvedValueOnce(undefined)
+    expect(await identify()).toBe(original)
+    load.mockResolvedValue(new DataView(new ArrayBuffer(22050 * 4)))
+    const recalibrated = await identify()
+    expect(recalibrated).not.toBe(original)
+    expect(await identify()).toBe(recalibrated)
+  } finally {
+    load.mockRestore()
+  }
 })
 
 test('拒绝伪造的首尾、过大移位、重叠、混合列数，导入回到原谱', async () => {

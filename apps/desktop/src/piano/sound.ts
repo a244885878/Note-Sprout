@@ -12,6 +12,8 @@ import {
 import { connectOutput } from './volume'
 import { activateGrand, grandLayer } from './grand'
 import { colorStrike, pianoStrike, planStrikes } from './strike'
+import { stringOffset, type StringStrike } from './stringOffset'
+import { maxRing, releaseTime } from './articulation'
 import {
   hammerEnd,
   hammerGain,
@@ -57,13 +59,40 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
   const legato = createLegato(context, room)
   let useGrand: boolean | undefined
 
-  let strikes: ReturnType<typeof planStrikes> | undefined
+  type Strikes = ReturnType<typeof planStrikes>
+  let strikes: Strikes | undefined
+  // 两份数据都只读。校谱或换曲会替换其中至少一个对象，不能只按曲名复用。
+  // 回到同一首曲子重播不再扫描伴奏，离开曲目后也不保留原始 PCM。
+  const plans = new WeakMap<DataView, WeakMap<DemoTrack, Strikes>>()
+  function prepareStrikes(track: DemoTrack, samples: DataView) {
+    let scores = plans.get(samples)
+    if (!scores) {
+      scores = new WeakMap()
+      plans.set(samples, scores)
+    }
+    const saved = scores.get(track)
+    if (saved) return saved
+    const plan = planStrikes(track, samples)
+    scores.set(track, plan)
+    return plan
+  }
+  // 示范会预排几秒的音。按谱上位置记录仍在响的弦，变速撤掉后续音
+  // 也能找到真正的前一击。手弹只接本人最近一次按对的琴键。
+  const scheduledStrings = new Map<number, StringStrike & { midi: number }>()
+  const handStrings = new Map<number, StringStrike & { midi: number }>()
   function beginTake(track?: DemoTrack, samples?: DataView) {
     useGrand = activateGrand()
-    strikes = useGrand && track && samples ? planStrikes(track, samples) : undefined
+    strikes = useGrand && track && samples ? prepareStrikes(track, samples) : undefined
+    scheduledStrings.clear()
+    handStrings.clear()
+    // 复听与播放共用本次的鼓点测量，校准时无需再扫描一次伴奏。
+    const planned = strikes
+    return (time: number) => planned?.get(time)?.maskDb ?? 0
   }
 
   function releasePedal() {
+    scheduledStrings.clear()
+    handStrings.clear()
     lastPress++
     const now = context.currentTime
     for (const [midi, voice] of dampers) {
@@ -117,6 +146,7 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     // 保证从中间续播、手弹、变速和完整示范取到同一次击弦。
     const accent = curve?.pianoAccentDb ?? 0
     const strength = velocity - 11 * repeated + 1.6 * accent + 0.68 * (vocal?.hammerDb ?? 0)
+    const plan = pianoNote?.recorded ? strikes?.get(pianoNote.start) : undefined
     // 另一首歌完成导入也不能让正在演奏的主奏中途换琴。
     const layer =
       recorded && (useGrand ??= activateGrand()) ? grandLayer(midi, strength) : undefined
@@ -205,7 +235,6 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     // 指弹独奏没有录音伴奏。保留器乐主线的触键和制音，单独匹配独奏音量。
     const pianoGain = options.picking ? 1.14 : 0.66
     const calibrated = recorded ? (curve?.pianoBalanceDb ?? 0) : 0
-    const plan = pianoNote?.recorded && strikes?.get(pianoNote.start)
     const stroke =
       plan && layer && source.buffer
         ? pianoStrike(plan, layer, source.buffer, velocity, accent, calibrated)
@@ -228,11 +257,15 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
           800 + 4900 * (velocity / 110) ** 2
       const floor = pianoLead ? unit * 3 : frequency(midi) * 1.25
       if (pianoLead) body.Q.value = -3.5
-      const ceiling = body.frequency.value
+      // 轻触的原截止频率有时低于军鼓盖住的泛音。只有分轨钢琴需要
+      // 给琴槌和琴身的补偿滤波留出频带，强触键仍受原来的限制。
+      const ceiling = stroke
+        ? Math.max(body.frequency.value, 2850 + 580 * stroke.overlap)
+        : body.frequency.value
       const limit = (hz: number) => Math.min(ceiling, Math.max(floor, hz))
       // 三档实录已经包含击弦的明暗变化，避免再扫动截止频率。
       // 其余琴键从手弹的明亮度出发，保留一半由元音、力度或踏板带来的变化。
-      const normal = limit(layer ? 6800 : (cutoff + ceiling) / 2)
+      const normal = limit(layer ? (stroke?.cutoff ?? 6800) : (cutoff + ceiling) / 2)
       body.frequency.value = normal
       // 字头和元音只改变这一击的明暗。中途续播从音身接入，不重放字头。
       if (!layer && vocal && (vocal.colorShift || repeated) && !pianoNote?.offset) {
@@ -253,7 +286,9 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       }
       if (stroke) filtered = colorStrike(body, stroke, start, (pianoNote?.offset ?? 0) > 0.001)
     }
-    const release = pianoLead ? 0.38 : timbres[tone].release
+    const touchPlan = stroke ? plan : undefined
+    const release = pianoLead ? releaseTime(touchPlan?.carry) : timbres[tone].release
+    const endPedal = touchPlan?.phrase.ending ?? 0
     const peak = gain * trim * keyGain
     // 续播时从琴弦已振动的位置淡入，跳过琴槌。循环段内只需从延音起点播放。
     const elapsed = pianoNote && pianoNote.offset > 0.001 ? pianoNote.offset / speed : 0
@@ -267,7 +302,12 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
     const follow = manual && !decay && curve
     const voiced = follow && vocalExpression(curve)
     const onset = layer
-      ? 0.0025 + 0.0035 * contact + 0.0015 * depth
+      ? 0.0025 +
+        (1 - 0.76 * (touchPlan?.phrase.restart ?? 0)) *
+          (0.0035 * contact +
+            0.0015 * depth +
+            0.002 * (touchPlan?.phrase.reply ?? 0) +
+            0.006 * (touchPlan?.phrase.touch ?? 0))
       : pianoLead
         ? 0.002 +
           0.004 * touch +
@@ -309,7 +349,18 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
           ? ((pianoNote.gap + pianoNote.overlap) / rate) *
             Math.min(1, (0.32 - pianoNote.gap) / 0.14)
           : 0
-      const resonance = Math.min(0.3, wanted)
+      // 短音之后再弹同一键，保留辅音处渐弱的余响。换气、跨句和
+      // 手工改谱不延长。慢放时仍遵守演奏时钟的延音上限。
+      const between =
+        pianoNote?.repeat &&
+        pianoNote.recordedNext &&
+        pianoNote.gap > 0.13 &&
+        pianoNote.gap < 0.31 &&
+        pianoNote.seconds < 0.25
+          ? (touchPlan?.phrase.room ?? 0) * Math.min(1, (0.31 - pianoNote.gap) / 0.062)
+          : 0
+      const bridge = between && pianoNote ? Math.max(0, pianoNote.gap / rate - wanted) * between : 0
+      const resonance = Math.min(maxRing, wanted + 0.77 * bridge)
       // 手弹按过谱音结束点时，已经弹过的气隙不再补第二次。
       // 很早松手、不够接到下一键时，只让琴弦自然衰减。
       const late = guided ? at - start - pianoNote.seconds / rate : 0
@@ -343,23 +394,31 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       const breathTime = layer && pianoNote?.recordedNext ? breathLift(pianoNote.gap, rate) : 0
       // 慢放触及余音上限时先扣除交叠部分，不能把已经截掉的时长
       // 再从前一键扣一次。手弹晚松手时也只计算剩下的余音。
-      const clipped = layer && pianoNote?.recordedNext ? wanted - resonance : 0
+      const clipped = layer && pianoNote?.recordedNext ? Math.max(0, wanted - resonance) : 0
       const overlap = Math.min(ring, Math.max(0, (pianoNote?.overlap ?? 0) / rate - clipped))
       // 同键再击提前 3–13 ms 收弦。异键连奏允许琴身短暂相接，
       // 原唱有明显气口才额外收弦，手弹已提前松手时不继续延长。
       const separation = Math.max(0, Math.min(1, ((pianoNote?.dip ?? 0) - 5) / 5))
+      const distance = pianoNote?.interval ?? 0
+      // 同键可以保留余振。半音和全音叠在一起时拍频更突出，尽早收弦。
+      const adjacent = !!touchPlan && distance === 1
+      const ratio = adjacent ? 0.12 : distance === 2 ? 0.24 : distance === 3 ? 0.56 : 1
+      const resonanceCarry = leap ? 0 : (touchPlan?.carry ?? 0) * ratio * 0.77
       const leadTime =
         layer && pianoNote && pianoNote.gap < 0.21
           ? repeat
-            ? 0.013 - 0.01 * link + 0.017 * separation
-            : 0.01 - 0.017 * link + 0.015 * separation
+            ? 0.013 - 0.01 * link + 0.017 * separation - 0.018 * resonanceCarry
+            : (adjacent ? 0.017 : 0.01) - 0.017 * link + 0.015 * separation - 0.052 * resonanceCarry
           : liftTime
       const damp =
         pianoNote && pianoNote.gap < 0.32
           ? Math.max(
               start + rise,
               at,
-              Math.min(end, end - Math.min(ring, overlap + breathTime) - leadTime),
+              Math.min(
+                end,
+                end - Math.min(ring, overlap + breathTime * (1 - 0.86 * between)) - leadTime,
+              ),
             )
           : end
       if (decay) {
@@ -380,10 +439,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         const carry = recorded && !leap ? Math.max(connectedVowel, link * 0.72) : 0
         const body = layer
           ? repeat
-            ? 0.18
+            ? 0.19 + 0.19 * resonanceCarry
             : leap
               ? 0.115
-              : 0.27
+              : (adjacent ? 0.195 : 0.272) + 0.53 * resonanceCarry
           : leap
             ? 0.105 - 0.055 * legatoLeap
             : repeat
@@ -401,16 +460,36 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
             ? 0.034
             : leap
               ? 0.038
-              : 0.052
+              : adjacent
+                ? 0.036
+                : 0.052
           : leap
             ? 0.042 - 0.009 * legatoLeap
             : repeat
               ? 0.045 - 0.032 * connected
               : 0.052 + shared * 0.061
-        envelope.gain.exponentialRampToValueAtTime(level * body, damp + fall * (1 + 0.22 * carry))
         envelope.gain.exponentialRampToValueAtTime(
-          level * (leap ? 0.036 - 0.023 * legatoLeap : 0.085 - 0.065 * connected + 0.02 * carry),
-          end + 0.11 + breath * 0.14 + 0.01 * carry,
+          level * (body + 0.38 * endPedal),
+          damp +
+            fall * (1 + 0.22 * carry) +
+            (repeat ? 0.053 : 0.125) * resonanceCarry +
+            0.113 * endPedal,
+        )
+        envelope.gain.exponentialRampToValueAtTime(
+          level *
+            (leap
+              ? 0.036 - 0.023 * legatoLeap
+              : 0.085 +
+                0.075 * endPedal -
+                0.065 * connected +
+                0.02 * carry +
+                (repeat ? 0.06 : 0.22) * resonanceCarry),
+          end +
+            0.11 +
+            0.05 * endPedal +
+            breath * 0.14 +
+            0.01 * carry +
+            (repeat ? 0.17 : 0.25) * resonanceCarry,
         )
       }
       envelope.gain.exponentialRampToValueAtTime(0.00001, tail)
@@ -439,7 +518,33 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         }
       }
     }
-    const ending = pianoLead && curve ? pianoEnding(curve, pianoNote) : undefined
+    const natural = pianoLead && curve ? pianoEnding(curve, pianoNote) : undefined
+    const handover =
+      pianoNote && pianoNote.gap < 0.305 && touchPlan && !pianoNote.leap && pianoNote.recordedNext
+        ? Math.max(touchPlan.phrase.room, touchPlan.relax, 0.6 * touchPlan.lift) *
+          Math.min(1, (0.305 - pianoNote.gap) / 0.105)
+        : 0
+    const releaseDepth = Math.min(1, Math.max(0, ((pianoNote?.dip ?? 0) - 3) / 5))
+    const soften = handover * (1 - releaseDepth) * (natural && 'early' in natural ? 0.71 : 0.1)
+    // 连击中，前一字已经收声时让制音器跟上。句末的短音则留出自然余响。
+    const stop = touchPlan?.phrase.stop ?? 0
+    const sustain = (touchPlan?.pedal ?? 0) * (1 - 0.25 * stop)
+    const silenced =
+      stop && pianoNote?.repeatRelease
+        ? stop * Math.min(1, Math.max(0, (pianoNote.seconds - 0.165) / 0.093))
+        : 0
+    const carryDepth = sustain + (1 - sustain) * soften
+    const pedalDepth = (carryDepth + (1 - carryDepth) * endPedal * 0.76) * (1 - 0.94 * silenced)
+    // 句中短促的辅音可以由半踏板带过。每次只减轻原来的制音，
+    // 松键后仍沿用手弹的释放时间，不在下一击前把旧音拉响。
+    const ending =
+      natural && pedalDepth
+        ? {
+            ...natural,
+            from: natural.from + 0.4 * pedalDepth * (natural.end - natural.from),
+            gain: natural.gain ** (1 - pedalDepth),
+          }
+        : natural
     const damper = ending && context.createGain()
     function taper(at: number, offset: number, rate: number) {
       if (!ending || !damper) return
@@ -456,7 +561,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       envelope.connect(damper)
       taper(start, pianoNote?.offset ?? 0, speed)
     }
-    const contour = vocal && pianoNote && curve ? pianoContour(curve, pianoNote, ending) : undefined
+    const contour =
+      vocal && pianoNote && curve
+        ? pianoContour(curve, pianoNote, ending, touchPlan, elapsed > 0, stroke?.decay)
+        : undefined
     const touchGain = contour && context.createGain()
     function shape(at: number, offset: number, rate: number) {
       if (!contour || !touchGain) return
@@ -556,14 +664,30 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
       }
       filtered.connect(hammer).connect(envelope)
     } else filtered.connect(envelope)
+    let forgetString: (() => void) | undefined
     nodes.forEach((node) => {
       if (node === source) {
-        const skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0
+        let skip = elapsed ? Math.min(source.loopStart, Math.max(0.045, elapsed * base)) : 0
+        if (stroke && plan && pianoNote && source.buffer) {
+          const strings = manual ? handStrings : scheduledStrings
+          const previous = plan.stringFrom === undefined ? undefined : strings.get(plan.stringFrom)
+          if (!elapsed && previous?.midi === midi)
+            skip = stringOffset(previous, source.buffer, unit, base, start)
+          if (manual) handStrings.clear()
+          const played = { start, midi, buffer: source.buffer, speed: base, offset: skip }
+          strings.set(pianoNote.start, played)
+          forgetString = () => {
+            // 撤销的采样晚于新采样创建才结束时，保留同一位置的新声部。
+            if (strings.get(pianoNote.start) === played) strings.delete(pianoNote.start)
+          }
+          source.onended = forgetString
+        } else if (manual) handStrings.clear()
         begin(start, voiced && tone === 'saxophone' ? 0.055 : skip)
       } else node.start(start)
       node.stop(tail)
     })
     const lift: Release = () => {
+      if (!manual) forgetString?.()
       const now = context.currentTime
       if (backingDb !== undefined && now < start) mix.cancelBalance(start)
       if (now >= tail) return

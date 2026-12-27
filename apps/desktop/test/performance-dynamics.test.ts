@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import {
+  applyDynamics,
   balanceStrokes,
   measurePower,
   stroke,
@@ -52,6 +53,50 @@ test('同键实测相对轻重，长换气和弱底噪截断相邻力度约束',
   ).toBe(true)
 })
 
+test('同键的元音窗恰好落在辅音上时，保留原分轨实测连续的字尾', () => {
+  const legato = {
+    step: 0.01,
+    levels: Array(20).fill(1),
+    cents: Array(20).fill(0),
+    brightness: Array(20).fill(25),
+    backingDb: -26,
+    pianoDipDb: 0,
+  }
+  const voice = [{ attack: -19, dip: 5.6 }, { attack: -18 }, { attack: -20 }]
+  const piano = [{ attack: -19, dip: 0.7 }, { attack: -18 }, { attack: -20 }]
+  const calibrate = (pianoDipDb?: number) =>
+    applyDynamics(notes, [{ ...legato, pianoDipDb }, legato, null], voice, piano)
+  expect(calibrate(0)[0]).toMatchObject({ pianoDipDb: 0 })
+  expect(
+    (calibrate(0)[0] as typeof legato & { pianoDampDb?: number }).pianoDampDb ?? 0,
+  ).toBeLessThan(0.5)
+  expect(calibrate(8)[0]).toMatchObject({ pianoDampDb: 5.5 })
+  expect(calibrate()[0]).toMatchObject({ pianoDampDb: 5.5 })
+  expect(voice[0]!.dip).toBe(5.6)
+})
+
+test('复听只回填剩余偏差，已平衡的前后音保留原有力度与制音', () => {
+  const curve = {
+    step: 0.01,
+    levels: Array(20).fill(1),
+    cents: Array(20).fill(0),
+    brightness: Array(20).fill(24),
+    backingDb: -23,
+    pianoBalanceDb: 1.6,
+    pianoDampDb: 2.4,
+  }
+  const voice = [{ attack: -19, dip: 8 }, { attack: -20 }, { attack: -21 }]
+  const curves = [curve, { ...curve, pianoBalanceDb: -2.1 }, null]
+  expect(applyDynamics(notes, curves, voice, voice, true)).toEqual(curves)
+  const even = voice.map(() => ({ attack: -19, dip: 0 }))
+  const large = [{ attack: -13, dip: 14 }, { attack: -24 }, { attack: -21 }]
+  const result = applyDynamics(notes, curves, large, even, true)
+  expect(result[0]).toMatchObject({ pianoBalanceDb: 2.5, pianoDampDb: 5.5 })
+  expect(result[1]).toMatchObject({ pianoBalanceDb: -2.5 })
+  expect(result[2]).toBeNull()
+  expect(curve.pianoBalanceDb).toBe(1.6)
+})
+
 test('分块电平与整曲对齐，首末和短转音不会读到窗口之外', () => {
   const play = (i: number) => (i < 22050 * 0.17 || i >= 22050 * 0.21 ? 0.25 : 0.0125)
   const power = measurePower(22050, play)
@@ -86,4 +131,20 @@ test('只有保留分轨信息的表情可用有限的轻重和收弦修正，�
   ).toBe(true)
   expect(points.at(-1)?.db).toBe(-2)
   expect(pianoContour(first!.expression!, pianoJoin(first!))).toBeUndefined()
+})
+
+test('同键短元音与后面的长辅音分别测量，单个毛刺和跨休止的琴键不抬高起音', () => {
+  const shape = (front: number, gap = 0, key = 60) => {
+    const pair: Phrasing = [
+      [0, 185, 60, 58],
+      [185 + gap, 385 + gap, key, 66],
+    ]
+    const measure = (start: number, end: number) => ((start + end) / 2 < front ? -16 : -32)
+    return stroke(measure, pair, 0).attack
+  }
+  expect(shape(70) - shape(70, 0, 62)).toBeGreaterThan(1.6)
+  expect(shape(70) - shape(70, 0, 62)).toBeLessThanOrEqual(2.5)
+  expect(shape(40)).toBeCloseTo(shape(40, 0, 62))
+  expect(shape(70, 55)).toBeCloseTo(shape(70, 55, 62))
+  expect(shape(150)).toBeCloseTo(shape(150, 0, 62))
 })

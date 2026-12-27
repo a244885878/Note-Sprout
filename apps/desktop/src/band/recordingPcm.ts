@@ -31,30 +31,82 @@ export async function readBacking(blob: Blob) {
 
 export type BackingInput = { samples: DataView; bus: AudioNode; volume: AudioParam }
 
-// 取落键后 110 ms 内与琴槌重叠的伴奏。22.05 kHz 双声道 PCM，
-// 1.2–3 kHz 二阶带通。跳过前 5 ms 的滤波起振，两侧分别计功率，
+// 22.05 kHz 双声道 PCM，二阶 Butterworth 带通。两侧分别计功率，
 // 避免声像很宽的吉他或鼓在合并单声道时抵消。这里只读原采样。
-export function attackLevel(samples: DataView, start: number, seconds: number) {
+// 1.2–3 kHz，跳过前 5 ms 的滤波起振。
+const hammer = {
+  scale: 0.20775191,
+  a1: 1.3534365,
+  a2: 0.58449617,
+  warmup: 0,
+  skip: 0.005,
+  window: 0.11,
+}
+// 55–150 Hz。低频起振较慢，用落键前 25 ms 预热。
+const bass = {
+  scale: 0.01335526,
+  a1: 1.97262855,
+  a2: 0.97328949,
+  warmup: 0.025,
+  skip: 0,
+  window: 0.12,
+}
+
+// 短促的军鼓或拍手在 3–6 kHz 更明显，用来区分持续的吉他扫弦。
+const rim = {
+  scale: 0.31295616,
+  a1: 0.42961623,
+  a2: 0.37408768,
+  warmup: 0,
+  skip: 0.005,
+  window: 0.056,
+}
+const bands = { hammer, bass, rim }
+
+// 前 40 ms 和整个落键窗口共用一次滤波。两声道独立推进，保留各自的相位。
+export function bandWindow(
+  samples: DataView,
+  start: number,
+  seconds: number,
+  kind: keyof typeof bands,
+) {
+  const band = bands[kind]
   const first = Math.round(start * rate)
+  const begin = Math.max(0, first - Math.round(band.warmup * rate))
   const last = Math.min(
     Math.floor(samples.byteLength / frameBytes),
-    first + Math.round(Math.min(0.11, seconds) * rate),
+    first + Math.round(Math.min(band.window, seconds) * rate),
   )
-  const from = first + Math.round(0.005 * rate)
-  if (first < 0 || last <= from) return
-  let power = 0
-  for (const channel of [0, 2]) {
-    let a = 0,
-      b = 0
-    for (let i = first; i < last; i++) {
-      const x = (samples.getInt16(i * frameBytes + channel, true) / 32768) * 0.20775191
-      const y = x + a
-      a = b + 1.3534365 * y
-      b = -x - 0.58449617 * y
-      if (i >= from) power += y * y
-    }
+  const from = first + Math.round(band.skip * rate)
+  if (!(first >= 0 && last > from)) return
+  const head = Math.min(last, first + Math.round(0.04 * rate))
+  const { a1, a2 } = band
+  const scale = band.scale / 32768
+  let power = 0,
+    early = 0
+  let a = 0,
+    b = 0,
+    c = 0,
+    d = 0
+  for (let i = begin; i < last; i++) {
+    const offset = i * frameBytes
+    const left = samples.getInt16(offset, true) * scale
+    const right = samples.getInt16(offset + 2, true) * scale
+    const l = left + a,
+      r = right + c
+    a = b + a1 * l
+    b = -left - a2 * l
+    c = d + a1 * r
+    d = -right - a2 * r
+    if (i >= from) power += l * l + r * r
+    if (i + 1 === head) early = power
   }
-  return 10 * Math.log10(1e-10 + power / (2 * (last - from)))
+  const db = (sum: number, count: number) => 10 * Math.log10(1e-10 + sum / (2 * count))
+  return { level: db(power, last - from), head: db(early, head - from) }
+}
+
+export function attackLevel(samples: DataView, start: number, seconds: number) {
+  return bandWindow(samples, start, seconds, 'hammer')?.level
 }
 
 // 原调原速让伴奏和琴键共用音频时钟，不依赖媒体元素首次出声的时间。
