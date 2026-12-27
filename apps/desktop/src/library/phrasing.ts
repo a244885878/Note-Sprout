@@ -49,6 +49,12 @@ export type DemoEvent = {
 
 const unit = (v: number) => Math.min(1, Math.max(0, v))
 
+// 谱面用毫秒，播放用秒。保留到微秒，避免相同的 25 毫秒休止
+// 随整句在时间轴上的位置改变而忽长忽短。
+export function noteGap(left: DemoEvent, right: DemoEvent) {
+  return Math.round((right.start - left.start - left.seconds) * 1e6) / 1e6
+}
+
 // 同键之间的清辅音可能早于谱面交界。只认连续变弱的末尾，末尾重新
 // 开口、短暂的颤动和低精度曲线都不据此抬指。
 function quietTail({ levels, step }: Expression) {
@@ -72,7 +78,7 @@ function quietTail({ levels, step }: Expression) {
 function restrike(prev: DemoEvent, note: DemoEvent): DemoEvent['restrike'] {
   if (
     prev.midi !== note.midi ||
-    note.start - prev.start - prev.seconds >= 0.025 ||
+    noteGap(prev, note) >= 0.025 ||
     prev.seconds < 0.12 ||
     note.seconds < 0.11 ||
     prev.expression?.backingDb === undefined ||
@@ -114,7 +120,7 @@ function fastPassage(track: DemoEvent[], index: number) {
       const left = direction < 0 ? other : prior
       const right = direction < 0 ? prior : other
       const interval = right.start - left.start
-      const gap = interval - left.seconds
+      const gap = noteGap(left, right)
       if (interval > 0.34 || gap > 0.075) break
       const amount = unit((0.34 - interval) / 0.12) * unit((0.075 - gap) / 0.045)
       mass += amount
@@ -159,7 +165,7 @@ export function demoTrack(events: Phrasing, expression?: unknown): DemoEvent[] {
         dip < 5 &&
         prev.expression?.backingDb !== undefined &&
         note.expression?.backingDb !== undefined &&
-        note.start - prev.start - prev.seconds < 0.025
+        noteGap(prev, note) < 0.025
       ) {
         const difference = prev.velocity - note.velocity
         if (prev.midi === note.midi && dip < 4) {

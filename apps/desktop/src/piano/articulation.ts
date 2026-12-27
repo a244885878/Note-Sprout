@@ -1,4 +1,4 @@
-import type { DemoEvent } from '../library/phrasing'
+import { noteGap, type DemoEvent } from '../library/phrasing'
 import type { Expression } from '../library/expression'
 
 const unit = (value: number) => Math.min(1, Math.max(0, value))
@@ -59,6 +59,22 @@ function glide({ levels, cents, step }: Expression, fromEnd: boolean) {
   return { amount: unit((depth * step) / 0.085), time }
 }
 
+// 同时看琴键起音前 40 ms 和整个落键窗口。底鼓较长时，仅让中高频
+// 也被盖住的轻键保留部分击弦声。两者取较大值，避免重复加重。
+export function maskedAttack(note: DemoEvent, head: number, backing: number, drum: number) {
+  if (!drum || !measured(note)) return 0
+  const soft = unit((69 - note.velocity) / 14)
+  return (
+    unit((69 - note.midi) / 6) *
+    unit((88 - note.velocity) / 4) *
+    unit((note.seconds - 0.11) / 0.076) *
+    Math.max(
+      unit((head + 25) / 4.6) * unit(drum * 2.6),
+      0.57 * soft * unit((backing + 28) / 5) * drum,
+    )
+  )
+}
+
 // 从实际伴奏判断是短促的军鼓，还是低鼓持续盖着琴身。
 // 保留同一个落键点，把被掩盖的部分放在鼓头过去、元音还在的时段。
 export function onBeat(
@@ -66,12 +82,15 @@ export function onBeat(
   drum: number,
   high: number,
   clearing = 0,
+  masked = 0,
 ): Point[] | undefined {
   const { seconds, velocity } = note
   if (!drum || seconds < 0.12 || !measured(note)) return
   const { levels, step } = note.expression!
   const soft = unit((79 - velocity) / 26)
-  const crest = drum * (0.77 + 3.25 * high + 1.19 * soft)
+  // 鼓点遮住轻键时把力道留到琴槌落下之后。重击只调整音色。
+  const push = masked * unit((83 - velocity) / 18)
+  const crest = drum * (0.77 + 3.25 * high + 1.19 * soft) + 2.95 * push
   const reach = Math.min(0.18, seconds * 0.94)
   const intro = levels.findIndex((level) => level > 0.69) * step
   const delay = Math.min(Math.max(0, intro - 0.01) * 0.54, 0.033)
@@ -103,7 +122,7 @@ export function onBeat(
     { time: 0.038 - 0.009 * high + delay, db: crest - 0.4 * support - 0.84 * shift },
     {
       time: Math.min(0.082 + delay * 0.8, reach * 0.75),
-      db: crest * (0.4 - 0.12 * high) + 0.92 * support + 0.37 * lift + 0.98 * snare,
+      db: crest * (0.4 - 0.12 * high) + 0.92 * support + 0.37 * lift + 0.98 * snare + push,
     },
   ]
   if (support) {
@@ -122,7 +141,7 @@ export function onBeat(
 function sameString(left: DemoEvent, right: DemoEvent) {
   const stroke = right.restrike
   const interval = right.start - left.start
-  if (left.midi !== right.midi || !stroke || interval > 0.68 || interval - left.seconds > 0.025)
+  if (left.midi !== right.midi || !stroke || interval > 0.68 || noteGap(left, right) > 0.025)
     return 0
   const gap = left.expression?.pianoDipDb ?? (stroke.release ? 7 : 3)
   const weight = unit((right.velocity - left.velocity + 22) / 16)
@@ -141,7 +160,7 @@ function sameString(left: DemoEvent, right: DemoEvent) {
 // 音量差容易误认成连唱。以元音开始减弱的时刻决定是否提前松弦。
 function releaseDepth(a: DemoEvent, b: DemoEvent) {
   const release = b.restrike?.release
-  if (a.midi !== b.midi || !release || b.start - a.start - a.seconds > 0.025) return 0
+  if (a.midi !== b.midi || !release || noteGap(a, b) > 0.025) return 0
   return (
     unit((release.duration - 0.09) / 0.073) *
     unit((release.dropDb - 4.5) / 5.5) *
@@ -153,7 +172,7 @@ function releaseDepth(a: DemoEvent, b: DemoEvent) {
 // 重新发力。短促的经过音仍保留足够的音身。
 function articulationGap(a?: DemoEvent, b?: DemoEvent) {
   const release = b?.restrike?.release
-  if (!a || !b || !release || a.midi !== b.midi || b.start - a.start - a.seconds > 0.025) return 0
+  if (!a || !b || !release || a.midi !== b.midi || noteGap(a, b) > 0.025) return 0
   const { duration, dropDb } = release
   return (
     unit((duration - 0.061) / 0.05) *
@@ -161,6 +180,17 @@ function articulationGap(a?: DemoEvent, b?: DemoEvent) {
     unit((a.seconds - 0.125) / 0.033) *
     unit((a.seconds - duration - 0.032) / 0.039)
   )
+}
+
+// 短气口可能刚好跨在两键之间，两边各自的静音都不足以算作收尾。
+// 没有测到交界谷深时，要求前尾、后头两侧都持续安静才松手。
+function vowelContact(left: Expression, right: Expression) {
+  if (left.pianoDipDb !== undefined) return unit((16 - left.pianoDipDb) / 8)
+  const peak = Math.max(
+    ...left.levels.slice(-Math.round(0.04 / left.step)),
+    ...right.levels.slice(0, Math.round(0.04 / right.step)),
+  )
+  return unit((peak - 0.14) / 0.23)
 }
 
 // 左、右各看最多三个音。音高、时值和实测强弱共同决定这一小句的重心。
@@ -180,24 +210,36 @@ export function phraseTouch(
     1.55 * unit((n.seconds - 0.1) / 0.33)
   let mass = weight(note)
   let total = 1
+  let repeated = 0
   function neighbors(direction: number) {
     let last = note,
       time = 0,
       count = 0
+    let close = 1
     if (space && measured(note)) {
       for (let step = 1; step <= 3; step++) {
         const n = track[index + direction * step]
         if (!n || n.expression?.backingDb === undefined || !measured(n)) break
         const left = direction < 0 ? n : last,
           right = direction < 0 ? last : n
+        const gap = noteGap(left, right)
         if (
           right.start <= left.start ||
-          right.start - left.start - left.seconds > 0.26 ||
+          gap > 0.26 ||
           left.seconds > 0.9 ||
           Math.abs(left.midi - right.midi) >= 5
         )
           break
         time = Math.abs(note.start - n.start)
+        // 同键连击也可能隔着一颗短经过音。只看同句中最近的两键，
+        // 不跨过停顿、跳进或手工校过的音符去借前一字的触键。
+        close = Math.min(
+          close,
+          unit((0.085 - gap) / 0.02),
+          vowelContact(left.expression!, right.expression!),
+        )
+        if (step <= 2 && n.midi === note.midi)
+          repeated = Math.max(repeated, close * unit((0.64 - time) / 0.2))
         const distance = unit(1 - time / 0.92)
         mass += distance * weight(n)
         total += distance
@@ -234,7 +276,7 @@ export function phraseTouch(
     next?.midi === note.midi &&
     next.restrike &&
     note.seconds > 0.135 &&
-    next.start - note.start - note.seconds <= 0.025
+    noteGap(note, next) <= 0.025
       ? room *
         unit((0.358 - note.seconds) / 0.138) *
         unit((note.velocity - next.velocity - 12) / 16)
@@ -256,7 +298,7 @@ export function phraseTouch(
   const preparation = next
     ? unit((next.seconds - 0.2) / 0.19) * (next.midi === note.midi ? 0.74 : 0.38)
     : 0
-  const rest = next ? unit((next.start - note.start - note.seconds - 0.075) / 0.13) : 0
+  const rest = next ? unit((noteGap(note, next) - 0.075) / 0.13) : 0
   const use = room * unit((note.velocity - 48) / 16) * short
   const pickup =
     use *
@@ -272,8 +314,11 @@ export function phraseTouch(
   const charge = Math.max(-1, Math.min(1, mass / total / 2.9))
   const trimDb =
     0.18 * room + 0.4 * direction - 0.77 * pickup - 0.24 * reply - use * (same ? 0.23 : 0.11)
+  const returnKey = repeated * room * (1 - drum) * unit((note.seconds - 0.11) / 0.06)
   return {
     room,
+    repeated: returnKey,
+    strongReturn: returnKey * unit((note.velocity - 68) / 10),
     reply: reply * (1 - 0.56 * restart),
     opening: opening * (1 - 0.7 * restart),
     trimDb: trimDb + 0.24 * stop - ending * unit((0.38 - note.seconds) / 0.26),
@@ -298,8 +343,7 @@ function weightDb(note: DemoEvent) {
 // 同键走再击的制音，隔着休止、跳进和长音都不借用这个动作。
 function handover(a: DemoEvent, b: DemoEvent) {
   if (a.midi === b.midi || a.seconds < 0.13 || a.seconds >= 0.39) return 0
-  const close =
-    unit((0.07 - (b.start - a.start - a.seconds)) / 0.06) * unit((0.39 - a.seconds) / 0.15)
+  const close = unit((0.07 - noteGap(a, b)) / 0.06) * unit((0.39 - a.seconds) / 0.15)
   return close * unit((weightDb(a) - weightDb(b) - 1.5) / 3.5)
 }
 
@@ -463,14 +507,7 @@ export function articulation(
       )
     }
   }
-  if (
-    repeat &&
-    next &&
-    space &&
-    measured(note) &&
-    measured(next) &&
-    next.start - note.start - seconds < 0.025
-  ) {
+  if (repeat && next && space && measured(note) && measured(next) && noteGap(note, next) < 0.025) {
     shortRelease(note, next, motion, space)
   }
   return {

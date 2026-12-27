@@ -100,7 +100,7 @@ test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻�
       [60, 70, 200, start],
     ])
     const result = await reviewImport(input, file, band, signal, progress)
-    expect(result.data).toMatchObject({ sheet: { performanceVersion: 4 } })
+    expect(result.data).toMatchObject({ sheet: { performanceVersion: 5 } })
     const track = result.preview.solo.demo!
     expect(track[0]!.seconds).toBeCloseTo((start - 8) / 1000)
     expect(track[1]!.start).toBeCloseTo(start / 1000)
@@ -112,7 +112,7 @@ test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻�
   expect(input.sheet.phrasing[1]![0]).toBe(100)
 })
 
-test('校准和复听共用同一份伴奏与原字头，第一遍中断就不再复听或写回', async () => {
+test('校准和复听共用同一份伴奏与最终字头，第一遍中断就不再复听或写回', async () => {
   const curve = {
     step: 0.01,
     cents: Array(10).fill(0),
@@ -143,9 +143,9 @@ test('校准和复听共用同一份伴奏与原字头，第一遍中断就不�
     const reviewed = await enhanceHere(input, file, band, signal)
     expect(load).toHaveBeenCalledExactlyOnceWith(band)
     expect(strokes).toHaveBeenCalledTimes(2)
-    for (const [track, , anchors, , pcm] of strokes.mock.calls) {
+    for (const [track, , , pcm] of strokes.mock.calls) {
       expect(pcm).toBe(samples)
-      expect(anchors).toEqual(input.sheet.phrasing)
+      expect(track[1]![0]).toBe(110)
       expect(track).toEqual(reviewed.data.sheet.phrasing)
     }
     expect(strokes.mock.calls[0]![1]).not.toEqual(strokes.mock.calls[1]![1])

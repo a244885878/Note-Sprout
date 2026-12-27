@@ -1,8 +1,9 @@
 import { bandWindow } from '../band/recordingPcm'
 import type { DemoEvent } from '../library/phrasing'
-import { articulation, onBeat, phraseTouch } from './articulation'
+import { articulation, maskedAttack, onBeat, phraseTouch } from './articulation'
 import type { Layer } from './grand'
 import { addContour } from './vocalPiano'
+import { frequency as pitchHz } from '@notesprout/music-theory'
 
 const unit = (x: number) => Math.min(1, Math.max(0, x))
 type Strike = ReturnType<typeof articulation> & {
@@ -13,6 +14,7 @@ type Strike = ReturnType<typeof articulation> & {
   clearing: number
   maskDb: number
   high: number
+  masked: number
   shadeDb: number
   touch: number
   pairDb: number
@@ -96,7 +98,8 @@ export function planStrikes(track: readonly DemoEvent[], samples: DataView) {
         : undefined
     const clearing =
       kick && later ? unit((kick.head - later.level - 3) / 7) * unit((kick.head + 21) / 5) : 0
-    const beat = onBeat(note, drum, high, clearing)
+    const masked = maskedAttack(note, head, backing, drum)
+    const beat = onBeat(note, drum, high, clearing, masked)
     const motion =
       beat && gesture.motion ? addContour(gesture.motion, beat) : (beat ?? gesture.motion)
     const phrase = phraseTouch(track, i, backing, drum)
@@ -108,6 +111,7 @@ export function planStrikes(track: readonly DemoEvent[], samples: DataView) {
       backing,
       drum,
       high,
+      masked,
       clearing,
       maskDb,
       shadeDb: 0,
@@ -260,7 +264,12 @@ export function pianoStrike(
   const strong =
     drum * high * unit((velocity - 59) / 13) +
     0.62 * unit((bodyDb - 2.4) / 4) * unit((velocity - 54) / 9) * (1 - high)
+  // 强档实录的高频比中档突出。只在同句回到原键时收一点，
+  // 让轻重由手指的力度表达，不让每一次重音都带着相同的金属声。
+  const soften = layer === 'firm' ? phrase.repeated : 0
   const trimDb =
+    0.4 * soften -
+    0.46 * plan.masked +
     0.2 * strong +
     pairDb +
     percussion -
@@ -275,8 +284,10 @@ export function pianoStrike(
   return {
     frequency,
     cutoff,
-    bodyDb: bodyDb - strong,
-    tailDb: tailDb - 0.5 * strong + bass * plan.clearing,
+    edgeDb: 4.36 * plan.masked,
+    edgeHz: Math.min(1820, Math.max(1340, 7.4 * pitchHz(plan.midi))),
+    bodyDb: bodyDb - strong - 3.6 * soften,
+    tailDb: tailDb - 0.5 * strong + bass * plan.clearing - 3.6 * soften,
     shadeDb: shadeDb + 2.1 * strong,
     attackTrimDb,
     trimDb,
@@ -299,6 +310,8 @@ export function colorStrike(
     shadeDb,
     focusDb,
     focusHz,
+    edgeDb,
+    edgeHz,
     clap,
     bass,
     transientDb,
@@ -323,8 +336,20 @@ export function colorStrike(
     }
     source = source.connect(focus)
   }
+  // 只在鼓点和字头重叠时补出中高次谐波，随后回到原来的琴身。
+  // 续播跳过起音，避免暂停后又响一声琴槌。
+  if (!resumed && edgeDb > 0.1) {
+    const edge = source.context.createBiquadFilter()
+    edge.type = 'peaking'
+    edge.frequency.value = edgeHz
+    edge.Q.value = 1.28
+    edge.gain.setValueAtTime(edgeDb, start)
+    edge.gain.setValueAtTime(edgeDb, start + 0.029)
+    edge.gain.linearRampToValueAtTime(0, start + 0.075)
+    source = source.connect(edge)
+  }
   const shade = !resumed && (shadeDb > 0.1 || transientDb > 0.1)
-  if (bodyDb <= 0.1 && !shade) return source
+  if (Math.abs(bodyDb) <= 0.1 && Math.abs(tailDb) <= 0.1 && !shade) return source
   const shelf = source.context.createBiquadFilter()
   shelf.type = 'highshelf'
   shelf.frequency.value = frequency

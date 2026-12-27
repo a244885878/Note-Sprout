@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 import { bandWindow } from '../src/band/recordingPcm'
-import type { DemoEvent } from '../src/library/phrasing'
+import { demoTrack, type DemoEvent, type Phrasing } from '../src/library/phrasing'
 import { stringOffset } from '../src/piano/stringOffset'
-import { pianoStrike, planStrikes } from '../src/piano/strike'
+import { colorStrike, pianoStrike, planStrikes } from '../src/piano/strike'
 import { addContour, pianoContour, pianoJoin } from '../src/piano/vocalPiano'
 
 const silence = new DataView(new ArrayBuffer(4 * 22050))
@@ -427,6 +427,167 @@ function sample(hammer = 0.5) {
     getChannelData: () => pcm,
   }
 }
+
+test('强键短暂转到邻音再回来时放缓击弦，休止、手改和跳进阻断联系', () => {
+  const expression = { ...measured, backingDb: -33 }
+  const key = { ...first, velocity: 82, expression }
+  const passing = { ...key, midi: 57, start: 0.2 }
+  const end = { ...key, start: 0.4 }
+  function plan(mid: DemoEvent, last: DemoEvent = end) {
+    return planStrikes([key, mid, last], beat(0, 550)).get(last.start)!
+  }
+  const active = plan(passing)
+  const aside = { ...active, phrase: { ...active.phrase, repeated: 0, strongReturn: 0 } }
+  const tone = (note: typeof active, layer: 'firm' | 'normal') =>
+    pianoStrike(note, layer, sample(), end.velocity, 0, 0)
+  expect(tone(active, 'firm').bodyDb).toBeLessThan(tone(aside, 'firm').bodyDb)
+  expect(tone(active, 'normal')).toEqual(tone(aside, 'normal'))
+  const join = pianoJoin(end, undefined)
+  const shape = (note: typeof active) => pianoContour(expression, join, undefined, note)!
+  const at = (note: typeof active, time: number) => shape(note).find((p) => p.time === time)!.db
+  expect(at(active, 0.035)).toBeLessThan(at(aside, 0.035))
+  expect(at(active, 0.14)).toBeGreaterThan(at(aside, 0.14))
+  expect(at(active, 0.3)).toBe(at(aside, 0.3))
+  expect(plan({ ...passing, midi: key.midi }).phrase.strongReturn).toBeGreaterThan(0)
+  expect(plan(passing, { ...end, velocity: 54 }).phrase.strongReturn).toBe(0)
+  expect(plan({ ...passing, seconds: 0.1 }).phrase.repeated).toBe(0)
+  expect(plan({ ...passing, expression: undefined }).phrase.repeated).toBe(0)
+  expect(plan({ ...passing, midi: 52 }).phrase.repeated).toBe(0)
+})
+
+// 同一组音沿时间轴平移，琴槌的力度不能随浮点秒的尾差改变。
+function touchAt({
+  gap = 0,
+  shift = 0,
+  before = 200,
+  after = 200,
+  tail = 0,
+  head = 0,
+  dip,
+}: {
+  gap?: number
+  shift?: number
+  before?: number
+  after?: number
+  tail?: number
+  head?: number
+  dip?: number
+}) {
+  let pos = shift
+  const notes: Phrasing = [58, 60, 60, 62, 63].map((key, i) => {
+    if (i === 2) pos += gap
+    const start = pos
+    pos += i === 1 ? before : i === 2 ? after : 200
+    return [start, pos, key, 86]
+  })
+  const curves = notes.map(([a, b], i) => {
+    const n = Math.ceil((b - a) / 10)
+    const levels = Array<number>(n).fill(1)
+    if (i === 1 && tail) levels.fill(0.12, -tail)
+    if (i === 2 && head) levels.fill(0.12, 0, head)
+    return {
+      ...measured,
+      levels,
+      brightness: Array(n).fill(35),
+      cents: Array(n).fill(0),
+      backingDb: -31,
+      pianoDipDb: i === 1 ? dip : undefined,
+    }
+  })
+  const track = demoTrack(notes, curves)
+  const key = track[2]!
+  const plan = planStrikes(track, silence).get(key.start)!
+  const shape = pianoContour(key.expression!, pianoJoin(key, track[3]), undefined, plan)
+  function db(time: number) {
+    if (!shape) return 0
+    return addContour(shape, [{ time, db: 0 }]).find((point) => point.time === time)!.db
+  }
+  return { ...plan.phrase, db, restrike: key.restrike, gap: pianoJoin(track[1]!, key).gap }
+}
+
+test('25 毫秒休止与 85 毫秒换气不随整句平移改变，接近换气时逐步松手', () => {
+  const original = touchAt({ gap: 25, tail: 12 })
+  expect(original.restrike).toBeUndefined()
+  expect(touchAt({ gap: 24, tail: 12 }).restart).toBeCloseTo(1, 6)
+  for (const shift of [0, 15, 100, 137]) {
+    const repeat = touchAt({ gap: 25, tail: 12, shift })
+    expect(repeat.gap).toBe(0.025)
+    expect(repeat.restart).toBe(0)
+    expect(repeat.db(0.01)).toBeCloseTo(original.db(0.01), 6)
+    expect(touchAt({ gap: 85, shift }).strongReturn).toBeCloseTo(0, 6)
+  }
+  expect(touchAt({ gap: 75 }).strongReturn).toBeCloseTo(0.5, 6)
+  expect(touchAt({ gap: 65 }).strongReturn).toBeCloseTo(1, 6)
+})
+
+test('跨在同键交界两侧的气口也能阻断连击，不把普通轻声当作收声', () => {
+  expect(touchAt({ tail: 5, head: 5, dip: 21.3 }).strongReturn).toBe(0)
+  expect(touchAt({ dip: 19 }).strongReturn).toBe(0)
+  expect(touchAt({ tail: 5, head: 5 }).strongReturn).toBe(0)
+  expect(touchAt({ tail: 5, head: 0 }).strongReturn).toBeGreaterThan(0.9)
+  expect(touchAt({ dip: 12 }).strongReturn).toBeCloseTo(0.5)
+  expect(touchAt({ dip: 2 }).strongReturn).toBeCloseTo(1)
+})
+
+test('连续回键的时值和辅音长度只差一毫秒时，槌头不出现突变', () => {
+  const before = touchAt({ before: 125, tail: 7 })
+  const after = touchAt({ before: 126, tail: 7 })
+  expect(before.restart).toBe(0)
+  expect(after.restart).toBeGreaterThan(0)
+  expect(Math.abs(before.db(0.019) - after.db(0.019))).toBeLessThan(0.15)
+  expect(
+    Math.abs(touchAt({ after: 110 }).db(0.01) - touchAt({ after: 111 }).db(0.01)),
+  ).toBeLessThan(0.15)
+  expect(touchAt({ after: 111 }).strongReturn).toBeLessThan(0.03)
+})
+
+test('琴头只在低鼓与中高频同时遮挡时突出，极短音、强击和手改音保持原样', () => {
+  const key = { ...first, velocity: 58, expression: measured }
+  const amount = (pcm: DataView, note: DemoEvent = key) =>
+    planStrikes([note], pcm).get(note.start)!.masked
+  const collision = beat(13200, 5400)
+  expect(amount(collision)).toBeGreaterThan(0.75)
+  expect(amount(beat(0, 5400))).toBe(0)
+  expect(amount(beat(13200, 0))).toBe(0)
+  expect(amount(beat(13200, 5400, 0.22))).toBe(0)
+  expect(amount(collision, { ...key, seconds: 0.1 })).toBe(0)
+  expect(amount(collision, { ...key, midi: 73 })).toBe(0)
+  expect(amount(collision, { ...key, velocity: 88 })).toBe(0)
+  expect(amount(collision, { ...key, expression: curve })).toBe(0)
+})
+
+test('避开鼓声的琴头在 75 毫秒内恢复，续播只接入原来的音身', () => {
+  const key = { ...first, velocity: 62, expression: measured }
+  const plan = planStrikes([key], beat(13000, 6800)).get(0)!
+  const strike = pianoStrike(plan, 'normal', sample(), key.velocity, 0, 0)
+  const isolated = { ...strike, focusDb: 0, bodyDb: 0, tailDb: 0, transientDb: 0, shadeDb: 0 }
+  const changes: number[][] = []
+  const add = (...values: number[]) => changes.push(values)
+  const filter = {
+    type: '',
+    frequency: { value: 0 },
+    Q: { value: 0 },
+    gain: { setValueAtTime: add, linearRampToValueAtTime: add },
+  }
+  const source = {
+    context: { createBiquadFilter: () => filter },
+    connect: (target: unknown) => target,
+  } as unknown as AudioNode
+  expect(colorStrike(source, isolated, 3, true)).toBe(source)
+  expect(changes).toHaveLength(0)
+  expect(colorStrike(source, isolated, 3, false)).toBe(filter)
+  expect(filter.type).toBe('peaking')
+  expect(filter.frequency.value).toBe(strike.edgeHz)
+  expect(strike.edgeDb).toBeGreaterThan(0)
+  expect(changes).toEqual([
+    [strike.edgeDb, 3],
+    [strike.edgeDb, 3.029],
+    [0, 3.075],
+  ])
+  expect(colorStrike(source, { ...isolated, tailDb: -2 }, 3, true)).toBe(filter)
+  expect(filter.type).toBe('highshelf')
+  expect(changes).toHaveLength(3)
+})
 
 function strike(note = second, previous: DemoEvent = first, buffer = sample()) {
   const plan = planStrikes([previous, note], silence)

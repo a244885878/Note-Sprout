@@ -2,50 +2,14 @@ import { expect, test } from 'vitest'
 import { readExpression } from '../src/library/expression'
 import { readPhrasing, type Phrasing } from '../src/library/phrasing'
 import { checkVocalTurns, vocalTurns } from '../src/importer/vocalTurns'
+import { curves, glide, sungGlide, voice } from './recordingFixture'
 
 const signal = new AbortController().signal
 
-// 只有可控的基频、泛音和包络。相同的谱可以对应连滑、另一次发声或收尾。
-function voice(
-  pitch: (ms: number) => number,
-  level: (ms: number) => number = () => 0.3,
-  bright: (ms: number) => number = () => 0.12,
-) {
-  const bytes = new ArrayBuffer(44100)
-  const pcm = new DataView(bytes)
-  let phase = 0
-  for (let i = 0; i < 22050; ++i) {
-    const t = i / 22.05
-    phase += 2 * Math.PI * (440 / 22050) * 2 ** ((pitch(t) - 69) / 12)
-    pcm.setInt16(
-      i * 2,
-      Math.round(32767 * level(t) * (Math.sin(phase) + bright(t) * Math.sin(phase * 4))),
-      true,
-    )
-  }
-  return bytes
-}
-
-const glide = (t: number) => 60 + Math.max(0, Math.min(1, (t - 186) / 130))
 const notes: Phrasing = [
   [100, 245, 60, 72],
   [250, 518, 61, 67],
 ]
-function curves(rows: Phrasing) {
-  return rows.map(([s, e]) => {
-    const n = Math.ceil((e - s) / 10)
-    return {
-      step: 0.01,
-      levels: Array<number>(n).fill(1),
-      brightness: Array<number>(n).fill(45),
-      cents: Array<number>(n).fill(0),
-      backingDb: -24,
-      pianoDipDb: 0,
-      pianoBalanceDb: 1,
-    }
-  })
-}
-
 function aligned(track: Awaited<ReturnType<typeof vocalTurns>>) {
   expect(readPhrasing(track.notes, 1)).toEqual(track.notes)
   expect(track.curves).toHaveLength(track.notes.length)
@@ -289,11 +253,7 @@ test('滑入后同键再发声时只轻带一次，已有的相邻同键不重�
     [40, 170, 60, 72],
     [170, 940, 61, 67],
   ]
-  const bump = (t: number) => Math.max(0, 1 - Math.abs(t - 685) / 65)
-  const pitch = (t: number) => glide(t + 80) + bump(t)
-  const level = (t: number) =>
-    0.25 - 0.046 * Math.max(0, 1 - Math.abs(t - 627) / 33) + 0.064 * bump(t)
-  const audio = voice(pitch, level, (t) => (t < 705 ? 0.08 : 0.28))
+  const { audio, bump, pitch } = sungGlide()
   const result = await vocalTurns(audio, n, curves(n), 200, signal)
   expect(result.notes).toHaveLength(2)
   const second = result.notes[1]!

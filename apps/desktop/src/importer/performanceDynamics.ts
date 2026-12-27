@@ -24,7 +24,7 @@ export function measurePower(samples: number, sample: (i: number) => number, ori
   }
 }
 
-// 人声和琴声都按移动前的同一批窗口比较，不能因为调整了落键就把误差移出测量窗。
+// 先确定换气、滑音与落键位置，再用同一批窗口比较人声和琴声。两遍测量之间不移动音符。
 export function stroke(power: Power, notes: Phrasing, i: number): Stroke {
   const [start, end] = notes[i]!
   const samples: number[] = []

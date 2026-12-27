@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { pianoStrokes } from '../../src/importer/pianoLevels'
+import * as recording from '../../src/band/recordingPcm'
 import { originalFile } from '../../src/collection/cache'
 import { restoreEntries } from '../../src/collection/context'
 import { buildSong } from '../../src/importer/definition'
@@ -8,12 +10,14 @@ import * as grid from '../../src/transcribe/melodyGrid'
 import { recover, recoverPcm } from '../../src/transcribe/residual'
 import { needsVoiceReview, rebuildVoice, restoreScore } from '../../src/transcribe/restore'
 import { analysisVersion } from '../../src/transcribe/version'
+import { curves, recordingWave, sungGlide } from '../recordingFixture'
+import type { Phrasing } from '../../src/library/phrasing'
 
 vi.mock('../../src/collection/cache', () => ({ originalFile: vi.fn() }))
 vi.mock('../../src/transcribe/residual', () => ({ recover: vi.fn(), recoverPcm: vi.fn() }))
 vi.mock('../../src/importer/pianoLevels', () => ({
   pianoLevels: async () => [-2200],
-  pianoStrokes: async () => [{ attack: -22 }],
+  pianoStrokes: vi.fn(async () => [{ attack: -22 }]),
 }))
 vi.mock('../../src/importer/runEnhancement', () => ({ runEnhancement: vi.fn() }))
 const { detect } = vi.hoisted(() => ({ detect: vi.fn() }))
@@ -178,6 +182,220 @@ test('第二版录音谱只在首次选用时核对孤立高音，其余按键�
   expect(originalFile).toHaveBeenCalledTimes(1)
   expect(old).toEqual(before)
   expect(song.solo.phrasing).toEqual(before.sheet.phrasing)
+  expect(recover).not.toHaveBeenCalled()
+})
+
+function repeatedScore(version: number, old: number) {
+  const phrasing = [
+    [0, 200, 60, 75],
+    [209, 409, 60, 72],
+  ]
+  const expression = phrasing.map(() => ({
+    step: 0.01,
+    cents: Array(20).fill(0),
+    levels: Array(20).fill(1),
+    brightness: Array(20).fill(45),
+    backingDb: -23,
+    pianoDipDb: 1,
+    pianoBalanceDb: old,
+    pianoDampDb: old,
+    pianoAccentDb: 0.6,
+  }))
+  return stacked({ performanceVersion: version, phrasing, expression })
+}
+
+test('第二至四版自动同键谱按最终按键校准，更新只在内存生效，旧补偿不叠加', async () => {
+  const samples = new DataView(new ArrayBuffer(22050 * 4))
+  vi.spyOn(recording, 'readBacking').mockResolvedValue(samples)
+  const strokes = vi.mocked(pianoStrokes)
+  strokes.mockResolvedValue([{ attack: -27, dip: 1 }, { attack: -23 }])
+  let reference
+  for (const version of [2, 3, 4]) {
+    const data = repeatedScore(version, version - 3)
+    const before = structuredClone(data)
+    const { song } = saved(data)
+    expect(needsVoiceReview(song)).toBe(true)
+    const first = await restoreScore(song, backing, signal)
+    expect(first?.fallback).toBeUndefined()
+    expect(await restoreScore(song, backing, signal)).toBe(first)
+    expect(strokes).toHaveBeenCalledTimes(2)
+    expect(strokes.mock.calls[0]![0]).toEqual(data.sheet.phrasing)
+    expect(strokes.mock.calls[0]![3]).toBe(samples)
+    for (const point of strokes.mock.calls[0]![1] as Record<string, unknown>[]) {
+      expect(point.pianoAccentDb).toBe(0.6)
+      expect(point.pianoBalanceDb).toBeUndefined()
+      expect(point.pianoDampDb).toBeUndefined()
+    }
+    const demo = first!.solo.demo!
+    if (reference) expect(demo).toEqual(reference)
+    reference = demo
+    expect(data).toEqual(before)
+    expect(first?.harmony).toBe(song.harmony)
+    expect(first?.vocal).toBe(song.vocal)
+    strokes.mockClear()
+  }
+  expect(runEnhancement).not.toHaveBeenCalled()
+  expect(needsVoiceReview(saved(repeatedScore(5, 0.2)).song)).toBe(false)
+})
+
+test('旧谱听不到实录时仍能选用，复听中断不缓存半成品，重试成功后才复用', async () => {
+  const data = repeatedScore(4, -0.7)
+  const before = structuredClone(data)
+  const load = vi
+    .spyOn(recording, 'readBacking')
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue(new DataView(new ArrayBuffer(22050 * 4)))
+  const strokes = vi.mocked(pianoStrokes)
+  const legacy = await restoreScore(saved(data).song, backing, signal)
+  expect(legacy?.solo.demo?.[0]?.expression?.pianoBalanceDb).toBe(-0.7)
+  expect(strokes).not.toHaveBeenCalled()
+  const { song } = saved(data)
+  const abort = new AbortController()
+  const played = [{ attack: -24 }, { attack: -23 }]
+  strokes
+    .mockRejectedValueOnce(new Error('采样不可用'))
+    .mockResolvedValueOnce(played)
+    .mockImplementationOnce(async () => {
+      abort.abort()
+      return played
+    })
+    .mockResolvedValue(played)
+  const failed = await restoreScore(song, backing, signal)
+  expect(failed?.fallback).toBe(true)
+  expect(failed?.solo).toBe(song.solo)
+  expect(await restoreScore(song, backing, abort.signal)).toBeUndefined()
+  const retried = await restoreScore(song, backing, signal)
+  expect(retried?.fallback).toBeUndefined()
+  expect(await restoreScore(song, backing, signal)).toBe(retried)
+  expect(load).toHaveBeenCalledTimes(4)
+  expect(strokes).toHaveBeenCalledTimes(5)
+  expect(data).toEqual(before)
+})
+
+test('同键之间有休止、实测曲线缺失或手工编辑的旧谱不会触发整曲校准', () => {
+  const old = repeatedScore(4, 1)
+  for (const change of [
+    { title: '手动校对' },
+    { expression: [old.sheet.expression[0], null] },
+    {
+      expression: curves([
+        [0, 200, 60, 75],
+        [209, 409, 60, 72],
+      ]).map((c) => ({ ...c, pianoBalanceDb: undefined })),
+    },
+    {
+      phrasing: [
+        [0, 200, 60, 75],
+        [225, 425, 60, 72],
+      ],
+    },
+    { nativeKey: undefined },
+  ]) {
+    expect(needsVoiceReview(saved(automatic({ ...old.sheet, ...change })).song)).toBe(false)
+  }
+})
+
+function overlap() {
+  const phrasing = [
+    [110, 310, 60, 71],
+    [310, 450, 61, 65],
+    [450, 820, 60, 71],
+  ]
+  const expression = phrasing.map(([a, b]) => {
+    const n = Math.ceil((b! - a!) / 10)
+    return {
+      step: 0.01,
+      cents: Array(n).fill(0),
+      levels: Array(n).fill(1),
+      brightness: Array(n).fill(40),
+      backingDb: -21,
+      pianoBalanceDb: 0.4,
+      pianoDampDb: 5,
+    }
+  })
+  const samples = new Int16Array(22050)
+  for (let i = 0; i < samples.length; i++) {
+    const time = (2 * Math.PI * i) / 22050
+    samples[i] = Math.round(
+      6000 * Math.sin(261.6256 * time) +
+        3200 * Math.sin(523.2511 * time) +
+        3000 * Math.sin(329.6276 * time),
+    )
+  }
+  vi.mocked(recoverPcm).mockResolvedValue(samples.buffer)
+  return { phrasing, expression }
+}
+
+test('合并误认的短邻音后才形成同键时，按保留的两次落键重测制音', async () => {
+  const { phrasing, expression } = overlap()
+  const wav = new Blob([recordingWave()], { type: 'audio/wav' })
+  const strokes = vi.mocked(pianoStrokes)
+  strokes.mockResolvedValue([{ attack: -24, dip: 1 }, { attack: -23 }])
+  for (const performanceVersion of [2, 3, 4]) {
+    const data = stacked({ phrasing, expression, performanceVersion })
+    const { song } = saved(data)
+    const result = await restoreScore(song, wav, signal)
+    const track = [[110, 450, 60, 71], phrasing[2]]
+    expect(result?.solo.phrasing).toEqual(track)
+    expect(strokes).toHaveBeenCalledTimes(2)
+    expect(strokes.mock.calls[0]![0]).toEqual(track)
+    expect(strokes.mock.calls[0]![3]).toBeInstanceOf(DataView)
+    expect(strokes.mock.calls[0]![1]).not.toContainEqual(
+      expect.objectContaining({ pianoDampDb: 5 }),
+    )
+    expect(expression[1]!.pianoDampDb).toBe(5)
+    strokes.mockClear()
+  }
+})
+
+test('滑入后重新分字时，即使新字已清除旧补偿，仍按最终的同键连击校准', async () => {
+  const { audio } = sungGlide()
+  vi.mocked(recoverPcm).mockResolvedValue(audio)
+  const wav = new Blob([recordingWave()], { type: 'audio/wav' })
+  const strokes = vi.mocked(pianoStrokes)
+  strokes.mockResolvedValue([{ attack: -24, dip: 1 }, { attack: -23 }])
+  const head = [40, 170, 60, 72] as const
+  const cases: Phrasing[] = [
+    [[...head], [170, 940, 61, 67]],
+    [[...head], [170, 565, 61, 67], [570, 940, 61, 64]],
+  ]
+  for (const performanceVersion of [2, 3]) {
+    for (const phrasing of cases) {
+      const expression = curves(phrasing)
+      const { song } = saved(stacked({ phrasing, expression, performanceVersion, bpm: 200 }))
+      const result = await restoreScore(song, wav, signal)
+      const track = result?.solo.phrasing
+      expect(track?.map((row) => row[2])).toEqual([61, 61])
+      expect(strokes).toHaveBeenCalledTimes(2)
+      expect(strokes.mock.calls[0]![0]).toEqual(track)
+      expect(expression[0]!.pianoBalanceDb).toBe(1)
+      strokes.mockClear()
+    }
+  }
+})
+
+test('第四版复核重叠的短邻音，保留下一字、原库与手校结果，第五版选曲不再分析', async () => {
+  const { phrasing, expression } = overlap()
+  const older = stacked({ phrasing, expression, performanceVersion: 4 })
+  const original = structuredClone(older)
+  const { song } = saved(older)
+  expect(needsVoiceReview(song)).toBe(true)
+  const result = await restoreScore(song, backing, signal)
+  expect(result?.solo.phrasing).toEqual([[110, 450, 60, 71], phrasing[2]])
+  expect(result?.solo.demo?.[0]?.expression?.pianoBalanceDb).toBe(0.4)
+  expect(result?.harmony).toBe(song.harmony)
+  expect(await restoreScore(song, backing, signal)).toBe(result)
+  expect(older).toEqual(original)
+  for (const changes of [{ performanceVersion: 5 }, { title: '手校' }, { nativeKey: undefined }]) {
+    const protectedScore = saved(
+      stacked({ phrasing, expression, performanceVersion: 4, ...changes }),
+    ).song
+    expect(needsVoiceReview(protectedScore)).toBe(false)
+    expect(await restoreScore(protectedScore, backing, signal)).toBeUndefined()
+  }
+  expect(originalFile).toHaveBeenCalledTimes(1)
+  expect(recoverPcm).toHaveBeenCalledTimes(1)
+  expect(runEnhancement).not.toHaveBeenCalled()
   expect(recover).not.toHaveBeenCalled()
 })
 

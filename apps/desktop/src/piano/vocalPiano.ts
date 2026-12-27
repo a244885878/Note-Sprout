@@ -1,4 +1,4 @@
-import type { DemoEvent } from '../library/phrasing'
+import { noteGap, type DemoEvent } from '../library/phrasing'
 import type { Expression } from '../library/expression'
 import type { articulation, phraseTouch } from './articulation'
 
@@ -53,7 +53,7 @@ function shortVowel(curve: Expression, seconds: number, dip: number) {
 }
 
 export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = false) {
-  const silence = next ? Math.max(0, next.start - note.start - note.seconds) : Infinity
+  const silence = next ? Math.max(0, noteGap(note, next)) : Infinity
   // 器乐没有清辅音。只衔接数帧内的换指，明确的短休止及时收弦。
   const gap = instrumental && silence >= 0.055 ? Infinity : silence
   // 句内保持琴弦共鸣。三度下行接到轻音时，旧弦过响会盖过新音的
@@ -228,26 +228,41 @@ export function pianoContour(
   // 中途续播不重放槌音，余振与抬指仍沿用本键的时间轴。
   const line = gesture?.phrase
   if (line?.room && join.seconds > 0.11) {
-    const { room, flow, opening } = line
+    const { room, flow, opening, strongReturn } = line
     const { early = 0, fall = 0 } = decay ?? {}
     // 前一字确实收声时，琴槌随下一字重新落下。连续的元音不触发。
     const force = Math.min(1, Math.max(0, ((curve.levels[0] ?? 0) - 0.68) / 0.52))
     const restart = line.restart * (2.25 + 1.58 * force) * (1 - 0.38 * line.short)
+    // 短句里连续回到同一键时，强音由琴身接住。换气后的重新起音
+    // 和轻触不重复减弱，余音仍按实际抬指时间制音。
+    const hand = strongReturn * (1 - line.restart)
+    const first = -0.78 * flow - 1.13 * room - opening - 3.2 * hand
+    const later = -0.45 * flow - 0.16 * room - 0.92 * opening - 2.85 * hand
     const shape = [
-      { time: 0.01, db: -0.78 * flow - 1.13 * room - opening + restart },
+      { time: 0.01, db: first + restart },
+      // 保留原始两点间的斜率，避免刚检测到辅音就在 19 ms 处多敲一下。
       ...(restart
-        ? [{ time: 0.019, db: 0.82 * restart - 0.64 * flow - 0.72 * room - opening }]
+        ? [{ time: 0.019, db: first + ((later - first) * 9) / 25 + 0.82 * restart }]
         : []),
-      { time: 0.035, db: -0.45 * flow - 0.16 * room - 0.92 * opening + 0.64 * restart },
+      { time: 0.035, db: later + 0.64 * restart },
       {
         time: 0.077,
-        db: 0.47 * flow + 0.14 * room - 0.09 * opening - 0.08 * early - 0.3 * line.restart,
+        db:
+          0.47 * flow +
+          0.14 * room -
+          0.09 * opening -
+          0.08 * early -
+          0.3 * line.restart -
+          0.6 * hand,
       },
-      { time: 0.14, db: 0.34 * room + 0.32 * opening + 0.8 * early },
+      { time: 0.14, db: 0.34 * room + 0.32 * opening + 0.8 * early + 0.64 * hand },
       { time: 0.3, db: 0.66 * room + fall },
       { time: 0.55, db: 0.66 * room + 0.7 * fall },
       { time: 0.92, db: 0.66 * room },
     ]
+    // 很短的音没有足够的音身来承接重心，逐渐加入这层力度。
+    const depth = Math.min(1, (join.seconds - 0.11) / 0.04)
+    if (depth < 1) for (const point of shape) point.db *= depth
     const release = join.repeatRelease
     if (line.stop && release && join.seconds < 0.34) {
       const unit = (x: number) => Math.min(1, Math.max(0, x))

@@ -7,7 +7,7 @@ type VocalCurve = Expression & { brightness: number[]; backingDb: number }
 type Boundary = 'glide' | 'late' | 'rise' | 'quiet' | 'inside'
 type Candidate = { left: VocalCurve; right: VocalCurve; kind: Boundary }
 
-function measuredCurve(curve: Expression | undefined): curve is VocalCurve {
+export function measuredCurve(curve: Expression | undefined): curve is VocalCurve {
   return curve?.step === 0.01 && !!curve.brightness && curve.backingDb != null
 }
 
@@ -228,7 +228,7 @@ function lastSyllable(pcm: DataView, start: number, end: number, key: number, st
 
 // 重新划分已有表情，保留原时间轴。换到同一元音的落点时，弯音仍相对新琴键。
 // 同一击里包含两段原始曲线时取各自的时间位置，不把滑入的字头重音再加一次。
-function segment(
+export function segment(
   a: Note,
   left: VocalCurve,
   b: Note,

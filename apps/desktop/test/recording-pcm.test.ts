@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { attackLevel, readBacking, recordedPcm } from '../src/band/recordingPcm'
 import { recordedBand } from '../src/band/recorded'
 import { connectOutput } from '../src/piano/volume'
+import { recordingWave as wave } from './recordingFixture'
 
 const rate = 22050
 
@@ -25,28 +26,6 @@ test('落键测量分开计算两侧功率，忽略低鼓和本键之外的声�
   expect(attackLevel(stereo, 0.95, 0.2)).toBeCloseTo(mid, 1)
   expect(attackLevel(stereo, 1, 0.2)).toBeUndefined()
 })
-
-function wave() {
-  const bytes = new DataView(new ArrayBuffer(44 + rate * 4 * 5))
-  const put = (at: number, tag: string) =>
-    [...tag].forEach((c, i) => bytes.setUint8(at + i, c.charCodeAt(0)))
-  put(0, 'RIFF')
-  put(8, 'WAVEfmt ')
-  put(36, 'data')
-  bytes.setUint32(4, bytes.byteLength - 8, true)
-  bytes.setUint32(16, 16, true)
-  bytes.setUint16(20, 1, true)
-  bytes.setUint16(22, 2, true)
-  bytes.setUint32(24, rate, true)
-  bytes.setUint32(28, rate * 4, true)
-  bytes.setUint16(32, 4, true)
-  bytes.setUint16(34, 16, true)
-  bytes.setUint32(40, bytes.byteLength - 44, true)
-  bytes.setInt16(44, 8192, true)
-  bytes.setInt16(46, -8192, true)
-  bytes.setInt16(44 + 2 * rate * 4, 4096, true)
-  return bytes.buffer
-}
 
 function gain() {
   return {
