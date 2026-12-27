@@ -89,14 +89,20 @@ function repeatedPiano(source: Phrasing, curves: unknown[], final = source) {
   return calibrated
 }
 
+// 第二至五版仍保留逐字测量。第五版已确定最终落键，只需更新钢琴补偿。
+function measuredPerformance(version: unknown) {
+  return version === 2 || version === 3 || version === 4 || version === 5
+}
+
 export function canReviewPerformance(data: Definition): data is VocalDraft {
   if (!automatic(data)) return false
   if (!data.sheet.nativeVersion) return !data.sheet.performanceVersion
   if (!enhancedKey(data)) return false
   const { performanceVersion, phrasing, expression } = data.sheet
-  if (performanceVersion === 2 || performanceVersion === 3 || performanceVersion === 4) {
+  if (measuredPerformance(performanceVersion)) {
     const notes = readPhrasing(phrasing, maxAudioSeconds)
     if (!notes || !Array.isArray(expression)) return false
+    if (performanceVersion === 5) return repeatedPiano(notes, expression)
     return (
       (performanceVersion === 2 && notes.some((_, i) => isolatedPeak(notes, i, expression))) ||
       (performanceVersion !== 4 && checkVocalTurns(notes, expression, data.sheet.bpm)) ||
@@ -149,11 +155,7 @@ export async function enhanceHere(
 ) {
   const { originalScore, pcm } = await prepare(data, original, backing, signal, true)
   const { sheet } = originalScore.data
-  if (
-    sheet.performanceVersion === 2 ||
-    sheet.performanceVersion === 3 ||
-    sheet.performanceVersion === 4
-  ) {
+  if (measuredPerformance(sheet.performanceVersion)) {
     const { notes } = originalScore
     // 已有实测力度的谱只听可疑片段。只有第二版遗留的异常跳高还需重新运行声部分析。
     if (
@@ -366,14 +368,14 @@ async function applyChanges(
       cents: extend(curve.cents.map((c) => Math.max(-350, Math.min(350, c - offset)))),
     }
   })
+  const reviewNotes = timed && performance && data.sheet.performanceVersion !== 5
   const turns =
-    timed && performance && data.sheet.performanceVersion !== 4
+    reviewNotes && data.sheet.performanceVersion !== 4
       ? await vocalTurns(performance.pcm, phrasing, aligned, data.sheet.bpm, signal)
       : { notes: phrasing, curves: aligned, changes: 0 }
-  const reviewed =
-    timed && performance
-      ? await reviewAnchors(performance.pcm, turns.notes, turns.curves, data.sheet.bpm, signal)
-      : { notes: phrasing, curves: aligned, pitchChanges: 0, removed: 0 }
+  const reviewed = reviewNotes
+    ? await reviewAnchors(performance.pcm, turns.notes, turns.curves, data.sheet.bpm, signal)
+    : { notes: phrasing, curves: aligned, pitchChanges: 0, removed: 0 }
   pitchChanges += reviewed.pitchChanges
   touchChanges += turns.changes + reviewed.removed
   signal.throwIfAborted()
@@ -386,7 +388,7 @@ async function applyChanges(
     // 旧格式伴奏无法提供逐键的鼓点信息，不替换旧谱已经测好的力度。
     if (fresh || samples) {
       expression = await calibrate(reviewed.notes, expression, performance.pcm, samples, signal)
-      if (fresh && samples) calibration.push('piano-strokes-v3')
+      if (samples) calibration.push('piano-strokes-v4')
     }
   }
   const identity = [source, score, reviewed.notes, ...calibration]
@@ -401,7 +403,7 @@ async function applyChanges(
       sheet: {
         ...data.sheet,
         nativeVersion: 1,
-        ...(timed && { performanceVersion: 5 }),
+        ...(timed && { performanceVersion: 6 }),
         nativeKey,
         phrasing: reviewed.notes,
         expression,

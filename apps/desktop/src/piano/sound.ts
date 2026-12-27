@@ -351,13 +351,20 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
           : 0
       // 短音之后再弹同一键，保留辅音处渐弱的余响。换气、跨句和
       // 手工改谱不延长。慢放时仍遵守演奏时钟的延音上限。
+      const room = touchPlan?.phrase.room ?? 0
       const between =
         pianoNote?.repeat &&
         pianoNote.recordedNext &&
         pianoNote.gap > 0.13 &&
         pianoNote.gap < 0.31 &&
         pianoNote.seconds < 0.25
-          ? (touchPlan?.phrase.room ?? 0) * Math.min(1, (0.31 - pianoNote.gap) / 0.062)
+          ? room *
+            Math.min(
+              1,
+              (pianoNote.gap - 0.13) / 0.05,
+              (0.31 - pianoNote.gap) / 0.062,
+              (0.25 - pianoNote.seconds) / 0.05,
+            )
           : 0
       const bridge = between && pianoNote ? Math.max(0, pianoNote.gap / rate - wanted) * between : 0
       const resonance = Math.min(maxRing, wanted + 0.77 * bridge)
@@ -391,7 +398,10 @@ export function createPlayer<T extends BaseAudioContext>(tone: Tone, context: T)
         : leap
           ? Math.min((0.021 - 0.007 * link) * pianoNote.leapLift, remaining * 0.18)
           : Math.min(0.014 - (0.01 + 0.004 * connectedVowel) * link, remaining * 0.18)
-      const breathTime = layer && pianoNote?.recordedNext ? breathLift(pianoNote.gap, rate) : 0
+      const breathTime =
+        layer && pianoNote?.recordedNext
+          ? breathLift(pianoNote.gap, rate, pianoNote.seconds, room)
+          : 0
       // 慢放触及余音上限时先扣除交叠部分，不能把已经截掉的时长
       // 再从前一键扣一次。手弹晚松手时也只计算剩下的余音。
       const clipped = layer && pianoNote?.recordedNext ? Math.max(0, wanted - resonance) : 0

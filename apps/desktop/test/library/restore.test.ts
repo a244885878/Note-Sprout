@@ -204,13 +204,13 @@ function repeatedScore(version: number, old: number) {
   return stacked({ performanceVersion: version, phrasing, expression })
 }
 
-test('第二至四版自动同键谱按最终按键校准，更新只在内存生效，旧补偿不叠加', async () => {
+test('第二至五版自动同键谱按最终按键校准，更新只在内存生效，旧补偿不叠加', async () => {
   const samples = new DataView(new ArrayBuffer(22050 * 4))
   vi.spyOn(recording, 'readBacking').mockResolvedValue(samples)
   const strokes = vi.mocked(pianoStrokes)
   strokes.mockResolvedValue([{ attack: -27, dip: 1 }, { attack: -23 }])
   let reference
-  for (const version of [2, 3, 4]) {
+  for (const version of [2, 3, 4, 5]) {
     const data = repeatedScore(version, version - 3)
     const before = structuredClone(data)
     const { song } = saved(data)
@@ -235,7 +235,7 @@ test('第二至四版自动同键谱按最终按键校准，更新只在内存�
     strokes.mockClear()
   }
   expect(runEnhancement).not.toHaveBeenCalled()
-  expect(needsVoiceReview(saved(repeatedScore(5, 0.2)).song)).toBe(false)
+  expect(needsVoiceReview(saved(repeatedScore(6, 0.2)).song)).toBe(false)
 })
 
 test('旧谱听不到实录时仍能选用，复听中断不缓存半成品，重试成功后才复用', async () => {
@@ -374,7 +374,31 @@ test('滑入后重新分字时，即使新字已清除旧补偿，仍按最终�
   }
 })
 
-test('第四版复核重叠的短邻音，保留下一字、原库与手校结果，第五版选曲不再分析', async () => {
+test('第五版即使有邻音和连击也只重测钢琴，保留全部按键与原声曲线', async () => {
+  const { phrasing, expression } = overlap()
+  phrasing.push([820, 960, 60, 68])
+  expression.push(structuredClone(expression[1]!))
+  const data = stacked({ phrasing, expression, performanceVersion: 5 })
+  const before = structuredClone(data)
+  const { song } = saved(data)
+  const strokes = vi.mocked(pianoStrokes)
+  strokes.mockResolvedValue(phrasing.map(() => ({ attack: -22, dip: 2 })))
+  const result = await restoreScore(
+    song,
+    new Blob([recordingWave()], { type: 'audio/wav' }),
+    signal,
+  )
+  expect(result?.solo.phrasing).toEqual(phrasing)
+  expect(strokes).toHaveBeenCalledTimes(2)
+  for (const [track] of strokes.mock.calls) expect(track).toEqual(phrasing)
+  expect(result?.solo.demo?.map((key) => key.expression?.levels)).toEqual(
+    expression.map((e) => e.levels),
+  )
+  expect(runEnhancement).not.toHaveBeenCalled()
+  expect(data).toEqual(before)
+})
+
+test('第四版复核重叠的短邻音，保留下一字、原库与手校结果，第五版无连击时不再分析', async () => {
   const { phrasing, expression } = overlap()
   const older = stacked({ phrasing, expression, performanceVersion: 4 })
   const original = structuredClone(older)

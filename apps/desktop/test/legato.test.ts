@@ -1201,6 +1201,43 @@ test.each([0.5, 1, 1.25])('速度 %s 时只在短气口提前制音，按键时�
   for (const gap of [0, 0.05, 0.27, Infinity]) expect(breathLift(gap, speed)).toBe(0)
 })
 
+test('同键短音的制音时刻不会随一毫秒的气口差或伴奏强度突变', () => {
+  function damp(gap: number, backingDb = -31) {
+    const track = demoTrack(
+      [
+        [0, 200, 57, 70],
+        [200, 400, 58, 70],
+        [400, 520, 60, 70],
+        [520 + gap, 720 + gap, 60, 70],
+        [720 + gap, 920 + gap, 62, 70],
+      ],
+      [20, 20, 12, 20, 20].map((count) => ({
+        step: 0.01,
+        levels: Array<number>(count).fill(1),
+        brightness: Array<number>(count).fill(38),
+        cents: Array<number>(count).fill(0),
+        backingDb,
+        pianoDipDb: 0,
+      })),
+    )
+    const { synth, gains } = instrument('piano')
+    synth.beginTake(track, new DataView(new ArrayBuffer(22050 * 4 * 2)))
+    synth.playDemo(track, 2, 1)
+    return gains[2]!.setValueAtTime.mock.calls.at(-1)![1]
+  }
+  expect(Math.abs(damp(131) - damp(130))).toBeLessThan(0.005)
+  expect(Math.abs(damp(130, -19) - damp(130, -20))).toBeLessThan(0.012)
+  expect(damp(130, -31)).toBeLessThan(damp(130, -19))
+})
+
+test('短经过音在明确的气口略早抬指，连唱和句末休止保持原本的余响', () => {
+  for (const speed of [0.5, 1, 1.25]) {
+    expect(breathLift(0.12, speed, 0.108)).toBeGreaterThan(breathLift(0.12, speed, 0.2))
+    expect(breathLift(0.12, speed, 0.3)).toBe(breathLift(0.12, speed))
+    for (const gap of [0, 0.02, 0.07, 0.3, Infinity]) expect(breathLift(gap, speed, 0.1)).toBe(0)
+  }
+})
+
 test('分轨的高频柔化保留轻声应答的明亮度，无伴奏的谱不做补偿', () => {
   const heard = (velocity: number, color: number, level: number, backingDb?: number) =>
     vocalTouch(

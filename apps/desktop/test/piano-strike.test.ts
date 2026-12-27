@@ -261,7 +261,7 @@ test('同键中途续播保留上一遍的音身与琴弦衰减，只略过起�
   expect(plan.phrase.room).toBeGreaterThan(0)
   for (const fall of [1.48, -1.7]) {
     const contour = (resume: boolean) =>
-      pianoContour(curve, join, undefined, plan, resume, { early: 0.7, fall })!
+      pianoContour(curve, join, undefined, plan, resume, { early: 0.7, fall, pulse: 1.35 })!
     const tail = contour(false).filter((p) => p.time >= 0.14)
     expect(tail.some((p) => p.time === 0.3)).toBe(true)
     expect(contour(true).filter((p) => p.time >= 0.14)).toEqual(tail)
@@ -560,7 +560,15 @@ test('避开鼓声的琴头在 75 毫秒内恢复，续播只接入原来的音�
   const key = { ...first, velocity: 62, expression: measured }
   const plan = planStrikes([key], beat(13000, 6800)).get(0)!
   const strike = pianoStrike(plan, 'normal', sample(), key.velocity, 0, 0)
-  const isolated = { ...strike, focusDb: 0, bodyDb: 0, tailDb: 0, transientDb: 0, shadeDb: 0 }
+  const isolated = {
+    ...strike,
+    focusDb: 0,
+    bodyDb: 0,
+    tailDb: 0,
+    transientDb: 0,
+    shadeDb: 0,
+    hammerDb: 0,
+  }
   const changes: number[][] = []
   const add = (...values: number[]) => changes.push(values)
   const filter = {
@@ -593,6 +601,52 @@ function strike(note = second, previous: DemoEvent = first, buffer = sample()) {
   const plan = planStrikes([previous, note], silence)
   return pianoStrike(plan.get(note.start)!, 'normal', buffer, note.velocity, 0, 0)
 }
+
+test('同键连奏保留轻触，手改音、单个音和续播不会补一次起音', () => {
+  const line = Array.from({ length: 4 }, (_, i) => ({
+    ...first,
+    start: i * 0.2,
+    expression: { ...measured, backingDb: -32, pianoDipDb: 0 },
+  }))
+  const note = line[2]!
+  const tone = (track: DemoEvent[]) =>
+    pianoStrike(
+      planStrikes(track, beat(0, 440)).get(note.start)!,
+      'normal',
+      sample(),
+      note.velocity,
+      0,
+      0,
+    )
+  const played = tone(line)
+  expect(played.hammerDb).toBeGreaterThan(0)
+  expect(played.hammerDb).toBeLessThan(played.shadeDb)
+  expect(played.decay.pulse).toBeGreaterThan(0)
+  expect(tone([note]).hammerDb).toBe(0)
+  expect(tone([{ ...line[1]!, expression: undefined }, note]).hammerDb).toBe(0)
+  const changes: number[][] = []
+  const add = (...args: number[]) => changes.push(args)
+  const filter = {
+    type: '',
+    frequency: { value: 0 },
+    gain: { value: 0, setValueAtTime: add, linearRampToValueAtTime: add },
+  }
+  const output = {
+    context: { createBiquadFilter: () => filter },
+    connect: () => filter,
+  } as unknown as AudioNode
+  colorStrike(output, played, 2, false)
+  expect(filter.type).toBe('highshelf')
+  const start = changes[1]![0]!
+  const end = changes[3]![0]!
+  expect(changes[2]![0]).toBeGreaterThan(Math.min(start, end))
+  expect(changes[2]![0]).toBeLessThan(Math.max(start, end))
+  expect(changes[3]![1]).toBeCloseTo(2.058)
+  changes.length = 0
+  colorStrike(output, played, 2, true)
+  expect(changes).toHaveLength(0)
+  expect(filter.gain.value).toBe(played.tailDb)
+})
 
 test('同键连唱只收琴槌高频，短字保留比长字更多的起音', () => {
   const same = strike(second, { ...first, expression: { ...curve, pianoDipDb: 0 } })

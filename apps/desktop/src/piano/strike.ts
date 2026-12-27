@@ -201,9 +201,13 @@ export function pianoStrike(
     headShade * (1 - 0.22 * room) + contact * (1.26 * phrase.flow + 2.27 * phrase.touch)
   const attackTrimDb =
     touch * hammer * (1 - 0.65 * room) + contact * (0.65 * phrase.flow + 1.1 * phrase.touch)
+  // 连唱时若把起音的泛音全部压到音身之下，会听成先闷后亮。
+  // 按同句内可听清的程度保留琴槌，在一次触键内逐渐回到柔和的音身。
+  const clear = unit(1.6 * phrase.room) * (1 - drum) * unit((backing + 56) / 12)
   const decay = {
     early: room * (0.56 * tone.early + 0.18),
     fall: room * (0.56 * tone.fall + 0.36),
+    pulse: 0.7 * clear,
   }
   // 结合落键力度与曲谱里的实测增益，避免让已经足够响的琴键再加重。
   const weak =
@@ -267,7 +271,15 @@ export function pianoStrike(
   // 强档实录的高频比中档突出。只在同句回到原键时收一点，
   // 让轻重由手指的力度表达，不让每一次重音都带着相同的金属声。
   const soften = layer === 'firm' ? phrase.repeated : 0
+  // 军鼓遮住琴头时只给前几十毫秒留出亮度。底鼓盖住轻键时，
+  // 让原来的宽峰靠近低次泛音，避免中高频越叠越尖。
+  const hammerDb = clear * (2 + 0.62 * shadeDb) + 4.5 * plan.masked * high
+  const mellow = clear + 0.12 * bass * bodyDb
+  const focusCenter = focusHz - 125 * strong
   const trimDb =
+    0.14 * mellow -
+    0.023 * hammerDb -
+    0.25 * bass +
     0.4 * soften -
     0.46 * plan.masked +
     0.2 * strong +
@@ -286,13 +298,14 @@ export function pianoStrike(
     cutoff,
     edgeDb: 4.36 * plan.masked,
     edgeHz: Math.min(1820, Math.max(1340, 7.4 * pitchHz(plan.midi))),
-    bodyDb: bodyDb - strong - 3.6 * soften,
-    tailDb: tailDb - 0.5 * strong + bass * plan.clearing - 3.6 * soften,
+    bodyDb: bodyDb - strong - 3.6 * soften - mellow,
+    tailDb: tailDb - 0.5 * strong + bass * plan.clearing - 3.6 * soften - mellow,
+    hammerDb,
     shadeDb: shadeDb + 2.1 * strong,
-    attackTrimDb,
+    attackTrimDb: attackTrimDb * (1 - 0.3 * clear),
     trimDb,
     focusDb,
-    focusHz: focusHz - 125 * strong,
+    focusHz: focusCenter - 0.75 * bass * Math.max(0, focusCenter - 520),
     clap,
     bass,
     transientDb: transientDb * (1 - 0.18 * force * high),
@@ -314,6 +327,7 @@ export function colorStrike(
     edgeHz,
     clap,
     bass,
+    hammerDb,
     transientDb,
     tailDb,
     overlap,
@@ -348,20 +362,21 @@ export function colorStrike(
     edge.gain.linearRampToValueAtTime(0, start + 0.075)
     source = source.connect(edge)
   }
-  const shade = !resumed && (shadeDb > 0.1 || transientDb > 0.1)
+  const shade = !resumed && (shadeDb > 0.1 || transientDb > 0.1 || hammerDb > 0.1)
   if (Math.abs(bodyDb) <= 0.1 && Math.abs(tailDb) <= 0.1 && !shade) return source
   const shelf = source.context.createBiquadFilter()
   shelf.type = 'highshelf'
   shelf.frequency.value = frequency
   shelf.gain.value = tailDb
   if (shade) {
-    const head = bodyDb - shadeDb
+    const head = bodyDb - shadeDb + hammerDb
+    const peak = head + transientDb
+    const body = bodyDb + (0.18 - 0.1 * overlap + 0.76 * clap + 0.21 * bass) * transientDb
     shelf.gain.setValueAtTime(head + 0.74 * transientDb, start)
-    shelf.gain.linearRampToValueAtTime(head + transientDb, start + 0.019)
-    shelf.gain.linearRampToValueAtTime(
-      bodyDb + (0.18 - 0.1 * overlap + 0.76 * clap + 0.21 * bass) * transientDb,
-      start + 0.058 - 0.0126 * overlap,
-    )
+    shelf.gain.linearRampToValueAtTime(peak, start + 0.019)
+    // 取两个端点的插值，避免柔化过的连续琴键在 35 ms 又冒出一个亮峰。
+    if (hammerDb > 0.1) shelf.gain.linearRampToValueAtTime(0.78 * peak + 0.22 * body, start + 0.035)
+    shelf.gain.linearRampToValueAtTime(body, start + 0.058 - 0.0126 * overlap)
     if (transientDb)
       shelf.gain.linearRampToValueAtTime(tailDb, start + 0.107 - 0.014 * overlap + 0.026 * bass)
   }

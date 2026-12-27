@@ -124,9 +124,11 @@ export function pianoJoin(note: DemoEvent, next?: DemoEvent, instrumental = fals
 
 // 短辅音仍由前一键连住。约一两百毫秒的气口让制音器提前落下，
 // 而更长的停顿已有自然释放。变速时留住琴弦自身的衰减时间。
-export function breathLift(gap: number, speed: number) {
+export function breathLift(gap: number, speed: number, seconds = 0.2, room = 1) {
   const amount = Math.max(0, Math.min(1, (gap - 0.08) / 0.05, (0.25 - gap) / 0.065))
-  return (0.052 * amount) / Math.max(0.8, speed)
+  // 经过音很短时，不能用踏板把后面的气口也全部填满。
+  const short = Math.min(1, Math.max(0, (0.2 - seconds) / 0.08))
+  return ((0.052 + 0.056 * short * room) * amount) / Math.max(0.8, speed)
 }
 
 // 用开头 140 ms 定整颗音的音色。另取字头和元音的相对强弱、明暗，
@@ -219,7 +221,7 @@ export function pianoContour(
     phrase?: ReturnType<typeof phraseTouch>
   },
   resumed = false,
-  decay?: { early: number; fall: number },
+  decay?: { early: number; fall: number; pulse?: number },
 ) {
   const pedal = gesture?.pedal ?? 0
   let motion = gesture?.motion
@@ -229,15 +231,18 @@ export function pianoContour(
   const line = gesture?.phrase
   if (line?.room && join.seconds > 0.11) {
     const { room, flow, opening, strongReturn } = line
-    const { early = 0, fall = 0 } = decay ?? {}
+    const { early = 0, fall = 0, pulse = 0 } = decay ?? {}
+    // 把音身的部分力道放回触键阶段。清辅音后的重新起音已有重音，
+    // 短音也要留出足够的音身，避免变成一次短促的敲击。
+    const attack = pulse * (1 - 0.58 * line.restart)
     // 前一字确实收声时，琴槌随下一字重新落下。连续的元音不触发。
     const force = Math.min(1, Math.max(0, ((curve.levels[0] ?? 0) - 0.68) / 0.52))
     const restart = line.restart * (2.25 + 1.58 * force) * (1 - 0.38 * line.short)
     // 短句里连续回到同一键时，强音由琴身接住。换气后的重新起音
     // 和轻触不重复减弱，余音仍按实际抬指时间制音。
     const hand = strongReturn * (1 - line.restart)
-    const first = -0.78 * flow - 1.13 * room - opening - 3.2 * hand
-    const later = -0.45 * flow - 0.16 * room - 0.92 * opening - 2.85 * hand
+    const first = 0.56 * attack - 0.78 * flow - 1.13 * room - opening - 3.2 * hand
+    const later = attack - 0.45 * flow - 0.16 * room - 0.92 * opening - 2.85 * hand
     const shape = [
       { time: 0.01, db: first + restart },
       // 保留原始两点间的斜率，避免刚检测到辅音就在 19 ms 处多敲一下。
@@ -248,6 +253,7 @@ export function pianoContour(
       {
         time: 0.077,
         db:
+          0.23 * attack +
           0.47 * flow +
           0.14 * room -
           0.09 * opening -
@@ -255,9 +261,17 @@ export function pianoContour(
           0.3 * line.restart -
           0.6 * hand,
       },
-      { time: 0.14, db: 0.34 * room + 0.32 * opening + 0.8 * early + 0.64 * hand },
-      { time: 0.3, db: 0.66 * room + fall },
-      { time: 0.55, db: 0.66 * room + 0.7 * fall },
+      {
+        time: 0.14,
+        db:
+          0.34 * room +
+          0.32 * opening +
+          0.8 * early +
+          0.64 * hand -
+          0.7 * attack * (1 - 0.86 * line.short),
+      },
+      { time: 0.3, db: 0.66 * room + fall - 0.85 * attack },
+      { time: 0.55, db: 0.66 * room + 0.7 * fall - 0.55 * attack },
       { time: 0.92, db: 0.66 * room },
     ]
     // 很短的音没有足够的音身来承接重心，逐渐加入这层力度。

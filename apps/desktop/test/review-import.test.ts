@@ -100,7 +100,7 @@ test('落键提前或延后时逐帧对齐原音，首尾补值不读入相邻�
       [60, 70, 200, start],
     ])
     const result = await reviewImport(input, file, band, signal, progress)
-    expect(result.data).toMatchObject({ sheet: { performanceVersion: 5 } })
+    expect(result.data).toMatchObject({ sheet: { performanceVersion: 6 } })
     const track = result.preview.solo.demo!
     expect(track[0]!.seconds).toBeCloseTo((start - 8) / 1000)
     expect(track[1]!.start).toBeCloseTo(start / 1000)
