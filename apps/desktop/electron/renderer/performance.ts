@@ -6,7 +6,7 @@ import { shapeSections } from './sections'
 import { pedalling } from './pedalling'
 import { ClipError } from './compare/levels'
 
-export type Performance = 'dynamics' | 'articulation' | 'phrasePedal' | 'sections'
+export type Performance = 'dynamics' | 'articulation' | 'phrasePedal' | 'sections' | 'ensemble'
 export type Shape = {
   line: Int32Array
   plan: Int32Array
@@ -37,6 +37,21 @@ export async function phrasePlan(
   const plan = await run(Math.round(solo.eighth * 2e6), line)
   if (!(plan instanceof Int32Array) || plan.length !== line.length)
     throw new ClipError('无法计算乐句，请检查曲谱或重试。')
+  if (mode === 'ensemble') {
+    // 松键位置先确定，再按实际离键点计算踏板余响，避免两个独立实验叠加后拖过换和弦。
+    const adjusted = solo.demo.map((n, i) => ({
+      ...n,
+      seconds: n.seconds + plan[i * 4 + 3]! / 1000,
+    }))
+    return {
+      line,
+      plan,
+      mode,
+      sections: shapeSections(solo.demo, plan, harmony, solo.eighth),
+      tails: pedalling(adjusted, plan, harmony, solo.eighth),
+      tracks: new WeakSet([solo.demo]),
+    }
+  }
   if (mode === 'sections') {
     const sections = shapeSections(solo.demo, plan, harmony, solo.eighth)
     if (!sections) throw new ClipError('请选择主歌和副歌都有示范音的曲谱，副歌需有标记。')
@@ -62,9 +77,16 @@ export function shapedVelocity(velocity: number, centiDb: number) {
 }
 
 export function phrasedTouch(shape: Shape | undefined, index: number) {
-  const gain =
-    shape?.mode === 'dynamics' ? shape.plan[index * 4 + 2]! : (shape?.sections?.gains[index] ?? 0)
-  const lift = shape?.mode === 'articulation' ? shape.plan[index * 4 + 3]! / 1000 : 0
+  const together = shape?.mode === 'ensemble'
+  const section = shape?.sections?.gains[index] ?? 0
+  const local = shape?.plan[index * 4 + 2] ?? 0
+  const gain = together
+    ? Math.max(-165, Math.min(155, Math.round(local * 0.9 + section * 0.8)))
+    : shape?.mode === 'dynamics'
+      ? local
+      : section
+  const lift =
+    shape && (together || shape.mode === 'articulation') ? shape.plan[index * 4 + 3]! / 1000 : 0
   return { gain, lift, tail: shape?.tails?.[index] || undefined }
 }
 export function interpret(shape: Shape, events: PreviewNote[], indexes: number[]) {
@@ -86,6 +108,7 @@ export function interpret(shape: Shape, events: PreviewNote[], indexes: number[]
   })
 }
 export function nextFocus(shape: Shape, start: number, limit: number) {
+  if (shape.mode === 'ensemble' && !shape.sections) return
   if (shape.sections) {
     const list = shape.sections.positions.map((t) => Math.min(limit, t)).filter((t) => t !== start)
     return list.find((t) => t > start) ?? list[0]
@@ -99,6 +122,23 @@ export function nextFocus(shape: Shape, start: number, limit: number) {
   return positions.find((t) => t > start) ?? positions[0]
 }
 export function phraseSummary(shape: Shape, indexes: number[]) {
+  if (shape.mode === 'ensemble') {
+    const touches = indexes.map((i) => phrasedTouch(shape, i))
+    const chorus = shape.sections ? '，含段落变化' : '，无主副歌对照'
+    return (
+      '本段涉及 ' +
+      indexes.length +
+      ' 个音。力度变化 ' +
+      touches.filter((t) => t.gain).length +
+      ' 处，松键变化 ' +
+      touches.filter((t) => t.lift).length +
+      ' 处，踏板 ' +
+      touches.filter((t) => t.tail).length +
+      ' 处' +
+      chorus +
+      '。'
+    )
+  }
   if (shape.sections) {
     const section = shape.sections
     const count = indexes.filter((i) => section.chorus[i] === 1).length

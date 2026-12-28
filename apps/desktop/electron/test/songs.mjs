@@ -178,6 +178,27 @@ async function verify(paths) {
           ...measure(openAudio, connected, bytes.subarray(44), 'original'),
           版本: 'articulation',
         })
+        const complete = await phrasePlan(
+          song,
+          async (beat, line) => addon.phrasing(beat, line),
+          'ensemble',
+        )
+        const combined = interpret(complete, events, indexes)
+        assert.equal(combined.length, events.length)
+        for (const [j, event] of combined.entries()) {
+          const ref = events[j]
+          const plain = { ...event, duration: ref.duration, velocity: ref.velocity }
+          delete plain.tail
+          assert.deepEqual(plain, ref)
+          const db = 26 * Math.log10(event.velocity / ref.velocity)
+          assert.ok(db >= -1.651 && db <= 1.551)
+          assert.equal(event.duration, connected[j].duration)
+        }
+        console.log('乐句综合踏板数', combined.filter((e) => e.tail).length)
+        results.push({
+          ...measure(openAudio, combined, bytes.subarray(44), 'original'),
+          版本: 'ensemble',
+        })
         if (song.harmony?.length) {
           const applied = await phrasePlan(
             song,
@@ -189,26 +210,29 @@ async function verify(paths) {
           const chords = song.harmony.flatMap((h) => h.chords)
           let changes = 0,
             longest = 0
-          for (const [j, event] of pedalled.entries()) {
-            const ref = events[j]
-            const { ...plain } = event
-            delete plain.tail
-            assert.deepEqual(plain, ref, '踏板改变了原谱触键')
-            if (!event.tail) continue
-            changes++
-            longest = Math.max(longest, event.tail)
-            assert.ok(event.tail >= 0.14 && event.tail <= 0.48)
-            const halfBar = song.solo.eighth * 4
-            const stop = event.at + event.duration
-            const first = Math.floor((stop - 1e-6) / halfBar)
-            const last = Math.floor((stop + event.tail) / halfBar)
-            for (let h = first; h <= last; h++)
-              assert.equal(chords[first], chords[h], '踏板跨越和弦切换')
-            for (const next of pedalled.slice(j + 1, j + 4)) {
-              if (next.at >= stop + event.tail) break
-              assert.ok(Math.abs(next.midi - event.midi) >= 3, '踏板盖过同键或邻音')
+          for (const part of [pedalled, combined])
+            for (const [j, event] of part.entries()) {
+              const ref = events[j]
+              const { ...plain } = event
+              delete plain.tail
+              if (part === pedalled) assert.deepEqual(plain, ref, '踏板改变了原谱触键')
+              if (!event.tail) continue
+              if (part === pedalled) {
+                changes++
+                longest = Math.max(longest, event.tail)
+              }
+              assert.ok(event.tail >= 0.14 && event.tail <= 0.48)
+              const halfBar = song.solo.eighth * 4
+              const stop = event.at + event.duration
+              const first = Math.floor((stop - 1e-6) / halfBar)
+              const last = Math.floor((stop + event.tail) / halfBar)
+              for (let h = first; h <= last; h++)
+                assert.equal(chords[first], chords[h], '踏板跨越和弦切换')
+              for (const next of part.slice(j + 1, j + 4)) {
+                if (next.at >= stop + event.tail) break
+                assert.ok(Math.abs(next.midi - event.midi) >= 3, '踏板盖过同键或邻音')
+              }
             }
-          }
           console.log('乐句踏板数和最长毫秒', changes, Math.round(longest * 1000))
           results.push({
             ...measure(openAudio, pedalled, bytes.subarray(44), 'original'),

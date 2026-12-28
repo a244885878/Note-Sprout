@@ -381,6 +381,12 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--ensemble')
+  await desktop((page, app) =>
+    process.argv.length > 3
+      ? passages(page, process.argv.slice(3), '综合演奏', '下一处转段')
+      : performanceTrial(page, app, '综合演奏'),
+  )
 else if (process.argv[2] === '--sections')
   await desktop((page, app) =>
     process.argv.length > 3

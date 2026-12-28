@@ -21,6 +21,7 @@ export const experiments = {
   articulation: '连奏与换气',
   phrasePedal: '乐句踏板',
   sections: '段落变化',
+  ensemble: '综合演奏',
 } satisfies Record<Subject, string>
 
 export const depths = [
@@ -34,6 +35,7 @@ export const performanceHelp = {
   articulation: '只变松键时机，保持力度、落键和伴奏不变。',
   phrasePedal: '只变踏板余响，换和弦与换气前收住。',
   sections: '按副歌标记调整强弱，保留原有落键与松键。',
+  ensemble: '合并力度、松键、踏板和可用的段落变化。',
 } satisfies Record<Performance, string>
 export function isPerformance(name: Subject): name is Performance {
   return Object.hasOwn(performanceHelp, name)
@@ -47,6 +49,16 @@ export const subjects = Object.entries(experiments).flatMap(([value, label]) => 
   return isPedal(value as Subject) ? [] : [{ value, label }]
 })
 
+export const groupedSubjects = [
+  {
+    label: '原声和钢琴细节',
+    options: subjects.filter(
+      (s) => !isPerformance(s.value as Subject) && !withSamples(s.value as Subject),
+    ),
+  },
+  { label: '乐句表现', options: subjects.filter((s) => isPerformance(s.value as Subject)) },
+  { label: '本机实录', options: subjects.filter((s) => withSamples(s.value as Subject)) },
+]
 export function keyLabel(name: Subject) {
   if (name === 'resonance') return '共鸣试音'
   if (isPedal(name)) return '踏板试音'
@@ -78,6 +90,8 @@ export const descriptions = {
 export function versionsFor(name: Subject) {
   if (isPedal(name)) return ['原有收音', experiments[name]]
   switch (name) {
+    case 'ensemble':
+      return ['原谱演奏', '综合演奏']
     case 'sections':
       return ['原谱力度', '段落变化']
     case 'phrasePedal':

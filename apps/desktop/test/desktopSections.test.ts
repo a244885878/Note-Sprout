@@ -62,3 +62,15 @@ it('长间奏的跳转会保留进入旋律前的准备时间', () => {
   const track = [demo[0]!, { ...demo[0]!, start: 60 }]
   expect(shapeSections(track, plan, harmony, 0.25)?.positions).toEqual([53])
 })
+
+it('段落和乐句重音叠加后仍有增益上限', async () => {
+  const { phrasedTouch } = await import('../electron/renderer/performance')
+  const strong = plan.slice()
+  for (let j = 0; j < demo.length; j++) strong[j * 4 + 2] = j < 16 ? -145 : 135
+  strong[5 * 4 + 1] = 2
+  const shape = await phrasePlan(song, async () => strong, 'ensemble')
+  const values = demo.map((_, i) => phrasedTouch(shape, i).gain)
+  expect(Math.max(...values)).toBe(155)
+  expect(Math.min(...values)).toBe(-165)
+  expect(shape.sections?.chorus[18]).toBe(1)
+})

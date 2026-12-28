@@ -98,3 +98,26 @@ it('跳转时留出前奏，过滤同秒位置并从曲末绕回', () => {
   expect(nextFocus(shape, 12, 12)).toBe(0)
   expect(nextFocus(shape, 0, 0)).toBeUndefined()
 })
+
+it('先调松键再求踏板，换和弦前收住并避免叠加强弱过大', async () => {
+  const value = notes.slice()
+  value[7] = 65
+  const altered = await phrasePlan(song, async () => value, 'ensemble')
+  expect(altered.tails![1]).toBe(0)
+  const plain = await scheme()
+  expect(plain.tails![1]).toBeGreaterThan(0.14)
+  const part = plan(song, 0, 2)
+  const events = interpret(altered, part.events, part.indexes)
+  expect(events[1]!.duration).toBeCloseTo(part.events[1]!.duration + 0.065)
+  expect(events[0]!.velocity).toBeGreaterThan(part.events[0]!.velocity)
+  expect(events[0]!.tone).toBe(part.events[0]!.tone)
+  expect(events[0]!.tail).toBeGreaterThan(0.3)
+  expect(events[1]!.tail).toBeUndefined()
+})
+it('没有和声的曲谱仍可比较连奏和力度，不增加踏板或猜测段落', async () => {
+  const combined = await phrasePlan({ ...song, harmony: undefined }, async () => notes, 'ensemble')
+  expect(combined.sections).toBeUndefined()
+  expect(combined.tails!.some(Boolean)).toBe(false)
+  const part = plan(song, 0, 2)
+  expect(interpret(combined, part.events, part.indexes)[0]!.duration).toBeCloseTo(0.378)
+})

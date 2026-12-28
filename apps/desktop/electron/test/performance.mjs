@@ -44,7 +44,7 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
   }
   const base = JSON.parse(file.buffer)
-  if (subject === '段落变化') {
+  if (subject === '段落变化' || subject === '综合演奏') {
     const [a, b] = base.sections[0].bars
     base.sections = [
       { name: '前段', bars: [a] },
@@ -87,6 +87,17 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
   assert.notDeepEqual(after, initial)
   const field = subject === '连奏与换气' ? 'duration' : 'velocity'
   for (const [i, n] of after.entries()) {
+    if (subject === '综合演奏') {
+      const plain = { ...n, velocity: initial[i].velocity, duration: initial[i].duration }
+      delete plain.tail
+      assert.deepEqual(plain, initial[i])
+      if (!i) {
+        assert.ok(
+          n.tail && n.velocity !== initial[0].velocity && n.duration !== initial[0].duration,
+        )
+      }
+      continue
+    }
     if (subject === '乐句踏板') {
       const plain = { ...n }
       if (n.tail !== undefined) assert.ok(n.tail >= 0.14 && n.tail <= 0.48)

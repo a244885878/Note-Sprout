@@ -17,7 +17,7 @@ import {
   keyHelp,
   isPedal,
   depths,
-  subjects,
+  groupedSubjects,
   type Playing,
   type Subject,
 } from './subjects'
@@ -174,7 +174,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               virtual={false}
               className="comparison-subject"
               value={isPedal(piano) ? 'pedal50' : piano}
-              options={subjects}
+              options={groupedSubjects}
               onChange={(value: Subject) => {
                 const keepScore = withSamples(value) && local && key === undefined
                 const selected =
@@ -328,10 +328,10 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 </label>
                 {focus !== undefined && (
                   <Button
-                    aria-label={piano === 'sections' ? '下一处转段' : '下一处踏板'}
+                    aria-label={piano === 'phrasePedal' ? '下一处踏板' : '下一处转段'}
                     onClick={() => update(song, focus)}
                   >
-                    {piano === 'sections' ? '下一处转段' : '下一处踏板'}
+                    {piano === 'phrasePedal' ? '下一处踏板' : '下一处转段'}
                   </Button>
                 )}
               </Flex>
