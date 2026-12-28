@@ -1,6 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, Modal, Select, Slider, Checkbox } from 'antd'
-import { DeleteOutlined, PauseOutlined, CaretRightOutlined, SoundOutlined } from '@ant-design/icons'
+import ExportDialog from './ExportDialog'
+import {
+  DownloadOutlined,
+  DeleteOutlined,
+  PauseOutlined,
+  CaretRightOutlined,
+  SoundOutlined,
+} from '@ant-design/icons'
 import type { TakeAPI, Work } from '../../host/takes/model'
 import { elapsed, size } from './time'
 import { useReplay } from './replay'
@@ -30,6 +37,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
   const [list, setList] = useState<Work[]>()
   const [id, select] = useState<string>()
   const [error, report] = useState('')
+  const [exporting, exportMix] = useState(false)
   const [voice, setVoice] = useState(false)
   const request = useRef<AbortController | null>(null)
   const [starting, setStarting] = useState(false)
@@ -112,6 +120,14 @@ export default function Dialog({ api, volume, begin, close }: Props) {
       width="min(40rem,94vw)"
     >
       {holder}
+      {exporting && current && (
+        <ExportDialog
+          api={api}
+          work={current}
+          levels={player.levels}
+          close={() => exportMix(false)}
+        />
+      )}
       <div className="take-body">
         <div className="take-intro">
           <div>
@@ -157,16 +173,32 @@ export default function Dialog({ api, volume, begin, close }: Props) {
         <Flex align="center" justify="space-between">
           <strong>本机作品{list ? ' · ' + list.length : ''}</strong>
           {current && (
-            <Button
-              type="text"
-              danger
-              aria-label="删除这次录音"
-              icon={<DeleteOutlined />}
-              disabled={starting}
-              onClick={() => remove(current)}
-            >
-              删除
-            </Button>
+            <Flex gap={6} align="center">
+              <Button
+                size="small"
+                aria-label="导出 WAV"
+                icon={<DownloadOutlined aria-hidden />}
+                disabled={
+                  starting || !current.frames || (!current.lead && !current.band && !current.voice)
+                }
+                onClick={() => {
+                  player.pause()
+                  exportMix(true)
+                }}
+              >
+                导出 WAV
+              </Button>
+              <Button
+                type="text"
+                danger
+                aria-label="删除这次录音"
+                icon={<DeleteOutlined />}
+                disabled={starting}
+                onClick={() => remove(current)}
+              >
+                删除
+              </Button>
+            </Flex>
           )}
         </Flex>
         {!current ? (

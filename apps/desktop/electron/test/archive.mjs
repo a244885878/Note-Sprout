@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkWave } from './wav.mjs'
 import { checkPermission } from './permission.mjs'
 import {
   mkdtemp,
@@ -236,6 +237,7 @@ try {
   assert.ok(head.band.subarray(rate / 2).every((v) => v === 0))
   assert.ok(tail.lead.subarray(0, -rate / 2).every((v) => v === 0))
   await archive.remove(six.id)
+  await checkWave(load, temp, root, source)
   assert.deepEqual(await readdir(root), [])
   console.log(
     '通过九种声道布局、无损回读、空间节省、越界拒绝、损坏检测、尾部恢复、磁盘不足、中断保存和六分钟首尾对齐',

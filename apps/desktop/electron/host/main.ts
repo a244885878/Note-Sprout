@@ -3,6 +3,7 @@ import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
 import { MicrophoneAccess } from './takes/permission'
+import { saveWave, cancelWave, exporting } from './takes/export'
 import { Recorder } from './takes/recorder'
 import { configureDesktop } from './menu'
 import { cancelWhole, readWhole, startWhole } from './whole'
@@ -68,8 +69,14 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('take:wave', (e, mix) =>
+    trusted(e) && win && recorder ? saveWave(win, recorder, mix, background) : { status: 'failed' },
+  )
+  ipcMain.on('take:cancel-wave', (e) => {
+    if (trusted(e)) void cancelWave()
+  })
   ipcMain.handle('take:arm-mic', (e) => {
-    if (!trusted(e) || !recorder || recorder.busy || failed) return false
+    if (!trusted(e) || !recorder || recorder.busy || exporting() || failed) return false
     mic.arm()
     return true
   })
@@ -82,7 +89,7 @@ function listen() {
     void recorder?.stop('interrupted')
   })
   ipcMain.handle('take:start', (e, input) =>
-    trusted(e) && !failed && !!recorder && (background || win?.isVisible())
+    trusted(e) && !failed && !exporting() && !!recorder && (background || win?.isVisible())
       ? recorder.start(input)
       : false,
   )
@@ -102,7 +109,7 @@ function listen() {
       : null,
   )
   ipcMain.handle('take:remove', async (e, id) => {
-    if (!trusted(e) || !recorder || recorder.busy) return false
+    if (!trusted(e) || !recorder || recorder.busy || exporting()) return false
     try {
       await recorder.archive.remove(id)
       return true
@@ -223,6 +230,7 @@ function createWindow() {
   window.webContents.on('will-redirect', (e) => e.preventDefault())
   window.webContents.on('will-attach-webview', (e) => e.preventDefault())
   function reset() {
+    void cancelWave()
     mic.reset()
     void recorder?.stop('interrupted')
     cancelPreview()
@@ -239,11 +247,11 @@ function createWindow() {
   if (!background) window.once('ready-to-show', () => window.show())
   let closing = false
   window.on('close', (event) => {
-    if (!recorder?.busy) return
+    if (!recorder?.busy && !exporting()) return
     event.preventDefault()
     if (closing) return
     closing = true
-    void recorder.stop('interrupted').finally(() => {
+    void Promise.all([recorder?.stop('interrupted'), cancelWave()]).finally(() => {
       closing = false
       if (!window.isDestroyed()) window.close()
     })

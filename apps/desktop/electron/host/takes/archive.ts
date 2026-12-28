@@ -184,6 +184,11 @@ export class Archive {
     if (this.cache?.work.id === id) this.cache = undefined
     await erase(this.root, id)
   }
+  async describe(id: string) {
+    if (!validId(id)) throw Error('无效作品')
+    if (this.cache?.work.id !== id) this.cache = await scan(this.root, id)
+    return this.cache.work
+  }
   async read(id: string, index: number): Promise<TrackBlock> {
     if (!validId(id) || !Number.isSafeInteger(index) || index < 0) throw Error('无效片段')
     const { parts, work, native } =

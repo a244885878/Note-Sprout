@@ -21,6 +21,15 @@ ipcRenderer.on('studio:interrupt', (_, failed: boolean) => {
 const studio: Studio = {
   native,
   takes: {
+    saveWave: (mix) => ipcRenderer.invoke('take:wave', mix),
+    cancelWave: () => ipcRenderer.send('take:cancel-wave'),
+    onProgress(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, value: number) => callback(value)
+      ipcRenderer.on('take:progress', listener)
+      return () => {
+        ipcRenderer.removeListener('take:progress', listener)
+      }
+    },
     armMicrophone: () => ipcRenderer.invoke('take:arm-mic'),
     releaseMicrophone: () => ipcRenderer.send('take:release-mic'),
     lostInput: () => ipcRenderer.send('take:lost-input'),

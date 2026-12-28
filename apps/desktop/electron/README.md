@@ -76,6 +76,8 @@ macOS 产物为 `apps/desktop/electron/dist/音芽.app`，仅做本机临时签�
 
 `pnpm test:desktop --microphone` 使用内存测试信号，隐藏窗口不允许访问真实设备。这一检查不覆盖系统授权弹窗和实体麦克风。
 
+选择作品后点「导出 WAV」。按三条回放音量滑杆混音，设置为零可移除对应声部。单听和演奏室音量只影响试听。确认声部、时长和大小后，点「保存 WAV」选择位置。导出为 44.1 kHz、16 位、双声道 PCM。取消和失败都会保留原始分轨。用 `pnpm test:desktop --wave` 在独立临时目录验证导出。
+
 用 `pnpm test:desktop --record` 验证录制到试听、重开和删除。用 `node apps/desktop/electron/test/archive.mjs` 在临时目录验证文件回读、磁盘写入失败、恢复和六分钟时长。
 
 ### 原生分轨验证

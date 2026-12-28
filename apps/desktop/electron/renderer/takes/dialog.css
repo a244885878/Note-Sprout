@@ -101,3 +101,18 @@
     padding-top: 0.52rem;
   }
 }
+
+.wave-name {
+  overflow-wrap: anywhere;
+}
+.wave-details {
+  display: grid;
+  gap: 0.46rem;
+  background: #eef2e9;
+  border-radius: 0.8rem;
+  padding: 1rem;
+}
+.wave-details span {
+  color: var(--muted);
+  font-size: 0.93rem;
+}

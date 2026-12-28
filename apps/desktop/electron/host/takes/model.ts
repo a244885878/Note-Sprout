@@ -39,7 +39,14 @@ export type Work = {
 export type TrackBlock = { lead: Float32Array; band: Float32Array; voice?: Float32Array }
 export type Outcome = { id?: string; reason: Reason; frames: number }
 export type MediaBlock = { voice?: boolean; at: number; samples: Float32Array }
+export type Mix = { id: string; levels: number[] }
+export type WaveInfo = { frames: number; peak: number; gain: number; bytes: number }
+export type ExportResult =
+  { status: 'saved'; info: WaveInfo } | { status: 'cancelled' | 'storage' | 'failed' | 'silent' }
 export type TakeAPI = {
+  saveWave(input: Mix): Promise<ExportResult>
+  cancelWave(): void
+  onProgress(callback: (percent: number) => void): () => void
   armMicrophone(): Promise<boolean>
   releaseMicrophone(): void
   lostInput(): void
