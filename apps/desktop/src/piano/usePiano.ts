@@ -6,6 +6,7 @@ import { arrangeBand } from '../band/parts'
 import { useBacking } from '../band/useBacking'
 import { useCollection } from '../collection/context'
 import { useSession } from './useSession'
+import { createNative, studio, type NativeEngine } from '../../electron/renderer/audio'
 import type { Mode } from './session'
 import { guideNotes } from './fingering'
 import { useInstrument } from './useInstrument'
@@ -17,7 +18,7 @@ type Voice = { midi: number; release: () => void }
 const keyCodes = new Set(keyboardMap().map((key) => key.code))
 
 export function usePiano() {
-  const synth = useRef<ReturnType<typeof createSynth> | null>(null)
+  const synth = useRef<ReturnType<typeof createSynth> | NativeEngine | null>(null)
   const playing = useRef(new Map<string, Voice>())
   const ringing = useRef(new Map<number, () => void>())
   const [song, setSong] = useState(() => initialSong(globalThis.location?.search ?? ''))
@@ -109,6 +110,7 @@ export function usePiano() {
   const stopAll = useCallback(
     (keepPlace = false) => {
       stop(keepPlace)
+      if (import.meta.env.MODE === 'desktop') studio()?.send({ type: 'silence' })
       releaseKeys()
     },
     [stop, releaseKeys],
@@ -147,7 +149,8 @@ export function usePiano() {
   const enable = useCallback(() => {
     try {
       if (!synth.current) {
-        const audio = createSynth(tone)
+        const api = import.meta.env.MODE === 'desktop' && studio()
+        const audio = api && api.native ? createNative(api, tone) : createSynth(tone)
         audio.volume.value = output / 100
         synth.current = audio
       }
@@ -279,6 +282,19 @@ export function usePiano() {
           ))
       )
         return
+      if (
+        import.meta.env.MODE === 'desktop' &&
+        event.code === 'Space' &&
+        studio()?.native &&
+        !(
+          event.target instanceof HTMLElement &&
+          event.target.closest('button, [role="switch"], [role="slider"]')
+        )
+      ) {
+        event.preventDefault()
+        studio()?.send({ type: 'pedal', down: true })
+        return
+      }
       const direction = { Digit1: -1, Digit4: 0, Digit8: 1 }[event.code]
       if (direction !== undefined) {
         event.preventDefault()
@@ -292,17 +308,29 @@ export function usePiano() {
         input(event.code, midi, physical)
       }
     }
-    const up = (event: KeyboardEvent) => input(event.code)
+    const up = (event: KeyboardEvent) => {
+      if (import.meta.env.MODE === 'desktop' && event.code === 'Space')
+        studio()?.send({ type: 'pedal', down: false })
+      return input(event.code)
+    }
     const leave = () => stopAll(true)
     const visibility = () => {
       if (document.hidden) leave()
     }
+    const unsubscribe =
+      import.meta.env.MODE === 'desktop'
+        ? studio()?.onInterrupt((failed) => {
+            leave()
+            if (failed) setError(true)
+          })
+        : undefined
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     window.addEventListener('blur', leave)
     window.addEventListener('pagehide', leave)
     document.addEventListener('visibilitychange', visibility)
     return () => {
+      if (import.meta.env.MODE === 'desktop') unsubscribe?.()
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', leave)

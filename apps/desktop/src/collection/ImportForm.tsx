@@ -42,6 +42,7 @@ import ImportLyrics from '../lyrics/ImportLyrics'
 import { savedText } from '../lyrics/source'
 import sprout from '@/assets/sprout.svg'
 import './import.css'
+import { readPair } from '../../electron/renderer/import'
 
 type Props = {
   source?: Entry
@@ -66,6 +67,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     previewRevision?: number
     backing?: Blob
     original: boolean
+    paired?: boolean
     audioLyrics?: string[]
   }>()
   const [enhancing, setEnhancing] = useState(false)
@@ -150,7 +152,11 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       setError('请等待曲库载入后再添加。')
       return
     }
-    const tunes = files.filter((file) => !isLyric(file))
+    const pair =
+      import.meta.env.MODE === 'desktop' && !source && files.some((f) => /\.json$/i.test(f.name))
+        ? files.find((f) => /\.wav$/i.test(f.name))
+        : undefined
+    const tunes = (pair ? files.filter((f) => f !== pair) : files).filter((file) => !isLyric(file))
     const words = files.filter(isLyric)
     if (tunes.length > 1 || words.length > 1) {
       setError('每次选择一首曲子，可同时选择一份歌词。')
@@ -179,7 +185,14 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         if (!audio?.size) throw new Error('本机没有保存原音频，请重新选择音频文件。旧谱仍可使用。')
         file = new File([audio], source.song.title, { type: audio.type })
       }
-      if (file) {
+      if (import.meta.env.MODE === 'desktop' && file && pair) {
+        const draft = await readPair(file, pair, request.signal)
+        if (request.signal.aborted) return
+        setDuplicate(undefined)
+        setItem(draft)
+        setTitle(draft.data.title)
+        setAuthor(draft.data.author)
+      } else if (file) {
         let backing: Blob | undefined
         const options: ImportOptions = {
           mode,
@@ -265,7 +278,11 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
       const aligned = text ? (prior ?? (await alignment.current?.forSave())) : undefined
       select(
         await add(data, text, {
-          audio: data.format === '音频' || item.backing ? item.file : undefined,
+          audio:
+            data.format === '音频' ||
+            (item.backing && (import.meta.env.MODE !== 'desktop' || !item.paired))
+              ? item.file
+              : undefined,
           fileKey: item.fileKey,
           reanalyze: !!source,
           backing: item.backing,
@@ -473,7 +490,9 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
             <Tag variant="filled">首选</Tag>
             <b>音芽曲谱（.notes.json）</b>
             <span>
-              保留旋律、和弦与歌词。
+              {import.meta.env.MODE === 'desktop'
+                ? '可同时选择一份音芽伴奏 WAV 和歌词。'
+                : '保留旋律、和弦与歌词。'}
               <a href={sample} download="scale.notes.json">
                 下载示例
               </a>
@@ -518,9 +537,11 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           )}
           {item.backing && (
             <p className="draft-note">
-              {item.preview.solo.instrumental
-                ? '已提取器乐主奏。开启乐队时由你弹主奏，原曲中的其他乐器为你伴奏。同音区可能留有主奏原声。'
-                : '已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。'}
+              {import.meta.env.MODE === 'desktop' && item.paired
+                ? '已配对本机伴奏，沿用现有曲谱。请确认 WAV 不含原唱。'
+                : item.preview.solo.instrumental
+                  ? '已提取器乐主奏。开启乐队时由你弹主奏，原曲中的其他乐器为你伴奏。同音区可能留有主奏原声。'
+                  : '已分离人声和伴奏。开启乐队时弹主旋律，关闭时弹和弦伴奏。音符与和弦为估算。'}
             </p>
           )}
           {item.data.format !== 'JSON' && (
@@ -592,18 +613,20 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
               : '选填 · 推荐带时间标记的 LRC'}
           </small>
         </label>
-        {item?.backing && !item.preview.solo.instrumental && (
-          <AlignLyrics
-            ref={alignment}
-            key={item.file.name + item.file.lastModified}
-            source={{ file: item.file, backing: item.backing }}
-            text={words}
-            disabled={disabled}
-            lock={setBusy}
-            update={setRaw}
-            error={setError}
-          />
-        )}
+        {item?.backing &&
+          (import.meta.env.MODE !== 'desktop' || !item.paired) &&
+          !item.preview.solo.instrumental && (
+            <AlignLyrics
+              ref={alignment}
+              key={item.file.name + item.file.lastModified}
+              source={{ file: item.file, backing: item.backing }}
+              text={words}
+              disabled={disabled}
+              lock={setBusy}
+              update={setRaw}
+              error={setError}
+            />
+          )}
         <ImportLyrics disabled={disabled} onFile={(file) => read([file])} />
       </div>
       <Input.TextArea

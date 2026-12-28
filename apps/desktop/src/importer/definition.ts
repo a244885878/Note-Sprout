@@ -32,7 +32,11 @@ export function buildSong(data: Definition, localId?: string): Song {
         automatic &&
         !!arranged.solo.instrumental &&
         data.sheet.instrumentalAnalysis !== instrumentalVersion,
-      format: data.backing ? '音频' : format,
+      format: data.backing
+        ? import.meta.env.MODE === 'desktop' && data.sheet.title
+          ? '曲谱 + 伴奏'
+          : '音频'
+        : format,
       localId,
     }
   }

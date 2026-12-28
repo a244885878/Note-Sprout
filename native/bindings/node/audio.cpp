@@ -1,0 +1,142 @@
+#include <node_api.h>
+#include "audio.h"
+#include "device.h"
+#include <cmath>
+#include <stdexcept>
+
+namespace {
+ns_engine *engine = nullptr;
+bool running = false;
+void close(void *) {
+    close_device();
+    running = false;
+    ns_destroy(engine);
+    engine = nullptr;
+}
+
+struct Args {
+    napi_env env;
+    size_t size = 9;
+    napi_value values[9]{};
+    Args(napi_env e, napi_callback_info info) : env(e) {
+        napi_get_cb_info(env, info, &size, values, nullptr, nullptr);
+    }
+    double num(size_t i) const {
+        double x;
+        if (i >= size || napi_get_value_double(env, values[i], &x) != napi_ok || !std::isfinite(x))
+            throw std::invalid_argument("需要有限数值");
+        return x;
+    }
+    int integer(size_t i) const {
+        const auto x = num(i);
+        if (x < 0 || x > 2147483647 || x != std::floor(x))
+            throw std::invalid_argument("无效整数");
+        return static_cast<int>(x);
+    }
+    const int16_t *pcm(size_t bytes) const {
+        napi_typedarray_type type;
+        size_t length;
+        void *data;
+        if (size == 0 ||
+            napi_get_typedarray_info(env, values[0], &type, &length, &data, nullptr, nullptr) !=
+                napi_ok ||
+            type != napi_uint8_array || length != bytes)
+            throw std::invalid_argument("PCM 格式错误");
+        // 清空伴奏使用空数组。V8 可为零长度视图返回无需对齐的占位地址。
+        if (length == 0)
+            return nullptr;
+        if (!data || reinterpret_cast<uintptr_t>(data) % 2)
+            throw std::invalid_argument("PCM 格式或对齐错误");
+        return static_cast<const int16_t *>(data);
+    }
+};
+napi_value number(napi_env env, double value) {
+    napi_value result;
+    napi_create_double(env, value, &result);
+    return result;
+}
+
+enum Method { Init, Zone, Start, Send, Pcm, Status, Stop };
+template <Method method> napi_value call(napi_env env, napi_callback_info info) {
+    try {
+        Args a(env, info);
+        if (method == Init) {
+            close(nullptr);
+            engine = ns_create(a.integer(0), 48000);
+            return number(env, engine ? NS_AUDIO_ABI : 0);
+        }
+        if (method == Stop) {
+            close(nullptr);
+            return nullptr;
+        }
+        if (!engine)
+            throw std::runtime_error("音频核心未启动");
+        if (method == Zone) {
+            if (running)
+                throw std::runtime_error("播放期间不能更换采样库");
+            int frames = a.integer(1), channels = a.integer(2);
+            auto p = a.pcm(static_cast<size_t>(frames) * channels * 2);
+            return number(env, ns_zone(engine, p, frames, channels, a.integer(3), a.num(4)));
+        }
+        if (method == Start) {
+            running = open_device(engine, a.size && a.integer(0) != 0);
+            return number(env, running);
+        }
+        if (method == Send) {
+            const int op = a.integer(0);
+            if (op > NS_SILENCE)
+                throw std::invalid_argument("不支持的演奏指令");
+            const ns_command c{static_cast<ns_op>(op),
+                               static_cast<uint32_t>(a.integer(1)),
+                               a.integer(2),
+                               a.integer(3),
+                               a.integer(4),
+                               a.num(5),
+                               a.num(6),
+                               a.num(7),
+                               a.num(8)};
+            return number(env, ns_send(engine, c));
+        }
+        if (method == Pcm) {
+            const int frames = a.integer(1);
+            return number(env, ns_pcm(engine, a.pcm(static_cast<size_t>(frames) * 4), frames));
+        }
+        const auto s = ns_read(engine);
+        napi_value out;
+        napi_create_object(env, &out);
+        auto set = [&](const char *key, double value) {
+            napi_set_named_property(env, out, key, number(env, value));
+        };
+        set("frames", s.frames);
+        set("started", s.started);
+        set("dropped", s.dropped);
+        set("voices", s.voices);
+        set("peakVoices", s.peak_voices);
+        set("peak", s.peak);
+        set("backingFrames", s.backing_frames);
+        set("interrupted", interrupted());
+        set("muted", device_muted());
+        return out;
+    } catch (const std::exception &e) {
+        napi_throw_error(env, nullptr, e.what());
+        return nullptr;
+    }
+}
+} // namespace
+
+NAPI_MODULE_INIT() {
+    auto expose = [&](const char *name, napi_callback fn) {
+        napi_value value;
+        napi_create_function(env, name, NAPI_AUTO_LENGTH, fn, nullptr, &value);
+        napi_set_named_property(env, exports, name, value);
+    };
+    expose("init", call<Init>);
+    expose("zone", call<Zone>);
+    expose("start", call<Start>);
+    expose("send", call<Send>);
+    expose("pcm", call<Pcm>);
+    expose("status", call<Status>);
+    expose("close", call<Stop>);
+    napi_add_env_cleanup_hook(env, close, nullptr);
+    return exports;
+}

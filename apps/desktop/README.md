@@ -6,4 +6,4 @@
 
 - [曲谱与按键提示](src/score)和[声音、输入及练习状态](src/piano)共用《窗台上的芽》的音符表。
 - [共享乐理包](../../packages/music-theory/)提供 88 键音名、音高与物理键映射。
-- [electron/](electron/) 预留桌面能力。当前命令仅构建网页，运行网页无需安装 Electron。
+- [electron/](electron/) 使用独立的 `pnpm dev:desktop` 与 `pnpm build:desktop`，桌面产物位于 `electron/dist/`，与网页构建分开。

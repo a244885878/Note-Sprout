@@ -1,0 +1,271 @@
+import type { Studio, Strike } from '../host/bridge'
+import type { createSynth, Tone } from '../../src/piano/sound'
+import type { Release } from '../../src/piano/legato'
+import type { Expression } from '../../src/library/expression'
+import { recordedBand } from '../../src/band/recorded'
+import { timbres } from '../../src/piano/timbres'
+
+type WebEngine = ReturnType<typeof createSynth>
+// 保留演奏室的曲谱、指法、等待判定及预排规则。设备时钟、发声和收音由原生核心处理。
+export type NativeEngine = Pick<
+  WebEngine,
+  'play' | 'playDemo' | 'playKey' | 'playBand' | 'releasePedal' | 'changeTone' | 'setRecording'
+> & {
+  context: Pick<AudioContext, 'state' | 'resume' | 'close' | 'currentTime'>
+  volume: { value: number; setTargetAtTime(value: number): void }
+  beginTake(): void
+  nativeBand: (
+    player: HTMLAudioElement,
+    eighth: number,
+    samples?: DataView,
+  ) => ReturnType<typeof recordedBand>
+}
+
+export function studio() {
+  if (import.meta.env.MODE !== 'desktop') return
+  return (window as Window & { noteSprout?: Studio }).noteSprout
+}
+
+// 常速双声道 PCM 直接和主奏在同一回调混音。移调、保调变速或其他格式沿用
+// 现有媒体处理器，每次换路先停止另一条路径；定位仍由原生时钟驱动。
+function band(
+  api: Studio,
+  player: HTMLAudioElement,
+  eighth: number,
+  samples: DataView | undefined,
+  context: () => AudioContext,
+): ReturnType<typeof recordedBand> {
+  const media = recordedBand(player, eighth, context())
+  let pitch = 0,
+    first = 0,
+    playing = false,
+    end = 0
+  const cancel = () => {
+    if (playing) api.send({ type: 'stopBacking' })
+    playing = false
+    media.cancel()
+  }
+  return {
+    cancel,
+    reset(slot = 0) {
+      cancel()
+      first = slot
+      media.reset(slot)
+    },
+    schedule(now, slot, seconds, until) {
+      if (slot < first) return
+      if (!samples || pitch || Math.abs(eighth / seconds - 1) > 1e-6) {
+        if (playing) cancel()
+        media.schedule(now, slot, seconds, until)
+        return
+      }
+      const from = slot * eighth
+      const limit = Math.min(samples.byteLength / 4 / 22050, (until ?? Infinity) * eighth)
+      if (from >= limit || (playing && end === limit)) return
+      if (!playing) media.cancel()
+      api.send({ type: 'backing', at: now, from, until: limit })
+      playing = true
+      end = limit
+    },
+    setPitch(value) {
+      if (pitch !== value) cancel()
+      pitch = value
+      media.setPitch(value)
+    },
+    setSpeed(speed) {
+      cancel()
+      media.setSpeed(speed)
+    },
+    preparing: media.preparing,
+    startDelay: media.startDelay,
+    switchBand(enabled) {
+      if (!enabled) cancel()
+    },
+  }
+}
+
+export function createNative(api: Studio, tone: Tone): NativeEngine {
+  let seq = 0,
+    level = 0.65
+  let media: AudioContext | undefined
+  let cached: DataView | undefined
+  const scheduled = new Map<number, { start: number; replace: () => void }>()
+  const time = () => api.time()
+  const context = {
+    get currentTime() {
+      return time()
+    },
+    get state() {
+      return media?.state ?? ('running' as const)
+    },
+    async resume() {
+      await media?.resume()
+    },
+    async close() {
+      api.send({ type: 'silence' })
+      if (cached) api.load(new Uint8Array())
+      await media?.close()
+    },
+  }
+  function gain(value: number) {
+    level = value
+    api.send({ type: 'gain', value })
+  }
+  function prune() {
+    const now = time()
+    for (const [key, item] of scheduled) if (item.start <= now) scheduled.delete(key)
+  }
+  function voice(
+    midi: number,
+    at: number,
+    duration: number,
+    velocity: number,
+    manual = false,
+    offset = 0,
+    curve?: Expression,
+    preset?: string,
+    grand = false,
+    written?: number,
+  ): Release {
+    let id = 0
+    const submit = () => {
+      const sample =
+        !preset &&
+        tone === 'piano' &&
+        (grand || curve?.backingDb !== undefined) &&
+        midi >= 39 &&
+        midi <= 83
+          ? velocity < 57
+            ? 'gentle'
+            : velocity < 78
+              ? 'normal'
+              : 'firm'
+          : (preset ?? tone)
+      const accent =
+        tone === 'piano' ? (curve?.pianoAccentDb ?? 0) + (curve?.pianoBalanceDb ?? 0) : 0
+      const scaled = velocity * (preset ? 1 : timbres[tone].gain / 1.35) * 10 ** (accent / 26)
+      const note: Strike = {
+        id: ++seq,
+        tone: sample,
+        midi,
+        at,
+        duration: Math.max(0.001, duration),
+        offset,
+        velocity: Math.min(127, scaled),
+        manual,
+      }
+      id = note.id
+      api.send({ type: 'strike', note })
+    }
+    submit()
+    const key = id
+    const release: Release = () => {
+      scheduled.delete(key)
+      api.send({ type: 'release', id })
+    }
+    if (written !== undefined)
+      release.retime = (now, from, rate) =>
+        api.send({ type: 'retime', id, end: now + (written - from) / rate })
+    if (!manual && !preset) {
+      prune()
+      if (at > time())
+        scheduled.set(key, {
+          start: at,
+          replace() {
+            api.send({ type: 'release', id })
+            submit()
+          },
+        })
+    }
+    return release
+  }
+  return {
+    context,
+    volume: {
+      get value() {
+        return level
+      },
+      set value(v) {
+        gain(v)
+      },
+      setTargetAtTime: gain,
+    },
+    setRecording() {
+      /* 两个声部在原生混音后统一限幅。 */
+    },
+    releasePedal() {
+      api.send({ type: 'pedal', down: false })
+    },
+    changeTone(next) {
+      if (tone === next) return
+      tone = next
+      prune()
+      for (const item of scheduled.values()) item.replace()
+    },
+    beginTake() {
+      prune()
+    },
+    nativeBand(player, eighth, samples) {
+      if (cached !== samples) {
+        api.load(
+          samples
+            ? new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
+            : new Uint8Array(),
+        )
+        cached = samples
+      }
+      return band(
+        api,
+        player,
+        eighth,
+        samples,
+        () => (media ??= new AudioContext({ latencyHint: 'interactive' })),
+      )
+    },
+    play(midi, at, length, velocity, held = length, pedal = 0) {
+      return voice(midi, at, Math.min(length, held + pedal), velocity)
+    },
+    playDemo(track, index, at, offset = 0, speed = 1) {
+      const n = track[index]!
+      return voice(
+        n.midi,
+        at,
+        (n.seconds - offset) / speed,
+        n.velocity,
+        false,
+        offset,
+        n.expression,
+        undefined,
+        false,
+        n.seconds,
+      )
+    },
+    playKey(midi, velocity = 80, curve, _speed, _lead, guide) {
+      return voice(
+        midi,
+        0,
+        60,
+        velocity,
+        true,
+        0,
+        curve,
+        undefined,
+        !!guide && 'fixedGrand' in guide,
+      )
+    },
+    playBand(hit, at, seconds) {
+      const { part, delay, midi, level, slots } = hit
+      const sample = part === 'chord' ? 'epiano' : part
+      return voice(
+        midi || 69,
+        at + delay,
+        slots * seconds,
+        level * (part === 'chord' ? 32 : 60),
+        false,
+        0,
+        undefined,
+        sample,
+      )
+    },
+  }
+}

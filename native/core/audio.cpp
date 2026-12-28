@@ -1,0 +1,290 @@
+#include "audio.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <list>
+#include <vector>
+
+namespace {
+struct Zone {
+    std::vector<int16_t> samples;
+    int frames, channels, loop;
+    double hz;
+};
+struct Track {
+    std::vector<int16_t> data;
+    uint64_t revision;
+};
+struct Message {
+    ns_command command;
+    const Track *track;
+};
+struct Voice {
+    uint32_t id = 0;
+    int zone;
+    bool hand, sustained;
+    uint64_t start, end;
+    double phase, step;
+    float level, gain, fade;
+};
+float limit(float value) {
+    const float x = std::abs(value);
+    return x <= 0.93f ? value : std::copysign(0.93f + 0.065f * std::tanh((x - 0.93f) / 0.065f), value);
+}
+float interpolate(int16_t a, int16_t b, double t) {
+    return static_cast<float>((a + (b - a) * t) / 32768.);
+}
+} // namespace
+
+struct ns_engine {
+    explicit ns_engine(unsigned hz) : rate(hz) {}
+    const unsigned rate;
+    std::vector<Zone> zones;
+    // 生产者保留伴奏内存，回调发布已切换的版本后才回收上一版。
+    std::list<Track> tracks;
+    std::atomic<uint64_t> current{0};
+    uint64_t revision = 0;
+    const Track *track = nullptr;
+    uint64_t from = 0, until = 0;
+    double offset = 0;
+    std::array<Message, 2048> queue{};
+    std::atomic<unsigned> head{0}, tail{0};
+    std::atomic<bool> overflow{false};
+    std::array<Voice, 160> voices{};
+    uint64_t cursor = 0;
+    float volume = 0.65f, target = 0.65f;
+    bool pedal = false;
+    std::atomic<uint64_t> frames{0}, started{0}, dropped{0}, backingFrames{0};
+    std::atomic<unsigned> active{0}, peakVoices{0};
+    std::atomic<float> peak{0};
+
+    bool push(Message m) {
+        const unsigned i = tail.load(std::memory_order_relaxed);
+        const unsigned next = (i + 1) % queue.size();
+        if (next == head.load(std::memory_order_acquire)) {
+            ++dropped;
+            overflow.store(true);
+            return false;
+        }
+        queue[i] = m;
+        tail.store(next, std::memory_order_release);
+        return true;
+    }
+
+    uint64_t frame(double seconds) const {
+        return std::llround(seconds * rate);
+    }
+    void off(Voice &v, bool fast) {
+        if (v.start >= cursor) {
+            v.id = 0;
+            return;
+        }
+        v.sustained = false;
+        v.fade = std::max(v.fade, 1.f / (rate * (fast ? 0.006f : 0.11f)));
+    }
+    void clear() {
+        pedal = false;
+        until = 0;
+        for (auto &v : voices)
+            if (v.id)
+                off(v, true);
+    }
+    void handle(const Message &message) {
+        const auto &c = message.command;
+        if (message.track) {
+            track = message.track;
+            until = 0;
+            current.store(track->revision, std::memory_order_release);
+            return;
+        }
+        switch (c.op) {
+        case NS_NOTE: {
+            auto v = std::find_if(voices.begin(), voices.end(), [](const Voice &a) { return !a.id; });
+            if (v == voices.end()) {
+                // 踏板叠音时优先回收将要消失的旧声部，不抢占未来的示范音。
+                v = std::min_element(voices.begin(), voices.end(),
+                                     [](auto &a, auto &b) { return a.end < b.end; });
+                ++dropped;
+            }
+            const auto &z = zones[c.zone];
+            const double pitch = 440 * std::exp2((c.midi - 69) / 12.);
+            const auto at = std::max(cursor, frame(c.at));
+            *v = {c.id,
+                  c.zone,
+                  c.manual != 0,
+                  false,
+                  at,
+                  at + frame(c.length),
+                  c.offset * 24000 * pitch / z.hz,
+                  24000. / rate * pitch / z.hz,
+                  static_cast<float>(0.62 * std::pow(c.velocity / 100., 1.3)),
+                  0,
+                  0};
+            break;
+        }
+        case NS_RETIME:
+        case NS_RELEASE:
+            for (auto &v : voices)
+                if (v.id == c.id) {
+                    if (c.op == NS_RETIME)
+                        v.end = frame(c.at);
+                    else if (v.hand && pedal)
+                        v.sustained = true;
+                    else if (v.hand && v.start == cursor)
+                        v.end = cursor + rate / 100;
+                    else
+                        off(v, !v.hand);
+                }
+            break;
+        case NS_PEDAL:
+            pedal = c.manual != 0;
+            if (!pedal)
+                for (auto &v : voices)
+                    if (v.id && v.sustained)
+                        off(v, false);
+            break;
+        case NS_GAIN:
+            target = static_cast<float>(c.velocity);
+            break;
+        case NS_BACKING:
+            from = frame(c.at);
+            offset = c.offset * 22050.;
+            until = from + frame(c.length);
+            break;
+        case NS_STOP_BACKING:
+            until = 0;
+            break;
+        case NS_SILENCE:
+            clear();
+            break;
+        }
+    }
+};
+
+ns_engine *ns_create(int abi, unsigned rate) {
+    if (abi != NS_AUDIO_ABI || rate < 8000 || rate > 192000)
+        return nullptr;
+    return new ns_engine(rate);
+}
+void ns_destroy(ns_engine *engine) {
+    delete engine;
+}
+int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loop, double hz) {
+    if (!e || !data || e->frames || frames < 2 || frames > 2400000 ||
+        (channels != 1 && channels != 2) || loop < 0 || loop >= frames || !(hz > 1 && hz < 24000))
+        return -1;
+    e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz});
+    return static_cast<int>(e->zones.size() - 1);
+}
+int ns_send(ns_engine *e, ns_command c) {
+    if (!e || c.op < NS_NOTE || c.op > NS_SILENCE || !(c.at >= 0 && c.at < 1e9) ||
+        !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
+        !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
+        return 0;
+    if (c.op == NS_NOTE && (c.zone < 0 || static_cast<size_t>(c.zone) >= e->zones.size() ||
+                            c.midi < 0 || c.midi > 127 || !c.id || !c.length))
+        return 0;
+    return e->push({c, nullptr});
+}
+int ns_pcm(ns_engine *e, const int16_t *p, int frames) {
+    if (!e || frames < 0 || frames > 360 * 22050 || (frames && !p))
+        return 0;
+    const uint64_t active = e->current.load(std::memory_order_acquire);
+    while (!e->tracks.empty() && e->tracks.front().revision < active)
+        e->tracks.pop_front();
+    if (e->tracks.size() >= 4)
+        return 0;
+    e->tracks.push_back({{}, ++e->revision});
+    auto &t = e->tracks.back();
+    if (frames)
+        t.data.assign(p, p + frames * 2);
+    if (e->push({{}, &t}))
+        return 1;
+    e->tracks.pop_back();
+    return 0;
+}
+ns_stats ns_read(ns_engine *e) {
+    return {e->frames, e->started, e->dropped, e->backingFrames, e->active, e->peakVoices, e->peak};
+}
+
+// 回调内只访问已准备的数据，无文件、锁、分配或 JS 调用。
+void ns_render(ns_engine *e, float *out, unsigned frames) {
+    auto head = e->head.load(std::memory_order_relaxed);
+    const auto tail = e->tail.load(std::memory_order_acquire);
+    while (head != tail) {
+        e->handle(e->queue[head]);
+        head = (head + 1) % e->queue.size();
+    }
+    e->head.store(head, std::memory_order_release);
+    if (e->overflow.exchange(false))
+        e->clear();
+    std::fill_n(out, 2 * frames, 0.f);
+    unsigned count = 0;
+    for (auto &v : e->voices) {
+        if (!v.id || v.start >= e->cursor + frames)
+            continue;
+        const auto &z = e->zones[v.zone];
+        if (v.start >= e->cursor)
+            ++e->started;
+        const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
+        for (unsigned i = first; i < frames; ++i) {
+            if (e->cursor + i >= v.end && !v.fade)
+                v.fade = 1.f / (e->rate * 0.11f);
+            if (v.fade) {
+                v.gain -= v.fade;
+                if (v.gain <= 0 || !v.id) {
+                    v.id = 0;
+                    break;
+                }
+            } else {
+                v.gain = std::min(1.f, v.gain + 500.f / e->rate);
+            }
+            if (v.phase >= z.frames) {
+                if (!z.loop) {
+                    v.id = 0;
+                    break;
+                }
+                v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
+            }
+            const int k = static_cast<int>(v.phase);
+            const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
+            const float gain = v.gain * v.level;
+            for (int ch = 0; ch < 2; ++ch) {
+                const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
+                out[i * 2 + ch] += gain * interpolate(p[k], p[next], v.phase - k);
+            }
+            v.phase += v.step;
+        }
+        if (v.id)
+            ++count;
+    }
+    uint64_t backing = 0;
+    float peak = e->peak.load();
+    for (unsigned i = 0; i < frames; ++i) {
+        const auto pos = e->cursor + i;
+        if (e->track && pos >= e->from && pos < e->until) {
+            const auto &p = e->track->data;
+            const double f = e->offset + (pos - e->from) * 22050. / e->rate;
+            const size_t k = static_cast<size_t>(f);
+            if (k < p.size() / 2) {
+                const size_t next = std::min(k + 1, p.size() / 2 - 1);
+                for (int ch = 0; ch < 2; ++ch)
+                    out[i * 2 + ch] += interpolate(p[2 * k + ch], p[2 * next + ch], f - k);
+                ++backing;
+            }
+        }
+        e->volume += (e->target - e->volume) * std::min(1.f, 200.f / e->rate);
+        for (int ch = 0; ch < 2; ++ch) {
+            auto &x = out[i * 2 + ch];
+            x = limit(e->volume * x);
+            peak = std::max(peak, std::abs(x));
+        }
+    }
+    e->backingFrames += backing;
+    e->peak = peak;
+    e->active = count;
+    e->peakVoices = std::max(count, e->peakVoices.load());
+    e->cursor += frames;
+    e->frames = e->cursor;
+}

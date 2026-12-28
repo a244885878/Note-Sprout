@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "verbatimModuleSyntax": false,
+    "noEmit": true,
+    "rootDir": "host",
+    "types": ["node"],
+    "lib": ["ES2022", "DOM"]
+  },
+  "include": ["host"]
+}

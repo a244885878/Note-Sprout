@@ -1,0 +1,140 @@
+import { Resvg } from '@resvg/resvg-js'
+import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
+import {
+  constants,
+  cpSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
+
+const require = createRequire(import.meta.url)
+const mac = process.platform === 'darwin'
+const folder = fileURLToPath(new URL('./dist/', import.meta.url))
+const product = mac ? '音芽.app' : '音芽'
+const appPath = join(folder, product)
+export const executable = mac ? join(appPath, 'Contents/MacOS/音芽') : join(appPath, '音芽.exe')
+const source = readFileSync(new URL('../src/assets/sprout.svg', import.meta.url), 'utf8')
+// 将演奏室原始矢量标记等比例置于方形图标内。
+export function logo(size) {
+  const svg = source.replace(
+    'viewBox="0 0 44 48"',
+    'width="' + size + '" height="' + size + '" viewBox="-8 -6 60 60"',
+  )
+  return new Resvg(svg).render().asPng()
+}
+const copy = (src, dest) =>
+  cpSync(src, dest, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+
+function macBundle(target, app) {
+  const runtime = join(dirname(require.resolve('electron')), 'dist')
+  copy(join(runtime, 'Electron.app'), target)
+  const contents = join(target, 'Contents')
+  const res = join(contents, 'Resources')
+  rmSync(join(res, 'default_app.asar'), { force: true })
+  renameSync(join(contents, 'MacOS/Electron'), join(contents, 'MacOS/音芽'))
+  renameSync(app, join(res, 'app'))
+  const icons = join(dirname(target), 'sprout.iconset')
+  mkdirSync(icons)
+  for (const base of [16, 32, 128, 256, 512]) {
+    for (const ratio of [1, 2]) {
+      writeFileSync(
+        join(icons, 'icon_' + base + 'x' + base + (ratio === 2 ? '@2x' : '') + '.png'),
+        logo(base * ratio),
+      )
+    }
+  }
+  execFileSync('iconutil', ['-c', 'icns', icons, '-o', join(res, 'sprout.icns')])
+  rmSync(join(res, 'electron.icns'), { force: true })
+  const plist = join(contents, 'Info.plist')
+  const values = {
+    CFBundleName: '音芽',
+    CFBundleDisplayName: '音芽',
+    CFBundleExecutable: '音芽',
+    CFBundleIdentifier: 'io.github.a244885878.notesprout.desktop',
+    CFBundleIconFile: 'sprout.icns',
+    CFBundleVersion: '2.0.0',
+    CFBundleShortVersionString: '2.0.0',
+    LSApplicationCategoryType: 'public.app-category.music',
+  }
+  for (const [key, value] of Object.entries(values))
+    execFileSync('plutil', ['-replace', key, '-string', value, plist])
+  execFileSync('plutil', ['-remove', 'ElectronAsarIntegrity', plist])
+  for (const name of ['LICENSE', 'LICENSES.chromium.html'])
+    copyFileSync(join(runtime, name), join(res, name))
+  // 本机开发签名。正式发行前另行签名、公证。
+  execFileSync('codesign', ['--force', '--sign', '-', join(res, 'app/audio.node')])
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', target])
+  execFileSync('codesign', ['--verify', '--deep', '--strict', target])
+}
+
+async function windowsBundle(target, app) {
+  const { Data, Resource, NtExecutable, NtExecutableResource } = await import('resedit')
+  copy(dirname(require('electron')), target)
+  const resources = join(target, 'resources')
+  rmSync(join(resources, 'default_app.asar'), { force: true })
+  renameSync(app, join(resources, 'app'))
+  const binary = join(target, 'electron.exe')
+  const exe = NtExecutable.from(readFileSync(binary), { ignoreCert: true })
+  const res = NtExecutableResource.from(exe)
+  const icons = [16, 24, 32, 48, 64, 128, 256].map(
+    (size) => new Data.RawIconItem(logo(size), size, size, 32),
+  )
+  for (const { id, lang } of Resource.IconGroupEntry.fromEntries(res.entries)) {
+    Resource.IconGroupEntry.replaceIconsForResource(res.entries, id, lang, icons)
+  }
+  for (const version of Resource.VersionInfo.fromEntries(res.entries)) {
+    version.setFileVersion(2, 0, 0, 1, 1033)
+    version.setStringValues(
+      { lang: 1033, codepage: 1200 },
+      {
+        FileDescription: '音芽 NoteSprout',
+        ProductName: '音芽',
+        OriginalFilename: '音芽.exe',
+        ProductVersion: '2.0.0-alpha.1',
+      },
+    )
+    version.outputToResourceEntries(res.entries)
+  }
+  res.outputResource(exe)
+  writeFileSync(join(target, '音芽.exe'), Buffer.from(exe.generate()))
+  rmSync(binary)
+}
+
+// 新版本在独立目录完整生成，失败不覆盖上一次可运行的本地版本。
+export async function bundle(compile, build) {
+  if (!mac && process.platform !== 'win32') throw new Error('桌面客户端支持 macOS 和 Windows')
+  const cache = mkdtempSync(join(tmpdir(), 'notesprout-runtime-'))
+  const stage = mkdtempSync(join(folder, '.build-'))
+  try {
+    process.env.electron_config_cache = cache
+    require('electron')
+    const app = join(stage, 'app')
+    await compile(app)
+    await build({ mode: 'desktop', build: { outDir: join(app, 'renderer') } })
+    const target = join(stage, product)
+    if (mac) macBundle(target, app)
+    else await windowsBundle(target, app)
+    const old = join(stage, 'previous')
+    if (existsSync(appPath)) renameSync(appPath, old)
+    try {
+      renameSync(target, appPath)
+    } catch (error) {
+      if (existsSync(old)) renameSync(old, appPath)
+      throw error
+    }
+    console.log('已构建', appPath)
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+    rmSync(cache, { recursive: true, force: true })
+  }
+}

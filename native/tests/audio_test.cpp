@@ -1,0 +1,93 @@
+#include "audio.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <vector>
+
+#define CHECK(x)                                                                                       \
+    do {                                                                                               \
+        if (!(x)) {                                                                                    \
+            std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #x);                                \
+            std::exit(1);                                                                              \
+        }                                                                                              \
+    } while (0)
+
+int main() {
+    CHECK(!ns_create(0, 48000));
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    CHECK(e);
+    std::vector<int16_t> wave(2400, 16384);
+    CHECK(ns_zone(e, wave.data(), 2400, 1, 1200, 440) == 0);
+    CHECK(ns_zone(e, wave.data(), 2400, 1, 2400, 440) == -1);
+    auto tick = [&](int frames) {
+        std::vector<float> out(frames * 2);
+        ns_render(e, out.data(), frames);
+        for (auto x : out)
+            CHECK(std::isfinite(x) && std::abs(x) < 1);
+        return out;
+    };
+    auto note = [&](unsigned id, double at = 0, double length = 60, int midi = 69) {
+        CHECK(ns_send(e, {NS_NOTE, id, 0, midi, at == 0, at, length, 0, 80}));
+    };
+    CHECK(!ns_send(e, {NS_NOTE, 0, 0, 60, 0, 0, 1, 0, 80}));
+    CHECK(!ns_send(e, {NS_GAIN, 0, 0, 0, 0, 0, 0, 0, NAN}));
+    // 分拍变速样例，与协议中正常播放、半速及等待两秒的时间点一一对照。
+    for (auto timing : {std::vector<double>{0, .5, 1, 2}, {0, 1, 2, 4}, {0, .5, 3, 4}}) {
+        const double base = ns_read(e).frames / 48000.;
+        for (int i = 0; i < 4; ++i)
+            note(i + 1, base + timing[i], .1, std::vector<int>{60, 64, 63, 67}[i]);
+        const auto out = tick(5 * 48000);
+        for (const auto s : timing) {
+            const int frame = std::lround(s * 48000);
+            CHECK(out[2 * frame] > 0);
+            if (frame)
+                CHECK(out[2 * frame - 2] == 0);
+        }
+        CHECK(ns_read(e).voices == 0);
+    }
+    for (int midi = 21; midi <= 108; ++midi)
+        note(midi, 0, 60, midi);
+    tick(256);
+    CHECK(ns_read(e).voices == 88 && ns_read(e).dropped == 0);
+    CHECK(ns_send(e, {NS_SILENCE}));
+    tick(600);
+    CHECK(ns_read(e).voices == 0);
+    note(1);
+    note(2);
+    tick(256);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+    CHECK(ns_send(e, {NS_RELEASE, 1}));
+    tick(10000);
+    CHECK(ns_read(e).voices == 2);
+    CHECK(ns_send(e, {NS_PEDAL}));
+    tick(10000);
+    CHECK(ns_read(e).voices == 1);
+    CHECK(ns_send(e, {NS_RELEASE, 2}));
+    tick(10000);
+    CHECK(ns_read(e).voices == 0);
+    const double at = ns_read(e).frames / 48000. + 0.5;
+    note(66, at);
+    CHECK(ns_send(e, {NS_RELEASE, 66}));
+    CHECK(ns_pcm(e, wave.data(), 1200));
+    CHECK(ns_send(e, {NS_BACKING, 0, 0, 0, 0, at, .02}));
+    auto out = tick(48000);
+    CHECK(out[47998] == 0 && out[48000] > 0 && out[48001] > 0 && out[49920] == 0);
+    CHECK(ns_read(e).backing_frames == 960 && !ns_read(e).voices);
+    CHECK(ns_pcm(e, nullptr, 0));
+    tick(128);
+    // 累计六分钟，检查非整数周期回调间的起音误差和时钟漂移。
+    const auto before = ns_read(e);
+    for (int second = 0; second < 360; ++second) {
+        note(second + 1, before.frames / 48000. + second + .25, .08);
+        auto block = tick(48000);
+        CHECK(block[23998] == 0 && block[24000] > 0);
+    }
+    CHECK(ns_read(e).frames == before.frames + 360 * 48000);
+    CHECK(ns_read(e).started == before.started + 360 && ns_read(e).dropped == 0);
+    for (unsigned i = 0; i < 2200; ++i)
+        ns_send(e, {NS_PEDAL});
+    tick(128);
+    CHECK(ns_read(e).dropped > 0 && ns_read(e).voices == 0);
+    ns_destroy(e);
+    std::puts("PASS: ABI, timing x3, 88 voices, pedal, cancel, stereo PCM, 360s, overflow");
+}

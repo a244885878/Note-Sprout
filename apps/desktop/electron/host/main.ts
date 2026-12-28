@@ -1,0 +1,221 @@
+import { app, BrowserWindow, ipcMain, net, protocol, session, powerMonitor, shell } from 'electron'
+import { join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { openAudio } from './audio'
+import { configureDesktop } from './menu'
+
+const port = process.argv.find((arg) => /^--studio-port=\d{1,5}$/.test(arg))?.split('=')[1]
+const dev = !!port && !app.isPackaged
+const origin = dev ? 'http://127.0.0.1:' + port : 'sprout://studio'
+const page = origin + '/'
+const directory = join(__dirname, 'renderer')
+const webAudio = process.argv.includes('--web-audio')
+const background = process.argv.includes('--background')
+if (background) {
+  if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+  // 自动验收只写终端，避免异常时弹出阻塞系统对话框。
+  process.on('uncaughtException', (error) => {
+    console.error(error)
+    app.exit(1)
+  })
+}
+let win: BrowserWindow | undefined
+let audio: ReturnType<typeof openAudio> | undefined
+let timer: ReturnType<typeof setInterval> | undefined
+let failed = false
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'sprout',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+])
+
+function trusted(event: Electron.IpcMainEvent) {
+  return (
+    !!win &&
+    event.sender === win.webContents &&
+    event.senderFrame === win.webContents.mainFrame &&
+    event.senderFrame?.url === page
+  )
+}
+function interrupt(error = false) {
+  audio?.command({ type: 'silence' })
+  win?.webContents.send('studio:interrupt', error)
+}
+function recover() {
+  if (!audio) return
+  interrupt()
+  failed = !audio.restart()
+  if (failed) interrupt(true)
+}
+function listen() {
+  ipcMain.on('studio:time', (e) => {
+    e.returnValue = trusted(e) && audio ? audio.poll().seconds : 0
+  })
+  ipcMain.on('studio:command', (e, command) => {
+    if (!trusted(e) || !audio) return
+    if (
+      !background &&
+      !win?.isVisible() &&
+      (command?.type === 'strike' || command?.type === 'backing')
+    )
+      return
+    if (failed) {
+      if (command?.type !== 'strike') return
+      recover()
+      if (failed) return
+    }
+    if (!audio.command(command)) interrupt(true)
+  })
+  ipcMain.on('studio:pcm', (e, bytes) => {
+    if (trusted(e) && audio && !audio.pcm(bytes)) interrupt(true)
+  })
+  powerMonitor.on('suspend', () => interrupt())
+  powerMonitor.on('resume', recover)
+  powerMonitor.on('lock-screen', () => interrupt())
+}
+
+function createWindow() {
+  if (!webAudio) {
+    try {
+      audio = openAudio(background)
+    } catch (e) {
+      console.error('原生音频不可用，改用网页音频。', e)
+    }
+  }
+  const title =
+    '音芽 NoteSprout · ' +
+    (audio ? '原生音频' : webAudio ? 'Web Audio' : 'Web Audio（原生输出不可用）')
+  const window = new BrowserWindow({
+    title,
+    icon: join(__dirname, 'sprout.png'),
+    width: 1360,
+    height: 880,
+    minWidth: 760,
+    minHeight: 520,
+    backgroundColor: '#fcfaf5',
+    show: false,
+    skipTaskbar: background,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      backgroundThrottling: !background,
+      webSecurity: true,
+      additionalArguments: audio ? ['--sprout-audio'] : [],
+    },
+  })
+  win = window
+  if (background) window.webContents.setAudioMuted(true)
+  window.on('page-title-updated', (e) => e.preventDefault())
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (background) return { action: 'deny' }
+    if (url === 'https://github.com/a244885878') void shell.openExternal(url)
+    // 单文件工具没有主窗口的 preload 权限。仅允许这个本地页面，禁止再开子窗口。
+    if (!dev && url === page + 'downloads/NoteSprout-Converter.html') {
+      const tool = new BrowserWindow({
+        parent: window,
+        width: 1180,
+        height: 820,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      })
+      tool.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      tool.webContents.on('will-navigate', (e) => e.preventDefault())
+      void tool.loadURL(url)
+    }
+    return { action: 'deny' }
+  })
+  window.webContents.on('will-navigate', (e, url) => {
+    if (url !== page) e.preventDefault()
+  })
+  window.webContents.on('will-redirect', (e) => e.preventDefault())
+  window.webContents.on('will-attach-webview', (e) => e.preventDefault())
+  window.webContents.on('render-process-gone', () => audio?.command({ type: 'silence' }))
+  window.webContents.on('did-start-navigation', () => audio?.command({ type: 'silence' }))
+  window.on('blur', () => interrupt())
+  window.on('hide', () => interrupt())
+  window.on('minimize', () => interrupt())
+  if (!background) window.once('ready-to-show', () => window.show())
+  window.on('closed', () => {
+    clearInterval(timer)
+    win = undefined
+    audio?.close()
+    audio = undefined
+    failed = false
+  })
+  if (audio) {
+    let visible = false
+    let last = 0,
+      stalled = 0
+    timer = setInterval(() => {
+      if (!audio || failed) return
+      // macOS 上窗口在其他应用后面时，hide 事件可能等到再次激活才送达。
+      const showing = window.isVisible() && !window.isMinimized()
+      if (visible && !showing) interrupt()
+      visible = showing
+      const s = audio.poll()
+      if (s.interrupted || (last === s.frames && ++stalled >= 20)) {
+        stalled = 0
+        recover()
+        return
+      }
+      if (s.frames !== last) stalled = 0
+      last = s.frames
+      window.webContents.send('studio:clock', s.seconds)
+    }, 25)
+  }
+  void window.loadURL(page)
+}
+
+app.whenReady().then(() => {
+  configureDesktop()
+  if (!dev)
+    protocol.handle('sprout', async (request) => {
+      const url = new URL(request.url)
+      const path = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
+      const file = resolve(directory, path)
+      if (
+        url.host !== 'studio' ||
+        request.method !== 'GET' ||
+        !/^[\w./-]+$/.test(path) ||
+        !file.startsWith(directory + sep)
+      )
+        return new Response(null, { status: 403 })
+      const response = await net
+        .fetch(pathToFileURL(file).href)
+        .catch(() => new Response(null, { status: 404 }))
+      if (path !== 'index.html') return response
+      const headers = new Headers(response.headers)
+      headers.set(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-src 'none'",
+      )
+      return new Response(response.body, { status: response.status, headers })
+    })
+  const local = session.defaultSession
+  local.setPermissionRequestHandler((_wc, _permission, answer) => answer(false))
+  local.setPermissionCheckHandler(() => false)
+  local.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (req, answer) => {
+      const allowed =
+        dev && (req.url.startsWith(page) || req.url.startsWith('ws://127.0.0.1:' + port + '/'))
+      answer({ cancel: !allowed })
+    },
+  )
+  listen()
+  createWindow()
+  app.on('activate', () => {
+    if (!win) createWindow()
+  })
+})
+app.on('window-all-closed', () => app.quit())

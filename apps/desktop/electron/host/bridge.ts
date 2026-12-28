@@ -1,0 +1,27 @@
+// 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
+export type Strike = {
+  id: number
+  tone: string
+  midi: number
+  at: number
+  duration: number
+  offset: number
+  velocity: number
+  manual: boolean
+}
+export type Command =
+  | { type: 'strike'; note: Strike }
+  | { type: 'release'; id: number }
+  | { type: 'retime'; id: number; end: number }
+  | { type: 'pedal'; down: boolean }
+  | { type: 'gain'; value: number }
+  | { type: 'backing'; at: number; from: number; until: number }
+  | { type: 'stopBacking' | 'silence' }
+
+export type Studio = {
+  native: boolean
+  send: (event: Command) => void
+  load: (samples: Uint8Array) => void
+  time: () => number
+  onInterrupt: (callback: (failed: boolean) => void) => () => void
+}

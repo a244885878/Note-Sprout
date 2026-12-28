@@ -133,16 +133,16 @@ pnpm dev
 
 **网页版暂时封版于 `v1.1.0`。** 现有静态网站和离线转谱工具继续可用，导入和演奏无需安装软件。人声分轨后会在浏览器内自动复核旋律，复核失败时可选[备用桌面工具](docs/技术/音频引擎与录音.md#原生音频工具规划)。听感与已知局限见[网页实测](docs/交付/网页演奏自然度实测.md)。
 
-下一步计划先做 Electron 桌面端，再由 Flutter 手机和平板复用 C++ 音频核心。两款客户端尚未开工。详见[客户端原生音频计划](docs/交付/客户端原生音频计划.md)、[开发顺序与验收](docs/交付/开发顺序与验收.md)和[网页版重启条件](docs/交付/演奏自然度提升计划.md#网页版重启条件)。
+[Electron 桌面原型](apps/desktop/electron/)已接入原生音频。在仓库根目录运行 `pnpm build:desktop` 和 `pnpm start:desktop` 可本机试用，环境要求与实测范围见[第一阶段验收](docs/交付/Electron第一阶段验收.md)。Flutter 后续复用 C++ 音频核心。详见[客户端原生音频计划](docs/交付/客户端原生音频计划.md)、[开发顺序与验收](docs/交付/开发顺序与验收.md)和[网页版重启条件](docs/交付/演奏自然度提升计划.md#网页版重启条件)。
 
 未来的[离线曲谱包](docs/技术/曲谱与跨端协议.md)将携带两版曲谱、演奏细节和用户选定的伴奏与歌词，方便在另一台设备直接演奏。服务器和数据库存储个人曲库留待后续评估。
 
-| 目录                                            | 当前职责                                                                           |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [apps/desktop](apps/desktop/)                   | React、TypeScript、Vite、Ant Design 和 Web Audio，网页与后续 Electron 共用渲染入口 |
-| [packages/music-theory](packages/music-theory/) | 共享的音高、频率和按键映射，通过 `workspace:*` 引用                                |
-| [apps/mobile](apps/mobile/)                     | 预留 Flutter 手机和平板工程，单独使用 Dart 工具链，不纳入 pnpm                     |
-| [docs](docs/)                                   | 产品范围、架构设计、交互和分期验收计划                                             |
+| 目录                                            | 当前职责                                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------ |
+| [apps/desktop](apps/desktop/)                   | React、TypeScript、Vite、Ant Design 和 Web Audio，网页与 Electron 共用渲染入口 |
+| [packages/music-theory](packages/music-theory/) | 共享的音高、频率和按键映射，通过 `workspace:*` 引用                            |
+| [apps/mobile](apps/mobile/)                     | 预留 Flutter 手机和平板工程，单独使用 Dart 工具链，不纳入 pnpm                 |
+| [docs](docs/)                                   | 产品范围、架构设计、交互和分期验收计划                                         |
 
 根目录使用 pnpm workspace 与 catalog 管理版本。Turborepo 编排包间任务并缓存产物。共享包从源码导出，不需要先单独发布。桌面应用的 `@/` 指向 `apps/desktop/src/`。
 

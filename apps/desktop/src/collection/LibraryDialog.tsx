@@ -169,7 +169,9 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
       {!adding && (
         <div className="collection-foot">
           <DatabaseOutlined aria-hidden="true" />
-          导入的曲目仅保存在当前浏览器，请保留原文件。
+          {import.meta.env.MODE === 'desktop'
+            ? '导入的曲目仅保存在这台电脑的音芽曲库，请保留原文件。'
+            : '导入的曲目仅保存在当前浏览器，请保留原文件。'}
         </div>
       )}
       {editing && (

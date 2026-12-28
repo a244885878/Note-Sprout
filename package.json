@@ -20,7 +20,12 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "turbo run test",
-    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "dev:desktop": "node apps/desktop/electron/run.mjs dev",
+    "build:desktop": "node apps/desktop/electron/run.mjs build",
+    "start:desktop": "node apps/desktop/electron/run.mjs start",
+    "test:native": "node apps/desktop/electron/run.mjs test",
+    "test:desktop": "node apps/desktop/electron/test/smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

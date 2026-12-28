@@ -1,0 +1,174 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import type { Command } from './bridge'
+
+type Status = {
+  frames: number
+  started: number
+  voices: number
+  peakVoices: number
+  peak: number
+  dropped: number
+  backingFrames: number
+  interrupted: number
+}
+type Addon = {
+  init(version: number): number
+  zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
+  start(muted: number): number
+  close(): void
+  status(): Status
+  send(...args: number[]): number
+  pcm(samples: Uint8Array, frames: number): number
+}
+
+const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
+const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
+
+export function openAudio(muted = false) {
+  const addon = createRequire(__filename)('./audio.node') as Addon
+  if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
+  const zones = new Map<string, { key: number; index: number }[]>()
+  for (const bank of ['FluidR3', 'Grand', 'Folk']) {
+    const file = readFileSync(join(__dirname, bank + '.bin'))
+    const offset = 6 + Number(file.subarray(0, 6))
+    type Zone = [number, number, number, number, number, unknown, number?]
+    const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>
+    for (const [name, items] of Object.entries(rows)) {
+      zones.set(
+        name,
+        items.map(([key, hz, start, frames, loop, , channels = 1]) => {
+          const begin = offset + start
+          // 部分音色分区按三字节对齐，先复制到自然对齐的临时缓冲。
+          const pcm = Uint8Array.from(file.subarray(begin, begin + frames * channels * 2))
+          const index = addon.zone(pcm, frames, channels, loop, hz)
+          if (index < 0) throw new Error('采样分区损坏')
+          return { key, index }
+        }),
+      )
+    }
+  }
+  // 合成伴奏中的三种打击乐使用短的预生成波形，音频线程只读采样。
+  for (const name of ['kick', 'snare', 'hat']) {
+    const data = new Int16Array(name === 'hat' ? 1536 : name === 'snare' ? 3960 : 5280)
+    let phase = 0,
+      seed = 239,
+      previous = 0
+    for (let i = 0; i < data.length; i++) {
+      const t = i / 24000
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      const noise = seed / 2147483648 - 1
+      phase += (2 * Math.PI * (name === 'kick' ? 47 + 95 * Math.exp(-t * 40) : 175)) / 24000
+      const value =
+        name === 'kick'
+          ? Math.sin(phase)
+          : name === 'hat'
+            ? (noise - previous) * 0.22
+            : 0.38 * noise + 0.24 * Math.sin(phase)
+      previous = noise
+      data[i] = Math.round(27000 * value * Math.exp((-6 * i) / data.length))
+    }
+    zones.set(name, [
+      { key: 69, index: addon.zone(new Uint8Array(data.buffer), data.length, 1, 0, 440) },
+    ])
+  }
+  const start = () => !!addon.start(Number(muted))
+  if (!start()) {
+    addon.close()
+    throw new Error('无法打开本机音频输出')
+  }
+  const time = (s: Status) => s.frames / 48000
+  let status = addon.status()
+  const send = (
+    op: number,
+    id = 0,
+    zone = 0,
+    midi = 0,
+    manual = 0,
+    at = 0,
+    duration = 0,
+    offset = 0,
+    value = 0,
+  ) => !!addon.send(op, id, zone, midi, manual, at, duration, offset, value)
+  function command(event: Command) {
+    if (!event || typeof event !== 'object') return false
+    switch (event.type) {
+      case 'strike': {
+        const n = event.note
+        if (
+          !n ||
+          !idOk(n.id) ||
+          !Number.isInteger(n.midi) ||
+          !range(n.midi, 0, 127) ||
+          !range(n.at, 0, time(status) + 8) ||
+          !range(n.duration, 0.001, 3600) ||
+          !range(n.offset, 0, 3600) ||
+          !range(n.velocity, 0, 127) ||
+          typeof n.manual !== 'boolean'
+        )
+          return false
+        const bank = zones.get(n.tone)
+        if (!bank?.length) return false
+        const zone = bank.reduce((a, b) =>
+          Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b,
+        )
+        return send(
+          0,
+          n.id,
+          zone.index,
+          n.midi,
+          Number(n.manual),
+          n.at,
+          n.duration,
+          n.offset,
+          n.velocity,
+        )
+      }
+      case 'release':
+        return idOk(event.id) && send(1, event.id)
+      case 'retime':
+        return (
+          idOk(event.id) &&
+          range(event.end, 0, time(status) + 3600) &&
+          send(2, event.id, 0, 0, 0, event.end)
+        )
+      case 'pedal':
+        return typeof event.down === 'boolean' && send(3, 0, 0, 0, Number(event.down))
+      case 'gain':
+        return range(event.value, 0, 1) && send(4, 0, 0, 0, 0, 0, 0, 0, event.value)
+      case 'backing':
+        return (
+          range(event.at, 0, time(status) + 8) &&
+          range(event.from, 0, 360) &&
+          range(event.until, event.from, 360) &&
+          send(5, 0, 0, 0, 0, event.at, event.until - event.from, event.from)
+        )
+      case 'stopBacking':
+        return send(6)
+      case 'silence':
+        return send(7)
+      default:
+        return false
+    }
+  }
+  return {
+    command,
+    pcm(bytes: Uint8Array) {
+      if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 360 * 22050 * 4)
+        return false
+      try {
+        return !!addon.pcm(bytes, bytes.length / 4)
+      } catch (error) {
+        console.error('无法加载伴奏', error)
+        return false
+      }
+    },
+    poll() {
+      status = addon.status()
+      return { ...status, seconds: time(status) }
+    },
+    restart: start,
+    close: () => addon.close(),
+  }
+}

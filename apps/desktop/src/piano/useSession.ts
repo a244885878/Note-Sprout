@@ -7,6 +7,12 @@ import type { BandTrack } from '../band/parts'
 import { createPlayback, type Speed } from './playback'
 import { idle, interrupt, playNote, scoreTarget, type Mode, type Session } from './session'
 import type { createSynth } from './sound'
+import type { NativeEngine } from '../../electron/renderer/audio'
+
+type Engine = ReturnType<typeof createSynth> | NativeEngine
+function isNative(audio: Engine): audio is NativeEngine {
+  return import.meta.env.MODE === 'desktop' && 'nativeBand' in audio
+}
 
 export function useSession(
   score: ScoreData,
@@ -95,7 +101,7 @@ export function useSession(
     setSession(index === undefined ? idle : { mode: 'idle', index })
   }
 
-  function start(mode: Mode, audio: ReturnType<typeof createSynth>, paused = false) {
+  function start(mode: Mode, audio: Engine, paused = false) {
     let from = sessionRef.current.mode === 'idle' ? (sessionRef.current.index ?? 0) : 0
     stop()
     // 触键按原唱音程判断。用户移调超出琴面时，个别琴键会折回一个八度，
@@ -103,16 +109,18 @@ export function useSession(
     const { audio: recording, samples, melody } = backing ?? {}
     audio.beginTake(melody, score.instrumental ? undefined : samples)
     const band = recording
-      ? recordedBand(
-          recording,
-          score.eighth,
-          audio.context,
-          samples && {
-            samples,
-            bus: audio.recordingBus(),
-            volume: audio.volume,
-          },
-        )
+      ? isNative(audio)
+        ? audio.nativeBand(recording, score.eighth, samples)
+        : recordedBand(
+            recording,
+            score.eighth,
+            audio.context,
+            samples && {
+              samples,
+              bus: audio.recordingBus(),
+              volume: audio.volume,
+            },
+          )
       : track && createBand(track, audio.playBand, true)
     if (mode === 'practice') {
       band?.setPitch(score.transposition ?? 0)

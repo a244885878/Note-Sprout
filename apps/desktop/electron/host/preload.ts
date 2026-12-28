@@ -1,0 +1,33 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { Studio } from './bridge'
+
+const native = process.argv.includes('--sprout-audio')
+let anchor = 0,
+  base = 0,
+  last = 0
+const listeners = new Set<(failed: boolean) => void>()
+if (native) {
+  // 只在初次启动同步取样。演奏时用音频帧计数定期校准，不逐键往返 IPC。
+  base = ipcRenderer.sendSync('studio:time')
+  anchor = performance.now()
+  ipcRenderer.on('studio:clock', (_, frameTime: number) => {
+    base = frameTime
+    anchor = performance.now()
+  })
+}
+ipcRenderer.on('studio:interrupt', (_, failed: boolean) => {
+  for (const callback of [...listeners]) callback(failed)
+})
+const studio: Studio = {
+  native,
+  send: (event) => ipcRenderer.send('studio:command', event),
+  load: (pcm) => ipcRenderer.send('studio:pcm', pcm),
+  time: () => (last = Math.max(last, base + Math.min(0.1, (performance.now() - anchor) / 1000))),
+  onInterrupt(callback) {
+    listeners.add(callback)
+    return () => {
+      listeners.delete(callback)
+    }
+  },
+}
+contextBridge.exposeInMainWorld('noteSprout', studio)

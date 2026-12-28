@@ -78,7 +78,11 @@ export default function App() {
           <Alert
             type="error"
             showIcon
-            title="暂时无法发声，请检查浏览器的声音权限，再轻触琴键试试。"
+            title={
+              import.meta.env.MODE === 'desktop'
+                ? '音频输出中断，请检查扬声器或耳机，再轻触琴键重试。'
+                : '暂时无法发声，请检查浏览器的声音权限，再轻触琴键试试。'
+            }
           />
         )}
         {piano.pitchError && (
