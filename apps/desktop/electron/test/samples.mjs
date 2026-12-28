@@ -47,3 +47,94 @@ export async function samples(dialog, button, select) {
   await select('对照项目', '网页与原生')
   console.log('通过：2 档与 16 档试键、重复、损坏后保留、替换与清除采样')
 }
+
+export async function trial(page, app, files) {
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const click = (name) => button(name).click()
+  const stats = () =>
+    app.evaluate(({ app }) => {
+      const load = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/main.js')
+      return load('./audio.node').status()
+    })
+  const before = await stats()
+  assert.equal(before.muted, 1)
+  assert.equal(before.sampleBytes, 0)
+  const dialog = page.getByRole('dialog', { name: '钢琴对照' })
+  await click('我的曲库')
+  await click('钢琴对照')
+  await button('播放对照').waitFor()
+  await dialog.getByRole('combobox', { name: '对照项目' }).click()
+  await page
+    .locator('.ant-select-item-option-content')
+    .filter({ hasText: '多力度实录' })
+    .first()
+    .click()
+  // 默认使用测试信号。明确提供单音路径时用本机的 C4 音域验收。
+  const wave = files.length
+    ? files
+    : [signal(3), signal(13)].map((file) => ({ ...file, name: file.name.replace('A4', 'C4') }))
+  await dialog.locator('input[type=file]').setInputFiles(wave)
+  await button('播放对照').waitFor({ timeout: 30000 })
+  await click('播放对照')
+  await button('暂停对照').waitFor()
+  await page.getByText('版本 B', { exact: true }).click()
+  await click('听不出区别')
+  const start = performance.now()
+  await click('在演奏室试用多力度实录')
+  await button('恢复原声').waitFor({ timeout: 15000 })
+  const loaded = await stats()
+  assert.ok(loaded.sampleBytes > 0)
+  const elapsed = performance.now() - start
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.music-dialog.comparison').waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await page.locator('.music-dialog.collection').waitFor({ state: 'detached' })
+  }
+  await close()
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  let count = before.sampleStarts
+  const counts = []
+  async function verify() {
+    await pause(220)
+    const state = await stats()
+    assert.equal(state.muted, 1)
+    assert.equal(state.dropped, before.dropped)
+    assert.equal(state.voices, 0)
+    assert.ok(state.sampleStarts > count, '未触发本机单音')
+    counts.push(state.sampleStarts - count)
+    count = state.sampleStarts
+  }
+  await page.keyboard.press('q', { delay: 80 })
+  await verify()
+  await click('播放示范')
+  await pause(950)
+  await click('停止示范')
+  await verify()
+  await click('跟谱练习')
+  await page.locator('[data-midi="60"][aria-current="step"]').waitFor()
+  await page.keyboard.press('q', { delay: 100 })
+  await click('结束练习')
+  await verify()
+  await click('正式演奏')
+  await pause(3100)
+  await page.keyboard.press('q', { delay: 100 })
+  await click('结束演奏')
+  await verify()
+  await click('我的曲库')
+  await click('钢琴对照')
+  await click('恢复原声')
+  await button('恢复原声').waitFor({ state: 'hidden' })
+  await close()
+  await page.keyboard.press('q', { delay: 80 })
+  await pause(180)
+  const final = await stats()
+  assert.equal(final.sampleBytes, 0)
+  assert.equal(final.sampleStarts, count)
+  assert.ok(final.started > before.started + counts.reduce((sum, n) => sum + n, 0))
+  console.log('通过：本机单音接入四种演奏方式，恢复后原生采样内存归零', {
+    ms: elapsed.toFixed(1),
+    bytes: loaded.sampleBytes,
+    counts,
+  })
+}

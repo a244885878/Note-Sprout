@@ -12,7 +12,41 @@
         }                                                                                              \
     } while (0)
 
+static void banks() {
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    std::vector<int16_t> up(24000, 8000), down(24000, -8000);
+    std::vector<float> block(2 * 4800);
+    const auto bytes = up.size() * sizeof(int16_t);
+    CHECK(ns_stage(e, nullptr, 24000, 1, 440) < 0);
+    CHECK(ns_stage(e, up.data(), 2399, 1, 440) < 0);
+    const auto key = ns_stage(e, up.data(), 24000, 1, 440);
+    CHECK(key >= 0 && ns_collect(e) == bytes);
+    CHECK(!ns_send(e, {NS_NOTE, 1, key, 69, 1, 0, 1, 0, 100}));
+    CHECK(ns_swap_bank(e, 0));
+    CHECK(ns_send(e, {NS_NOTE, 1, key, 69, 0, 0.2, 0.1, 0, 100}));
+    CHECK(ns_stage(e, down.data(), 24000, 1, 440) == key);
+    CHECK(ns_swap_bank(e, 0));
+    CHECK(ns_send(e, {NS_NOTE, 2, key, 69, 1, 0, 0.05, 0, 100}));
+    ns_render(e, block.data(), 4800);
+    CHECK(block[1000] < 0 && ns_collect(e) == 2 * bytes);
+    CHECK(ns_stage(e, up.data(), 24000, 1, 440) == key);
+    ns_discard(e);
+    CHECK(ns_collect(e) == 2 * bytes);
+    CHECK(ns_swap_bank(e, NS_TUNE));
+    CHECK(!ns_send(e, {NS_NOTE, 3, key, 69, 1, 0, 1, 0, 100}));
+    ns_render(e, block.data(), 4800);
+    CHECK(ns_collect(e) == 2 * bytes);
+    ns_render(e, block.data(), 4800);
+    CHECK(block[1000] > 0);
+    for (int i = 0; i < 4; ++i)
+        ns_render(e, block.data(), 4800);
+    CHECK(ns_collect(e) == 0 && ns_read(e).started == 2 && !ns_read(e).dropped);
+    ns_destroy(e);
+    std::puts("PASS: live bank swap, queued notes, abort, restore and reclamation");
+}
+
 int main() {
+    banks();
     CHECK(!ns_create(0, 48000));
     auto *e = ns_create(NS_AUDIO_ABI, 48000);
     CHECK(e);

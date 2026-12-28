@@ -65,6 +65,7 @@ function listen() {
     if (trusted(e)) cancelPreview()
   })
   ipcMain.handle('studio:piano', (e, value) => trusted(e) && !!audio?.setPiano(value))
+  ipcMain.handle('studio:samples', (e, event) => trusted(e) && !!audio?.updateBank(event))
   ipcMain.on('studio:time', (e) => {
     e.returnValue = trusted(e) && audio ? audio.poll().seconds : 0
   })

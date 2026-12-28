@@ -56,7 +56,7 @@ napi_value number(napi_env env, double value) {
     return result;
 }
 
-enum Method { Init, Zone, Piano, Start, Send, Pcm, Status, Stop, Render };
+enum Method { Init, Zone, Piano, Start, Send, Pcm, Status, Stop, Render, Stage, Discard, Swap };
 template <Method method> napi_value call(napi_env env, napi_callback_info info) {
     try {
         Args a(env, info);
@@ -71,6 +71,17 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
         }
         if (!engine)
             throw std::runtime_error("音频核心未启动");
+        if (method == Stage) {
+            const int frames = a.integer(1), channels = a.integer(2);
+            const auto *data = a.pcm(static_cast<size_t>(frames) * channels * 2);
+            return number(env, ns_stage(engine, data, frames, channels, a.num(3)));
+        }
+        if (method == Discard) {
+            ns_discard(engine);
+            return nullptr;
+        }
+        if (method == Swap)
+            return number(env, ns_swap_bank(engine, a.integer(0)));
         if (method == Zone) {
             if (running)
                 throw std::runtime_error("播放期间不能更换采样库");
@@ -143,6 +154,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
         set("backingFrames", s.backing_frames);
         set("interrupted", interrupted());
         set("muted", device_muted());
+        set("sampleBytes", static_cast<double>(ns_collect(engine)));
+        set("sampleStarts", static_cast<double>(ns_local_starts(engine)));
         return out;
     } catch (const std::exception &e) {
         napi_throw_error(env, nullptr, e.what());
@@ -160,6 +173,9 @@ NAPI_MODULE_INIT() {
     expose("init", call<Init>);
     expose("zone", call<Zone>);
     expose("piano", call<Piano>);
+    expose("stage", call<Stage>);
+    expose("discard", call<Discard>);
+    expose("swap", call<Swap>);
     expose("start", call<Start>);
     expose("send", call<Send>);
     expose("pcm", call<Pcm>);

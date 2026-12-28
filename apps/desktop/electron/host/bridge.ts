@@ -1,5 +1,6 @@
 import type { Preview } from './previewRequest'
 import type { Piano } from './piano'
+import type { BankUpdate } from './samples'
 
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 export type Strike = {
@@ -10,6 +11,7 @@ export type Strike = {
   duration: number
   offset: number
   velocity: number
+  touch?: number
   manual: boolean
 }
 export type Command =
@@ -28,6 +30,7 @@ export type Studio = {
   time: () => number
   preview: (data: Preview) => Promise<Float32Array>
   setPiano: (name: Piano) => Promise<boolean>
+  updateBank: (event: BankUpdate) => Promise<boolean>
   cancelPreview: () => void
   onInterrupt: (callback: (failed: boolean) => void) => () => void
 }

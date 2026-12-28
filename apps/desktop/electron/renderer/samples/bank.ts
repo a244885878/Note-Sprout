@@ -1,12 +1,8 @@
-import {
-  maxDistance,
-  previewBytes,
-  type PreviewNote,
-  type Recording,
-} from '../../host/previewRequest'
+import { previewBytes, type PreviewNote, type Recording } from '../../host/previewRequest'
 import { ClipError } from '../compare/levels'
+import { pick, available, type SampleEntry } from '../../host/samples'
 
-export type Sample = Recording & { layer: number }
+export type Sample = SampleEntry
 export type Bank = Map<number, Sample[]>
 const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 export const keyName = (key: number) => pitches[key % 12]! + (Math.floor(key / 12) - 1)
@@ -45,16 +41,6 @@ export function defaultKey(samples?: Bank) {
   )
 }
 
-// 每个音高独立使用实际拥有的档位。按轻到重排序，不要求档号连续。
-// 只在本音左右两个半音内借用，缺口由原生内置琴补齐。
-export function pick(bank: Bank, midi: number, touch: number) {
-  for (let gap = 0; gap <= maxDistance; gap++) {
-    const row = bank.get(midi - gap) ?? bank.get(midi + gap)
-    if (row)
-      return row[Math.min(row.length - 1, Math.floor((Math.max(0, touch) / 128) * row.length))]
-  }
-}
-
 export function layered(bank: Bank, events: PreviewNote[], touches: number[], fixed = false) {
   const recordings: Recording[] = []
   const indexes = new Map<Sample, number>()
@@ -64,8 +50,7 @@ export function layered(bank: Bank, events: PreviewNote[], touches: number[], fi
     const sample = pick(bank, note.midi, fixed ? 64 : touches[i]!)
     if (
       !sample ||
-      note.offset * 24000 * 2 ** ((note.midi - sample.key) / 12) >=
-        sample.pcm.length / (sample.channels * 2)
+      !available(note.offset, note.midi, sample.key, sample.pcm.length / (sample.channels * 2))
     )
       return note
     covered++

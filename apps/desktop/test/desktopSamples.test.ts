@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isPreview, sampleLimit, validRecording } from '../electron/host/previewRequest'
-import {
-  group,
-  identify,
-  keyName,
-  layered,
-  pick,
-  defaultKey,
-} from '../electron/renderer/samples/bank'
+import { group, identify, keyName, layered, defaultKey } from '../electron/renderer/samples/bank'
+import { pick, liveSamples } from '../electron/host/samples'
 import { bounded, prepare } from '../electron/renderer/samples/prepare'
 import { velocityKeys } from '../electron/renderer/compare/render'
 
@@ -119,4 +113,40 @@ describe('本机多力度钢琴采样', () => {
       expect(validRecording({ ...sample(1), pcm })).toBe(false)
     }
   })
+})
+
+it('实时试听整批生效，坏批次和过期请求不能覆盖正在使用的钢琴', () => {
+  let counter = 10,
+    swaps = 0
+  const live = liveSamples(
+    { stage: () => ++counter, swap: () => ++swaps, discard: () => {} },
+    () => true,
+  )
+  const begin = (token: number) => live.update({ type: 'begin', token })
+  const add = (token: number, layer: number) =>
+    live.update({ type: 'sample', token, value: sample(layer) })
+  const apply = (token: number) => live.update({ type: 'apply', token })
+  expect(begin(1)).toBe(true)
+  expect(add(1, 16)).toBe(true)
+  expect(add(1, 1)).toBe(true)
+  expect(live.lookup(60, 64, 0)).toBeUndefined()
+  expect(apply(1)).toBe(true)
+  expect(live.lookup(60, 1, 0)).toBe(12)
+  expect(live.lookup(60, 100, 0)).toBe(11)
+  expect(live.lookup(60, 100, 1)).toBeUndefined()
+  expect(live.lookup(57, 60, 0)).toBeUndefined()
+  expect(begin(2)).toBe(true)
+  expect(add(2, 1)).toBe(true)
+  expect(add(2, 1)).toBe(false)
+  expect(apply(2)).toBe(false)
+  expect(begin(3)).toBe(true)
+  expect(begin(4)).toBe(true)
+  expect(add(3, 1)).toBe(false)
+  expect(add(4, 17)).toBe(false)
+  expect(add(4, 2)).toBe(false)
+  expect(live.lookup(61, 100, 0)).toBe(11)
+  expect(swaps).toBe(1)
+  expect(live.select('original')).toBe(true)
+  expect(live.lookup(61, 100, 0)).toBeUndefined()
+  expect(swaps).toBe(2)
 })

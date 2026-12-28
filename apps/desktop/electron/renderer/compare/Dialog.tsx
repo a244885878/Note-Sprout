@@ -21,6 +21,7 @@ import {
 } from './render'
 import { defaultKey, keyName, type Bank } from '../samples/bank'
 import { ImportSamples } from '../samples/Import'
+import { install } from '../samples/trial'
 import { ClipError, rate } from './levels'
 import { createAudition } from './player'
 import './compare.css'
@@ -83,8 +84,9 @@ function Strip({ clip, cursor }: { clip: Clip; cursor: number }) {
   )
 }
 
-type Trial = { current: Piano; busy: boolean; change: (name: Piano) => void }
-let session: Piano = 'original'
+type Playing = Piano | 'layers'
+type Trial = { current: Playing; busy: boolean; changed: boolean; change: (name: Playing) => void }
+let session: Playing = 'original'
 
 function Listening({
   clip,
@@ -164,7 +166,7 @@ function Listening({
         : clip.piano === 'original'
           ? ['网页版', '桌面原生']
           : ['原生原声', experiments[clip.piano]]
-  const live = withSamples(clip.piano) ? undefined : clip.piano
+  const live = withSamples(clip.piano) ? 'layers' : clip.piano
   const labels = reversed ? [...versions].reverse() : versions
   return (
     <>
@@ -245,11 +247,13 @@ function Listening({
               {clip.values.trimDb.toFixed(1)} dB。结果仅本次可见。
             </span>
             <Flex gap={8} wrap>
-              {live && live !== 'original' && studio()?.native && trial.current !== live && (
-                <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
-                  在演奏室试用{experiments[clip.piano]}
-                </Button>
-              )}
+              {live !== 'original' &&
+                studio()?.native &&
+                (trial.current !== live || (live === 'layers' && trial.changed)) && (
+                  <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
+                    在演奏室试用{experiments[live]}
+                  </Button>
+                )}
               <Button icon={<RetweetOutlined aria-hidden />} onClick={again}>
                 重新打乱
               </Button>
@@ -281,19 +285,37 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const ready = !local || !!bank
   const testLabel = local ? '力度试键' : '长按试键'
   const [key, setKey] = useState<number>()
-  const [currentPiano, setCurrentPiano] = useState<Piano>(session)
+  const [currentPiano, setCurrentPiano] = useState<Playing>(session)
+  const installed = useRef<Bank | undefined>(undefined)
+  const transfer = useRef<AbortController | undefined>(undefined)
+  useEffect(
+    () => () => {
+      transfer.current?.abort()
+    },
+    [open, bank],
+  )
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  async function change(name: Piano) {
+  async function change(name: Playing) {
+    const api = studio()
+    if (!api || busy) return
+    const task = new AbortController()
+    transfer.current = task
     setBusy(true)
     setFailed(false)
     try {
-      if (!(await studio()?.setPiano(name))) throw new Error()
+      const ok =
+        name === 'layers'
+          ? bank && (await install(api, bank, task.signal))
+          : await api.setPiano(name)
+      if (!ok) throw new Error()
+      installed.current = name === 'layers' ? bank : undefined
       session = name
       setCurrentPiano(name)
     } catch {
-      setFailed(true)
+      if (!task.signal.aborted) setFailed(true)
     } finally {
+      transfer.current = undefined
       setBusy(false)
     }
   }
@@ -397,7 +419,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
           <ImportSamples
             open={open}
             bank={bank}
+            disabled={busy}
             onChange={(next) => {
+              if (!next && installed.current === bank && currentPiano === 'layers')
+                void change('original')
+              installed.current = undefined
               setClip(undefined)
               setIssue('')
               setPending(true)
@@ -518,10 +544,21 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             clip={clip}
             volume={volume}
             open={open}
-            trial={{ current: currentPiano, busy, change }}
+            trial={{ current: currentPiano, busy, change, changed: installed.current !== bank }}
           />
         )}
         {failed && <Alert type="error" title="未能切换钢琴，请稍后重试。" />}
+        {busy && (
+          <Alert
+            type="info"
+            title="正在切换钢琴，已按下的琴键会正常收尾。"
+            action={
+              <Button size="small" onClick={() => transfer.current?.abort()}>
+                取消切换
+              </Button>
+            }
+          />
+        )}
         {currentPiano !== 'original' && (
           <Alert
             type="info"

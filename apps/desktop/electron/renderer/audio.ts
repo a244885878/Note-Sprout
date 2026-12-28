@@ -158,6 +158,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       const note: Strike = {
         id: ++seq,
         ...selectSample(tone, midi, velocity, curve, preset, grand),
+        touch: tone === 'piano' && !preset ? Math.max(0, Math.min(127, velocity)) : undefined,
         midi,
         at,
         duration: Math.max(0.001, duration),

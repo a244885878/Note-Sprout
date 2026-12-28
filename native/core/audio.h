@@ -39,6 +39,14 @@ void ns_destroy(ns_engine *engine);
 int ns_zone(ns_engine *, const int16_t *planar, int frames, int channels, int loop, double hz);
 // 仅限启动前。每个控制点为一对 [录音时间（秒）, 音分校正]。
 int ns_piano(ns_engine *, int zone, const double *pairs, int count);
+// 本机单音可在设备运行时逐个准备。切换和触键在同一队列内有序生效。
+// 返回的分区号在切换成功后可用。提交空库可恢复内置音色。
+int ns_stage(ns_engine *, const int16_t *planar, int frames, int channels, double hz);
+void ns_discard(ns_engine *);
+int ns_swap_bank(ns_engine *, int profile);
+// 仅在控制端回收没有声部引用的旧采样，返回仍保留的本机采样字节数。
+uint64_t ns_collect(ns_engine *);
+uint64_t ns_local_starts(ns_engine *);
 int ns_send(ns_engine *, ns_command command);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);

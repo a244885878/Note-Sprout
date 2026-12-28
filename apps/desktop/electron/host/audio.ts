@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import type { Command } from './bridge'
-import { isPiano, profile } from './piano'
+import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
 type Status = {
@@ -19,6 +19,9 @@ type Addon = {
   init(version: number): number
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
   piano(index: number, points: Float64Array): number
+  stage(samples: Uint8Array, frames: number, channels: number, hz: number): number
+  discard(): void
+  swap(profile: number): number
   start(muted: number): number
   close(): void
   status(): Status
@@ -113,6 +116,7 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
     offset = 0,
     value = 0,
   ) => !!addon.send(op, id, zone, midi, manual, at, duration, offset, value)
+  const live = liveSamples(addon, (bits) => send(8, 0, bits))
   function command(event: Command) {
     if (!event || typeof event !== 'object') return false
     switch (event.type) {
@@ -127,25 +131,21 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
           !range(n.duration, 0.001, 3600) ||
           !range(n.offset, 0, 3600) ||
           !range(n.velocity, 0, 127) ||
+          (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           typeof n.manual !== 'boolean'
         )
           return false
         const bank = zones.get(n.tone)
         if (!bank?.length) return false
-        const zone = bank.reduce((a, b) =>
-          Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b,
-        )
-        return send(
-          0,
-          n.id,
-          zone.index,
-          n.midi,
-          Number(n.manual),
-          n.at,
-          n.duration,
-          n.offset,
-          n.velocity,
-        )
+        const local =
+          n.touch !== undefined && ['piano', 'gentle', 'normal', 'firm'].includes(n.tone)
+            ? live.lookup(n.midi, n.touch, n.offset)
+            : undefined
+        const zone =
+          local ??
+          bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
+            .index
+        return send(0, n.id, zone, n.midi, Number(n.manual), n.at, n.duration, n.offset, n.velocity)
       }
       case 'release':
         return idOk(event.id) && send(1, event.id)
@@ -176,7 +176,8 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
   }
   return {
     command,
-    setPiano: (name: unknown) => isPiano(name) && send(8, 0, profile(name)),
+    setPiano: live.select,
+    updateBank: live.update,
     render: (frames: number) => addon.render(frames),
     pcm(bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 360 * 22050 * 4)

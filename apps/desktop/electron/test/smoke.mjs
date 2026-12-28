@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core'
 import { desktop } from './hidden.mjs'
 import { compare } from './compare.mjs'
+import { trial } from './samples.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { preview } from 'vite'
@@ -405,4 +406,6 @@ async function web() {
   }
 }
 if (process.argv.includes('--web')) await web()
+else if (process.argv[2] === '--samples')
+  await desktop((page, app) => trial(page, app, process.argv.slice(3)))
 else await desktop(process.argv.includes('--compare') ? compare : check)

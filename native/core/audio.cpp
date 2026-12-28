@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <list>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -18,9 +19,16 @@ struct Track {
     std::vector<int16_t> data;
     uint64_t revision;
 };
+constexpr int local = 65536;
+constexpr uint64_t maxBytes = 128ull * 1024 * 1024;
+struct Bank {
+    std::vector<Zone> entries;
+    uint64_t bytes = 0, revision = 0;
+};
 struct Message {
     ns_command command;
-    const Track *track;
+    const Track *track = nullptr;
+    const Bank *bank = nullptr;
 };
 struct Voice {
     uint32_t id = 0;
@@ -31,6 +39,7 @@ struct Voice {
     double level;
     float gain, fade;
     piano::Sustain sustain;
+    const Bank *bank = nullptr;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -45,6 +54,13 @@ struct ns_engine {
     explicit ns_engine(unsigned hz) : rate(hz) {}
     const unsigned rate;
     std::vector<Zone> zones;
+    // staging 和 banks 只由控制端修改。音频线程只读已发布的不可变采样。
+    Bank staging;
+    std::list<Bank> banks;
+    const Bank *bank = nullptr;
+    uint64_t bankRevision = 0, bytes = 0;
+    std::atomic<uint64_t> oldest{0};
+    std::atomic<uint64_t> localStarts{0};
     // 生产者保留伴奏内存，回调发布已切换的版本后才回收上一版。
     std::list<Track> tracks;
     std::atomic<uint64_t> current{0};
@@ -97,6 +113,11 @@ struct ns_engine {
     }
     void handle(const Message &message) {
         const auto &c = message.command;
+        if (message.bank) {
+            bank = message.bank;
+            profile = c.zone;
+            return;
+        }
         if (message.track) {
             track = message.track;
             until = 0;
@@ -112,7 +133,8 @@ struct ns_engine {
                                      [](auto &a, auto &b) { return a.end < b.end; });
                 ++dropped;
             }
-            const auto &z = zones[c.zone];
+            const Bank *source = c.zone >= local ? bank : nullptr;
+            const auto &z = source ? source->entries[c.zone - local] : zones[c.zone];
             const double pitch = 440 * std::exp2((c.midi - 69) / 12.);
             const auto at = std::max(cursor, frame(c.at));
             *v = {c.id,
@@ -126,7 +148,8 @@ struct ns_engine {
                   static_cast<float>(0.62 * std::pow(c.velocity / 100., 1.3)),
                   0,
                   0,
-                  {}};
+                  {},
+                  source};
             v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
             break;
         }
@@ -181,7 +204,7 @@ void ns_destroy(ns_engine *engine) {
     delete engine;
 }
 int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loop, double hz) {
-    if (!e || !data || e->frames || frames < 2 || frames > 2400000 ||
+    if (!e || !data || e->frames || e->zones.size() >= local || frames < 2 || frames > 2400000 ||
         (channels != 1 && channels != 2) || loop < 0 || loop >= frames || !(hz > 1 && hz < 24000))
         return -1;
     e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz, {}});
@@ -193,6 +216,55 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     auto &z = e->zones[zone];
     return z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop);
 }
+int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double hz) {
+    if (!e || !data || frames < 2400 || frames > 144000 || (channels != 1 && channels != 2) ||
+        !(hz > 1 && hz < 24000) || e->staging.entries.size() >= 256)
+        return -1;
+    const auto size = frames * channels * sizeof(int16_t);
+    if (e->staging.bytes + size > maxBytes || e->bytes + e->staging.bytes + size > 2 * maxBytes)
+        return -1;
+    e->staging.entries.push_back({{data, data + frames * channels}, frames, channels, 0, hz, {}});
+    e->staging.bytes += size;
+    return local + static_cast<int>(e->staging.entries.size()) - 1;
+}
+void ns_discard(ns_engine *e) {
+    if (e)
+        e->staging = {};
+}
+uint64_t ns_collect(ns_engine *e) {
+    if (!e)
+        return 0;
+    const auto used = e->oldest.load(std::memory_order_acquire);
+    while (!e->banks.empty() && e->banks.front().revision < used) {
+        e->bytes -= e->banks.front().bytes;
+        e->banks.pop_front();
+    }
+    const auto active = e->current.load(std::memory_order_acquire);
+    while (!e->tracks.empty() && e->tracks.front().revision < active)
+        e->tracks.pop_front();
+    return e->bytes + e->staging.bytes;
+}
+int ns_swap_bank(ns_engine *e, int profile) {
+    if (!e || (profile & ~(NS_TUNE | NS_DECAY)))
+        return 0;
+    ns_collect(e);
+    if (e->banks.size() >= 8 && (e->staging.bytes || !e->banks.back().bytes))
+        return 0;
+    e->banks.push_back(std::move(e->staging));
+    e->staging = {};
+    auto &next = e->banks.back();
+    next.revision = ++e->bankRevision;
+    if (!e->push({{NS_PROFILE, 0, profile}, nullptr, &next})) {
+        e->staging = std::move(next);
+        e->banks.pop_back();
+        return 0;
+    }
+    e->bytes += next.bytes;
+    return 1;
+}
+uint64_t ns_local_starts(ns_engine *e) {
+    return e ? e->localStarts.load() : 0;
+}
 int ns_send(ns_engine *e, ns_command c) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
@@ -200,17 +272,23 @@ int ns_send(ns_engine *e, ns_command c) {
         return 0;
     if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY)))
         return 0;
-    if (c.op == NS_NOTE && (c.zone < 0 || static_cast<size_t>(c.zone) >= e->zones.size() ||
-                            c.midi < 0 || c.midi > 127 || !c.id || !c.length))
-        return 0;
+    if (c.op == NS_NOTE) {
+        if (c.zone < 0 || c.midi < 0 || c.midi > 127 || !c.id || !c.length)
+            return 0;
+        if (c.zone >= local) {
+            if (e->banks.empty() ||
+                static_cast<size_t>(c.zone - local) >= e->banks.back().entries.size())
+                return 0;
+        } else if (static_cast<size_t>(c.zone) >= e->zones.size()) {
+            return 0;
+        }
+    }
     return e->push({c, nullptr});
 }
 int ns_pcm(ns_engine *e, const int16_t *p, int frames) {
     if (!e || frames < 0 || frames > 360 * 22050 || (frames && !p))
         return 0;
-    const uint64_t active = e->current.load(std::memory_order_acquire);
-    while (!e->tracks.empty() && e->tracks.front().revision < active)
-        e->tracks.pop_front();
+    ns_collect(e);
     if (e->tracks.size() >= 4)
         return 0;
     e->tracks.push_back({{}, ++e->revision});
@@ -239,12 +317,21 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
         e->clear();
     std::fill_n(out, 2 * frames, 0.f);
     unsigned count = 0;
+    auto oldest = e->bank ? e->bank->revision : 0;
     for (auto &v : e->voices) {
-        if (!v.id || v.start >= e->cursor + frames)
+        if (!v.id)
             continue;
-        const auto &z = e->zones[v.zone];
-        if (v.start >= e->cursor)
+        // 尚未到起音时间的声部也持有它排入队列时的录音。
+        if (v.bank)
+            oldest = std::min(oldest, v.bank->revision);
+        if (v.start >= e->cursor + frames)
+            continue;
+        const auto &z = v.bank ? v.bank->entries[v.zone - local] : e->zones[v.zone];
+        if (v.start >= e->cursor) {
             ++e->started;
+            if (v.bank)
+                ++e->localStarts;
+        }
         const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
         for (unsigned i = first; i < frames; ++i) {
             if (e->cursor + i >= v.end && !v.fade)
@@ -281,6 +368,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
         if (v.id)
             ++count;
     }
+    e->oldest.store(oldest, std::memory_order_release);
     uint64_t backing = 0;
     float peak = e->peak.load();
     for (unsigned i = 0; i < frames; ++i) {
