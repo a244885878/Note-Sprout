@@ -1,3 +1,4 @@
+import { runWorker } from './task'
 import { readExpression } from '../../../src/library/expression'
 import type { Phrasing } from '../../../src/library/phrasing'
 import SyllableWorker from './syllables.worker?worker&inline'
@@ -19,44 +20,22 @@ export function runSyllables(
       : []
   if (!curves.some((c) => c?.step === 0.01 && c.brightness))
     throw new Error('需要带 10 毫秒人声表情曲线的谱，请用人声分轨导入。')
-  return new Promise<Group[]>((resolve, reject) => {
-    const worker = new SyllableWorker()
-    const timer = setTimeout(fail, 90000)
-    function stop() {
-      worker.terminate()
-      clearTimeout(timer)
-      signal.removeEventListener('abort', cancel)
-    }
-    function cancel() {
-      stop()
-      reject(signal.reason)
-    }
-    function fail() {
-      stop()
-      reject(new Error('未能完成拆合复核，请检查曲谱后重试。'))
-    }
-    signal.addEventListener('abort', cancel, { once: true })
-    worker.onerror = worker.onmessageerror = fail
-    worker.onmessage = ({ data }: MessageEvent<Group[]>) => {
-      try {
-        if (
-          !Array.isArray(data) ||
-          data.length > notes.length ||
-          data.some((item) => item.kind !== 'syllables')
-        )
-          return fail()
-        applyGroups({ notes, curves }, data)
-        stop()
-        resolve(data)
-      } catch {
-        fail()
-      }
-    }
-    try {
-      const task: SyllableTask = { pcm: voice.slice().buffer, notes, curves, bpm }
-      worker.postMessage(task, [task.pcm])
-    } catch {
-      fail()
-    }
-  })
+  const task: SyllableTask = { pcm: voice.slice().buffer, notes, curves, bpm }
+  return runWorker(
+    () => new SyllableWorker(),
+    task,
+    task.pcm,
+    signal,
+    '未能完成拆合复核，请检查曲谱后重试。',
+    (data): Group[] => {
+      if (
+        !Array.isArray(data) ||
+        data.length > notes.length ||
+        data.some((item) => item.kind !== 'syllables')
+      )
+        throw new Error()
+      applyGroups({ notes, curves }, data)
+      return data
+    },
+  )
 }

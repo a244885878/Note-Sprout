@@ -6,6 +6,7 @@ import { type Session } from './input'
 import { changeable, point, type Item } from './changes'
 import { pendingPitch } from './pitch'
 import { PitchPanel } from './PitchPanel'
+import { Trace } from './Trace'
 import { LayerPanel } from './LayerPanel'
 import { GroupPanel } from './GroupPanel'
 import { Listen } from './Listen'
@@ -212,6 +213,17 @@ export function Compare({ session, open, busy, setBusy, back, finish, stage, dir
         </>
       ) : (
         <p>此筛选下没有可复核的位置，请切回「全部」查看。</p>
+      )}
+      {session.mode === 'pitch' && (
+        <Trace
+          session={session}
+          pitch={edge?.kind === 'pitch' ? edge : undefined}
+          open={open}
+          jump={(i) => {
+            setFilter('全部')
+            setAt(i)
+          }}
+        />
       )}
       {error && <Alert type="error" title={error} showIcon />}
       <Flex className="vocal-actions" gap={10} align="center" justify="space-between" wrap>

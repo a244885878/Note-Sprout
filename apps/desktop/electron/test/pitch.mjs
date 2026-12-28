@@ -33,8 +33,13 @@ export async function openPitch(page, args) {
   const start = dialog.getByRole('button', { name: '开始复核' })
   if (args.length) {
     await start.click()
-    await dialog.getByRole('button', { name: '取消复核' }).click()
+    // 复核可能在弹窗布局动画结束前完成。用键盘直接验证取消，不依赖鼠标坐标。
+    const cancel = dialog.getByRole('button', { name: '取消复核' })
+    await cancel.waitFor()
+    assert.ok(await cancel.isEnabled())
+    await cancel.press('Enter')
     await dialog.getByRole('button', { name: '取消复核' }).waitFor({ state: 'detached' })
+    await start.waitFor()
   }
   await start.click()
   await dialog.getByRole('radiogroup', { name: '筛选音高' }).waitFor({ timeout: 25000 })

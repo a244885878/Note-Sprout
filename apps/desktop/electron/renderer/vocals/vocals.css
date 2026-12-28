@@ -99,3 +99,24 @@
 .vocal-line + .vocal-line .vocal-note.center {
   background: #ab4e20;
 }
+.vocal-trace {
+  color: var(--muted);
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+}
+.vocal-trace-body {
+  background: #f5f4ec;
+  padding: 0.7rem 1rem;
+  border-radius: 0.65rem;
+  line-height: 1.6;
+}
+.vocal-trace-body svg {
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  margin-bottom: 0.25rem;
+}
+.vocal-trace-body .vocal-conclusion strong {
+  color: var(--ink);
+  font-size: 0.9rem;
+}
