@@ -9,6 +9,7 @@ import {
 import type { DemoEvent } from '../library/phrasing'
 import { scoreNote, type ScoreData } from '../library/score'
 import type { Session } from './session'
+import { demoRange } from '../../electron/renderer/keys/mapping'
 
 const maps = Array.from({ length: maxOctave - minOctave + 1 }, (_, i) => {
   const octave = i + minOctave
@@ -210,7 +211,10 @@ export function guideNotes(
     const base = score.notes[score.slotIndex[slot]!] ?? note
     const preferred = maps[(score.preferredOctave ?? base.octave) - minOctave]!
     const fallback = maps[base.octave - minOctave]!
-    const range = [preferred, fallback, ...maps].find((r) => r.keys.has(sound.midi))!
+    const range =
+      (import.meta.env.MODE === 'desktop'
+        ? demoRange(score, sound.midi, base.octave)
+        : undefined) ?? [preferred, fallback, ...maps].find((r) => r.keys.has(sound.midi))!
     return {
       ...base,
       rest: false,

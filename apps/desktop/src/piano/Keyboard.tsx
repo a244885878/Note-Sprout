@@ -137,7 +137,17 @@ export default function Keyboard({
         }}
       >
         {showName && <span className="note-name">{key.note}</span>}
-        {hints && label && <span className="keycap">{label}</span>}
+        {hints && label && (
+          <span
+            className={
+              import.meta.env.MODE === 'desktop' && label.startsWith('⇧')
+                ? 'keycap shifted-key'
+                : 'keycap'
+            }
+          >
+            {label}
+          </span>
+        )}
       </button>
     )
   }
@@ -163,7 +173,14 @@ export default function Keyboard({
       onLostPointerCapture={release}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {(split ? double : full ? single : [focusRow(start, compact)]).map(({ count, layout }) => (
+      {(split
+        ? double
+        : full
+          ? single
+          : import.meta.env.MODE === 'desktop' && end - start > 28
+            ? [makeRow(pianoKeys.slice(start - 21, end - 20))]
+            : [focusRow(start, compact)]
+      ).map(({ count, layout }) => (
         <div
           className="key-row"
           key={count + '-' + layout[0]!.midi}

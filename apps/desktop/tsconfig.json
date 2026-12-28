@@ -5,5 +5,5 @@
     "paths": { "@/*": ["./src/*"] },
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "test", "vite.config.ts", "../../tools/converter/src"]
+  "include": ["src", "test", "electron/renderer", "vite.config.ts", "../../tools/converter/src"]
 }

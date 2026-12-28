@@ -18,6 +18,20 @@ export default defineConfig(({ command, mode }) => ({
   base: './',
   resolve: {
     alias: {
+      // 桌面键位与引导共用网页乐理和原谱，仅覆盖桌面入口。
+      ...(mode === 'desktop'
+        ? {
+            './useInstrument': fileURLToPath(
+              new URL('./electron/renderer/keys/layout.ts', import.meta.url),
+            ),
+            '@/piano/Octaves': fileURLToPath(
+              new URL('./electron/renderer/keys/Octaves.tsx', import.meta.url),
+            ),
+            './help/PlayingTips': fileURLToPath(
+              new URL('./electron/renderer/keys/PlayingTips.tsx', import.meta.url),
+            ),
+          }
+        : {}),
       '@': fileURLToPath(new URL('./src', import.meta.url)),
       // 只在桌面构建接入本机人声复核。网页和单文件工具沿用原来的 Worker。
       ...(mode === 'desktop'

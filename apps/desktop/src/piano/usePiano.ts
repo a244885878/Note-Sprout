@@ -11,6 +11,10 @@ import { singingBand } from '../../electron/renderer/singing/live'
 import type { Mode } from './session'
 import { guideNotes } from './fingering'
 import { useInstrument } from './useInstrument'
+import {
+  desktopKey,
+  type useInstrument as useDesktopInstrument,
+} from '../../electron/renderer/keys/layout'
 import { performanceVolume } from './volume'
 import { vocalExpression } from '../library/expression'
 import { toneLabels, createSynth, type Tone } from './sound'
@@ -92,7 +96,11 @@ export function usePiano() {
       ? guideNotes(score, session, selected)
       : undefined
   const octave = guide?.note.octave ?? freeOctave
-  const mapping = useMemo(() => keyboardMap(octave), [octave])
+  const ordinary = useMemo(() => keyboardMap(octave), [octave])
+  const mapping =
+    import.meta.env.MODE === 'desktop'
+      ? (instrument as ReturnType<typeof useDesktopInstrument>).mapped(octave, locked, !!guide)
+      : ordinary
   const shift = useCallback(
     (direction: number) => {
       if (pitchLocked) return
@@ -302,6 +310,8 @@ export function usePiano() {
         studio()?.send({ type: 'pedal', down: true, depth: event.shiftKey ? 1 : undefined })
         return
       }
+      if (import.meta.env.MODE === 'desktop')
+        return desktopKey(event, mapping, session.mode === 'perform', shift, input)
       const direction = { Digit1: -1, Digit4: 0, Digit8: 1 }[event.code]
       if (direction !== undefined) {
         event.preventDefault()
@@ -316,6 +326,8 @@ export function usePiano() {
       }
     }
     const up = (event: KeyboardEvent) => {
+      // 简易指法的黑键绑定按下时的物理键，松开 Shift 不会提前收音。
+      if (import.meta.env.MODE === 'desktop') input('Shift+' + event.code)
       if (import.meta.env.MODE === 'desktop' && event.code === 'Space')
         studio()?.send({ type: 'pedal', down: false })
       return input(event.code)
