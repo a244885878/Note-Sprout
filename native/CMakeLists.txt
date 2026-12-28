@@ -6,11 +6,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out/$<0:>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out/$<0:>")
 add_library(sprout_core STATIC core/audio.cpp instruments/piano.cpp instruments/strings.cpp
-  analysis/inspect.cpp src/pitch.cpp)
-target_include_directories(sprout_core PUBLIC core analysis)
+  analysis/inspect.cpp src/pitch.cpp performance/phrasing.cpp)
+target_include_directories(sprout_core PUBLIC core analysis performance)
 add_executable(audio_test tests/audio_test.cpp)
 target_link_libraries(audio_test PRIVATE sprout_core)
-add_library(audio MODULE bindings/node/audio.cpp bindings/node/review.cpp audio/device.cpp
+add_library(audio MODULE bindings/node/audio.cpp bindings/node/review.cpp bindings/node/performance.cpp audio/device.cpp
   src/wasm.cpp src/phrase.cpp)
 target_include_directories(audio PRIVATE "${NAPI_DIR}/include" "${AUDIO_DIR}" audio src)
 target_compile_definitions(audio PRIVATE NAPI_VERSION=8 BUILDING_NODE_EXTENSION)

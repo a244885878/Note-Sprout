@@ -112,6 +112,9 @@ async function verify(paths) {
   try {
     const { readPair } = await modules.ssrLoadModule('/electron/renderer/import.ts')
     const { plan } = await modules.ssrLoadModule('/electron/renderer/compare/plan.ts')
+    const { phrasePlan, interpret } = await modules.ssrLoadModule(
+      '/electron/renderer/performance.ts',
+    )
     for (let i = 0; i < (paths.length || 2); i += 2) {
       const id = i / 2 + 1
       console.log(paths.length ? '本机整曲对照' : '内置时序测试', id, version)
@@ -121,11 +124,36 @@ async function verify(paths) {
       const wav = new File([bytes], '本机伴奏.wav')
       const start = performance.now()
       const { preview: song } = await readPair(file, wav, new AbortController().signal)
-      const { events } = plan(song, 0, 360)
+      const { events, indexes } = plan(song, 0, 360)
       const expected = song.solo.demo ?? song.solo.notes.filter((n) => !n.rest)
       assert.equal(events.length, expected.length, '存在未覆盖的主奏事件或超出六分钟')
       console.log('读入与排谱毫秒', Math.round(performance.now() - start))
-      console.table(profiles.map((name) => measure(openAudio, events, bytes.subarray(44), name)))
+      const results = profiles.map((name) => measure(openAudio, events, bytes.subarray(44), name))
+      if (song.solo.demo && !song.solo.instrumental && !song.solo.picking) {
+        const addon = load('./audio.node')
+        const started = performance.now()
+        const shaped = await phrasePlan(song, async (beat, line) => addon.phrasing(beat, line))
+        const alternative = interpret(shaped, events, indexes)
+        const elapsed = performance.now() - started
+        let changed = 0
+        for (const [j, event] of alternative.entries()) {
+          const ref = events[j]
+          assert.deepEqual({ ...event, velocity: ref.velocity }, ref, '力度对照改变了其他字段')
+          if (event.velocity !== ref.velocity) changed++
+          assert.ok(Math.abs(26 * Math.log10(event.velocity / ref.velocity)) <= 1.451)
+        }
+        console.log(
+          '乐句数、力度变化数和排谱毫秒',
+          shaped.plan.at(-4) + 1,
+          changed,
+          elapsed.toFixed(2),
+        )
+        results.push({
+          ...measure(openAudio, alternative, bytes.subarray(44), 'original'),
+          版本: 'dynamics',
+        })
+      }
+      console.table(results)
     }
     console.log(
       '通过整曲时序与电平检查。测试进程峰值内存 MiB',

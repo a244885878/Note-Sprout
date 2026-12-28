@@ -16,6 +16,7 @@ type Status = {
   interrupted: number
 }
 type Addon = {
+  phrasing(beatUs: number, line: Int32Array): Int32Array
   init(version: number): number
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
   piano(index: number, points: Float64Array): number
@@ -185,6 +186,26 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
   }
   return {
     command,
+    phrasing(beatUs: number, line: Int32Array) {
+      if (
+        !Number.isSafeInteger(beatUs) ||
+        beatUs < 150000 ||
+        beatUs > 2000000 ||
+        !(line instanceof Int32Array) ||
+        !(line.buffer instanceof ArrayBuffer) ||
+        line.byteLength !== line.buffer.byteLength ||
+        !line.length ||
+        line.length > 32000 ||
+        line.length % 4
+      )
+        return null
+      // 乐句只在准备试听时计算一次。原生入口还会检查逐音时间和音域。
+      try {
+        return addon.phrasing(beatUs, line)
+      } catch {
+        return null
+      }
+    },
     setPiano: live.select,
     updateBank: live.update,
     render: (frames: number, target?: Float32Array) =>

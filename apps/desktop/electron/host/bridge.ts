@@ -30,6 +30,7 @@ export type Studio = {
   load: (samples: Uint8Array) => void
   time: () => number
   preview: (data: Preview) => Promise<Float32Array>
+  phrasing: (beatUs: number, line: Int32Array) => Promise<Int32Array | null>
   setPiano: (name: Piano) => Promise<boolean>
   updateBank: (event: BankUpdate) => Promise<boolean>
   cancelPreview: () => void

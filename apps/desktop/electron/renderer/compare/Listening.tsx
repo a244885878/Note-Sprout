@@ -179,10 +179,12 @@ export function Listening({
               版本 A 是{labels[0]}，版本 B 是{labels[1]}。{versions[1]}已调整{' '}
               {clip.values.trimDb.toFixed(1)} dB。
             </span>
+            {clip.detail && <span>{clip.detail} 试用仅用于本曲原调钢琴示范。</span>}
             <Flex gap={8} wrap>
               {live !== 'original' &&
                 studio()?.native &&
-                (trial.current !== live || (withSamples(live) && trial.changed)) && (
+                (trial.current !== live ||
+                  ((withSamples(live) || live === 'dynamics') && trial.changed)) && (
                   <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
                     在演奏室试用{experiments[live]}
                   </Button>

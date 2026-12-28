@@ -5,6 +5,7 @@ import { prepareGrand, usesGrand } from '../../../src/piano/grand'
 import { createPlayer } from '../../../src/piano/sound'
 import { plan, heldKey, velocityKeys, releaseKeys, pedalKeys, resonanceKeys } from './plan'
 import type { Piano } from '../../host/piano'
+import { phrasePlan, interpret, phraseSummary } from '../performance'
 import { studio } from '../audio'
 import { isPedal, withSamples, type Subject } from './subjects'
 import { layered, type Bank } from '../samples/bank'
@@ -75,7 +76,7 @@ export async function prepareClip(
 ) {
   const api = studio()
   if (!api) throw new ClipError('请在桌面客户端中试听。')
-  const testKey = piano !== 'original' && key !== undefined
+  const testKey = piano !== 'original' && piano !== 'dynamics' && key !== undefined
   const keyUp = piano === 'keyUp'
   let interval: ReturnType<typeof plan>
   if (!testKey) interval = plan(song, start)
@@ -90,16 +91,21 @@ export async function prepareClip(
   const cancel = () => api.cancelPreview()
   signal.addEventListener('abort', cancel, { once: true })
   try {
+    const shape = piano === 'dynamics' ? await phrasePlan(song, api.phrasing) : undefined
     const local =
       bank && withSamples(piano)
         ? layered(bank, events, touches, false, piano === 'rotate', keyUp)
         : undefined
     if (!local && withSamples(piano)) throw new ClipError('请先选择钢琴单音。')
-    const native = async (version: Piano, selection?: ReturnType<typeof layered>) => {
+    const native = async (
+      version: Piano,
+      selection?: ReturnType<typeof layered>,
+      notes = events,
+    ) => {
       signal.throwIfAborted()
       const raw = await api.preview({
         frames,
-        notes: selection?.notes ?? events,
+        notes: selection?.notes ?? notes,
         piano: version,
         recordings: selection?.recordings,
         keyUp: keyUp && !!selection,
@@ -115,19 +121,25 @@ export async function prepareClip(
               ? layered(bank, events, touches, piano === 'layers')
               : undefined,
           )
-    const candidate = await native(withSamples(piano) ? 'original' : piano, local)
+    const candidate = await native(
+      withSamples(piano) || piano === 'dynamics' ? 'original' : piano,
+      local,
+      shape ? interpret(shape, events, interval.indexes) : events,
+    )
     signal.throwIfAborted()
     if (piano !== 'original' && !candidate.some((n, i) => Math.abs(n - reference[i]!) > 1e-7))
       throw new ClipError(
-        keyUp
-          ? '这段没有可对照的松键声，请选「松键试音」或换个起点。'
-          : piano === 'rotate'
-            ? '两版录音没有差异，请核对同一档的录音或更换片段。'
-            : withSamples(piano)
-              ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
-              : testKey
-                ? '这个琴键没有可对照的差异，请换个音高。'
-                : '这段琴声没有可对照的差异，请试键或换个起点。',
+        shape
+          ? '这段没有适合调整的乐句，请选择连续三个音以上的片段。'
+          : keyUp
+            ? '这段没有可对照的松键声，请选「松键试音」或换个起点。'
+            : piano === 'rotate'
+              ? '两版录音没有差异，请核对同一档的录音或更换片段。'
+              : withSamples(piano)
+                ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
+                : testKey
+                  ? '这个琴键没有可对照的差异，请换个音高。'
+                  : '这段琴声没有可对照的差异，请试键或换个起点。',
       )
     const band = samples && accompaniment(samples, start, frames - skip)
     const values = match(reference, candidate, band)
@@ -139,6 +151,13 @@ export async function prepareClip(
       events,
       skip,
       piano,
+      shape,
+      detail:
+        shape &&
+        phraseSummary(
+          shape,
+          interval.indexes.filter((_, i) => events[i]!.at >= skip / rate),
+        ),
       coverage: local && {
         covered: local.covered,
         total: events.length,

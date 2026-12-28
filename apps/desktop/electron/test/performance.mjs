@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { file, backing } from './timing.mjs'
+import { library } from './vocals.mjs'
+
+export async function choosePerformance(page, subject) {
+  const d = page.getByRole('dialog', { name: '钢琴对照' })
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  await button('我的曲库').click()
+  await button('钢琴对照').click()
+  await button('播放对照').waitFor()
+  await d.getByRole('combobox', { name: '对照项目' }).click()
+  await page.locator('.ant-select-item-option-content').filter({ hasText: subject }).first().click()
+  await button('播放对照').waitFor()
+  await button('播放对照').click()
+  await d.getByText('请再听版本 B 的琴声。').waitFor()
+  await d.getByText('版本 B', { exact: true }).click()
+  await button('听不出区别').click()
+  await button('在演奏室试用' + subject).waitFor()
+  return d
+}
+
+export async function performanceTrial(page, app, subject = '乐句力度') {
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const click = (name) => button(name).click()
+  const leave = async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.music-dialog.comparison').waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await page.locator('.music-dialog.collection').waitFor({ state: 'detached' })
+  }
+  await click('我的曲库')
+  await click('添加曲子')
+  await page.locator('input[type=file]').first().setInputFiles([file, backing()])
+  await page.getByRole('textbox', { name: '曲名', exact: true }).fill('乐句验收')
+  await click('添加并选用')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const score = await library(page)
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.phraseEvents = []
+    ipcMain.on('studio:command', (_, c) => {
+      if (c.type === 'strike' && !c.note.manual) globalThis.phraseEvents.push(c.note)
+    })
+  })
+  const read = () => app.evaluate(() => globalThis.phraseEvents.splice(0))
+  const run = async () => {
+    await page.locator('[aria-label="播放示范"][aria-disabled="false"]').first().waitFor()
+    await read()
+    await click('播放示范')
+    await button('暂停示范').waitFor()
+    await button('播放示范').waitFor()
+    const events = await read()
+    assert.equal(events.length, 4)
+    return events.map((note) => ({
+      ...note,
+      id: 0,
+      at: Math.round((note.at - events[0].at) * 48000),
+    }))
+  }
+  const initial = await run()
+  const d = await choosePerformance(page, subject)
+  await d.getByText(/本段涉及/).waitFor()
+  await click('在演奏室试用' + subject)
+  await button('恢复原声').waitFor()
+  await leave()
+  const after = await run()
+  assert.notDeepEqual(after, initial)
+  const field = subject === '乐句力度' ? 'velocity' : 'duration'
+  for (const [i, n] of after.entries()) {
+    assert.deepEqual({ ...n, [field]: initial[i][field] }, initial[i])
+    if (field === 'velocity')
+      assert.ok(Math.abs(26 * Math.log10(n.velocity / initial[i].velocity)) <= 1.451)
+  }
+  await click('我的曲库')
+  await click('钢琴对照')
+  await click('恢复原声')
+  await button('恢复原声').waitFor({ state: 'detached' })
+  await leave()
+  assert.deepEqual(await run(), initial)
+  assert.deepEqual(await library(page), score)
+  assert.deepEqual(errors, [])
+  console.log('通过整句盲听、单因素试用、原生出声事件核对、恢复与原谱保护。', subject)
+}

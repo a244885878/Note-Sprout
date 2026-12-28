@@ -72,6 +72,9 @@ function listen() {
   ipcMain.on('studio:cancel-preview', (e) => {
     if (trusted(e)) cancelPreview()
   })
+  ipcMain.handle('studio:phrasing', (e, beatUs, line) =>
+    trusted(e) && audio ? audio.phrasing(beatUs, line) : null,
+  )
   ipcMain.handle('studio:piano', (e, value) => trusted(e) && !!audio?.setPiano(value))
   ipcMain.handle('studio:samples', (e, event) => trusted(e) && !!audio?.updateBank(event))
   ipcMain.on('studio:time', (e) => {

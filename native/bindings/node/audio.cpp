@@ -176,6 +176,7 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
 }
 } // namespace
 
+napi_value phrasing(napi_env, napi_callback_info);
 napi_value review(napi_env, napi_callback_info);
 
 NAPI_MODULE_INIT() {
@@ -195,6 +196,7 @@ NAPI_MODULE_INIT() {
     expose("pcm", call<Pcm>);
     expose("render", call<Render>);
     expose("review", review);
+    expose("phrasing", phrasing);
     expose("status", call<Status>);
     expose("close", call<Stop>);
     napi_add_env_cleanup_hook(env, close, nullptr);

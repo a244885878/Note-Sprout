@@ -23,6 +23,7 @@ const studio: Studio = {
   send: (event) => ipcRenderer.send('studio:command', event),
   load: (pcm) => ipcRenderer.send('studio:pcm', pcm),
   preview: (data) => ipcRenderer.invoke('studio:preview', data),
+  phrasing: (beatUs, line) => ipcRenderer.invoke('studio:phrasing', beatUs, line),
   setPiano: (name) => ipcRenderer.invoke('studio:piano', name),
   updateBank: (event) => ipcRenderer.invoke('studio:samples', event),
   cancelPreview: () => ipcRenderer.send('studio:cancel-preview'),

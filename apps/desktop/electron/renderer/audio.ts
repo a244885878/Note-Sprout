@@ -3,6 +3,7 @@ import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
 import { recordedBand } from '../../src/band/recorded'
+import { selectedShape, shapedVelocity } from './performance'
 import { timbres } from '../../src/piano/timbres'
 
 type WebEngine = ReturnType<typeof createSynth>
@@ -152,6 +153,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     preset?: string,
     grand = false,
     written?: number,
+    centiDb = 0,
   ): Release {
     let id = 0
     const submit = () => {
@@ -165,6 +167,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         offset,
         manual,
       }
+      if (centiDb && tone === 'piano') note.velocity = shapedVelocity(note.velocity, centiDb)
       id = note.id
       api.send({ type: 'strike', note })
     }
@@ -239,6 +242,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     },
     playDemo(track, index, at, offset = 0, speed = 1) {
       const n = track[index]!
+      const shape = selectedShape(track)
       return voice(
         n.midi,
         at,
@@ -250,6 +254,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         undefined,
         false,
         n.seconds,
+        shape?.plan[index * 4 + 2],
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

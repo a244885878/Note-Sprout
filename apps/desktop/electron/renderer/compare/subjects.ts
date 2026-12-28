@@ -1,7 +1,7 @@
 import type { Piano } from '../../host/piano'
 import type { BankMode } from '../../host/samples'
 
-export type Playing = Piano | BankMode
+export type Playing = Piano | BankMode | 'dynamics'
 export type Subject = Playing | 'recorded'
 export const experiments = {
   original: '网页与原生',
@@ -16,6 +16,7 @@ export const experiments = {
   pedal50: '半踏板',
   pedal75: '深踏板',
   resonance: '琴弦共鸣',
+  dynamics: '乐句力度',
 } satisfies Record<Subject, string>
 
 export const depths = [
@@ -64,6 +65,8 @@ export const descriptions = {
 export function versionsFor(name: Subject) {
   if (isPedal(name)) return ['原有收音', experiments[name]]
   switch (name) {
+    case 'dynamics':
+      return ['原谱力度', '乐句力度']
     case 'original':
       return ['网页版', '桌面原生']
     case 'layers':

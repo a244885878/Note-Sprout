@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "inspect.h"
+#include "phrasing.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -275,7 +276,53 @@ static void resonance() {
     std::puts("PASS: coupled strings, pedal, isolation, silence, block sizes and rates");
 }
 
+static void phrasing() {
+    std::vector<int32_t> row{0,  250, 60,   70,   250, 430, 62,   64,   500, 1180,
+                             64, 82,  1200, 1450, 62,  70,  1900, 2300, 61,  70};
+    auto original = row;
+    std::vector<int32_t> result(row.size(), -1);
+    auto run = [&]() { return ns_phrasing(NS_PHRASE_ABI, 500000, row.data(), 5, result.data()); };
+    CHECK(run() && row == original);
+    CHECK(result[5] == NS_PASSING && result[6] < 0);
+    CHECK(result[9] == NS_ACCENT && result[10] > 0);
+    CHECK(result[12] == 0 && result[16] == 1 && result[18] == 0);
+    CHECK(!ns_phrasing(-1, 500000, row.data(), 5, result.data()));
+    CHECK(!ns_phrasing(1, 500000, row.data(), 8001, result.data()));
+    CHECK(!ns_phrasing(1, 500000, row.data(), 5, row.data()));
+    row[4] = 1;
+    CHECK(!run());
+    row = original;
+    row[4] = INT32_MAX;
+    CHECK(!run());
+    row = original;
+    row[1] = INT32_MIN;
+    CHECK(!run());
+    row = original;
+    row[2] = 109;
+    CHECK(!run());
+    row = original;
+    row[3] = 128;
+    CHECK(!run());
+    row = original;
+    row.resize(32000);
+    for (int i = 0; i < 8000; i++) {
+        row[4 * i] = i * 45;
+        row[4 * i + 1] = i * 45 + 42;
+        row[4 * i + 2] = 60;
+        row[4 * i + 3] = 74;
+    }
+    result.resize(row.size());
+    CHECK(ns_phrasing(1, 500000, row.data(), 8000, result.data()));
+    CHECK(result[31996] > 55);
+    for (int i = 0; i < 8000; i++) {
+        CHECK(result[4 * i + 2] >= -145 && result[4 * i + 2] <= 135);
+        CHECK(!i || result[4 * i] >= result[4 * i - 4]);
+    }
+    std::puts("PASS: bounded phrase shaping, dynamics, 8000 events");
+}
+
 int main() {
+    phrasing();
     boundaries();
     pitch_review();
     resonance();

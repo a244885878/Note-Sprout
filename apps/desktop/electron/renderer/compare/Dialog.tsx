@@ -3,6 +3,7 @@ import { Alert, Button, Flex, InputNumber, Modal, Segmented, Select, Slider } fr
 import { SwapOutlined } from '@ant-design/icons'
 import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
+import { activateShape, selectedShape } from '../performance'
 import { studio } from '../audio'
 import { prepareClip, type Clip } from './render'
 import { scoreRange, stamp } from './plan'
@@ -79,11 +80,13 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setBusy(true)
     setFailed(false)
     try {
+      if (name === 'dynamics' && !clip?.shape) throw new Error()
       const ok = withSamples(name)
         ? bank && (await install(api, bank, task.signal, name))
-        : await api.setPiano(name)
+        : await api.setPiano(name === 'dynamics' ? 'original' : name)
       if (!ok) throw new Error()
       installed.current = withSamples(name) ? bank : undefined
+      activateShape(name === 'dynamics' ? clip?.shape : undefined)
       session = name
       setCurrentPiano(name)
     } catch {
@@ -160,14 +163,16 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 const selected =
                   value === 'keyUp' ? releases : withSamples(value) ? notes : undefined
                 const held =
-                  value === 'original' || keepScore
+                  value === 'original' || value === 'dynamics' || keepScore
                     ? null
                     : defaultKey(selected, value === 'rotate', value === 'keyUp')
                 update(song, start, value, held)
               }}
             />
           </label>
-          {piano === 'original' ? (
+          {piano === 'dynamics' ? (
+            <p>只变力度，保持采样、起止和伴奏不变。</p>
+          ) : piano === 'original' ? (
             <p>两版等响度，顺序随机。</p>
           ) : (
             ready && (
@@ -370,7 +375,15 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               const title = row.song === undefined ? undefined : song.title
               setRows((prev) => [...prev, { row, title }])
             }}
-            trial={{ current: currentPiano, busy, change, changed: installed.current !== bank }}
+            trial={{
+              current: currentPiano,
+              busy,
+              change,
+              changed:
+                piano === 'dynamics'
+                  ? !song.solo.demo || !selectedShape(song.solo.demo)
+                  : installed.current !== bank,
+            }}
           />
         )}
         <Results rows={rows} clear={() => setRows([])} />
@@ -391,7 +404,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             type="info"
             title={'演奏室正在试用「' + experiments[currentPiano] + '」，重启后恢复原声。'}
             description={
-              isPedal(currentPiano) ? '手弹时按住空格使用所选深度，Shift + 空格全踏。' : undefined
+              currentPiano === 'dynamics'
+                ? '仅用于所选旋律谱的原调钢琴示范。手弹和其他曲谱保持原样。'
+                : isPedal(currentPiano)
+                  ? '手弹时按住空格使用所选深度，Shift + 空格全踏。'
+                  : undefined
             }
             action={
               <Button size="small" loading={busy} onClick={() => change('original')}>
