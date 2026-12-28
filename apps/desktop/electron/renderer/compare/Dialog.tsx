@@ -3,7 +3,7 @@ import { Alert, Button, Flex, InputNumber, Modal, Segmented, Select, Slider } fr
 import { SwapOutlined } from '@ant-design/icons'
 import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
-import { activateShape, selectedShape } from '../performance'
+import { activateShape, selectedShape, phrasePlan, nextFocus } from '../performance'
 import { studio } from '../audio'
 import { prepareClip, type Clip } from './render'
 import { scoreRange, stamp } from './plan'
@@ -45,6 +45,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [song, setSong] = useState(current)
   const { limit, duration } = scoreRange(song)
   const [start, setStart] = useState(() => scoreRange(current).initial)
+  const [focus, setFocus] = useState<number>()
   const [clip, setClip] = useState<Clip>()
   const [issue, setIssue] = useState('')
   const [revision, retry] = useState(0)
@@ -101,8 +102,21 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   useEffect(() => {
     if (!open || !ready) return
     const request = new AbortController()
+    const prepare = async () => {
+      let shape
+      if (isPerformance(piano)) {
+        const api = studio()
+        if (!api) throw new ClipError('请在桌面端试听。')
+        shape = await phrasePlan(song, api.phrasing, piano)
+        request.signal.throwIfAborted()
+        setFocus(nextFocus(shape, start, limit))
+        if (piano === 'phrasePedal' && shape.tails && !shape.tails.some(Boolean))
+          throw new ClipError('这首谱没有适合加踏板的位置，请换一首曲子。')
+      }
+      return prepareClip(song, start, request.signal, piano, key, bank, repeat, shape)
+    }
     const launch = setTimeout(() => {
-      void prepareClip(song, start, request.signal, piano, key, bank, repeat)
+      void prepare()
         .then((next) => {
           if (!request.signal.aborted) {
             setClip(next)
@@ -120,10 +134,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       clearTimeout(launch)
       request.abort()
     }
-  }, [song, start, open, revision, piano, key, bank, ready, repeat])
+  }, [song, start, open, revision, piano, key, bank, ready, repeat, limit])
   function update(next: Song, time: number, setting = piano, held: number | null = key ?? null) {
     if (next === song && time === start && setting === piano && held === (key ?? null) && !issue)
       return
+    setFocus(undefined)
     setClip(undefined)
     setIssue('')
     setPending(true)
@@ -311,6 +326,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                     }}
                   />
                 </label>
+                {focus !== undefined && (
+                  <Button aria-label="下一处踏板" onClick={() => update(song, focus)}>
+                    下一处踏板
+                  </Button>
+                )}
               </Flex>
               {limit > 0 && (
                 <div className="comparison-range">

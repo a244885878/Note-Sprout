@@ -52,6 +52,9 @@ int ns_swap_bank(ns_engine *, int profile);
 uint64_t ns_collect(ns_engine *);
 uint64_t ns_local_starts(ns_engine *);
 int ns_send(ns_engine *, ns_command command);
+// 只给一个示范琴音添加有限的踏板尾音。与触键/变速指令同时入队，不改变全局踏板。
+// tail 为原生时钟上的秒数，允许 0.11 至 1.2，不含按键时长。
+int ns_send_with_tail(ns_engine *, ns_command command, double tail);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);
 void ns_render(ns_engine *, float *stereo, unsigned frames);

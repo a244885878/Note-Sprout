@@ -149,6 +149,45 @@ static void keyUp() {
     std::puts("PASS: independent key-up timing, pedal, cutoff, other instruments, bank lifetime");
 }
 
+static void phrasePedal() {
+    for (unsigned rate : {32000, 44100, 48000, 96000}) {
+        auto *e = ns_create(NS_AUDIO_ABI, rate);
+        std::vector<int16_t> pcm(2400, 12000);
+        CHECK(ns_zone(e, pcm.data(), pcm.size(), 1, 1200, 440) == 0);
+        CHECK(ns_zone(e, pcm.data(), pcm.size(), 1, 1200, 440) == 1);
+        CHECK(ns_piano(e, 0, nullptr, 0));
+        const ns_command note{NS_NOTE, 1, 0, 69, 0, 0, .1, 0, 90};
+        CHECK(!ns_send_with_tail(e, note, .10) && !ns_send_with_tail(e, note, 1.3));
+        CHECK(!ns_send_with_tail(e, {NS_PEDAL}, .2));
+        CHECK(!ns_send_with_tail(e, {NS_NOTE, 1, 1, 69, 0, 0, .1, 0, 90}, .2));
+        CHECK(!ns_send_with_tail(e, {NS_NOTE, 1, 0, 69, 1, 0, .1, 0, 90}, .2));
+        auto tick = [&](int n) {
+            std::vector<float> out(2 * n);
+            ns_render(e, out.data(), n);
+        };
+        CHECK(ns_send_with_tail(e, note, .36));
+        CHECK(ns_send(e, {NS_NOTE, 2, 0, 69, 0, 0, .1, 0, 90}));
+        tick(rate / 4);
+        CHECK(ns_read(e).voices == 1);
+        tick(static_cast<int>(rate * .21) - 12);
+        CHECK(ns_read(e).voices == 1);
+        tick(24);
+        CHECK(!ns_read(e).voices);
+        CHECK(ns_send_with_tail(e, note, .4));
+        tick(rate / 50);
+        const auto at = ns_read(e).frames / double(rate);
+        CHECK(ns_send_with_tail(e, {NS_RETIME, 1, 0, 0, 0, at + .05}, .15));
+        tick(rate / 5 + 12);
+        CHECK(!ns_read(e).voices);
+        CHECK(ns_send_with_tail(e, note, 1.2));
+        tick(rate / 10);
+        CHECK(ns_send(e, {NS_SILENCE}));
+        tick(rate / 50);
+        CHECK(!ns_read(e).voices);
+        ns_destroy(e);
+    }
+    std::puts("PASS: phrase pedal per note, cancel, speed, profiles unchanged, 4 rates");
+}
 static void halfPedal() {
     auto *e = ns_create(NS_AUDIO_ABI, 48000);
     std::vector<int16_t> pcm(2400, 12000);
@@ -350,6 +389,7 @@ int main() {
     pitch_review();
     resonance();
     halfPedal();
+    phrasePedal();
     keyUp();
     banks();
     CHECK(!ns_create(0, 48000));

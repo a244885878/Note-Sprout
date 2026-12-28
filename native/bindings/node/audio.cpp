@@ -16,8 +16,8 @@ void close(void *) {
 
 struct Args {
     napi_env env;
-    size_t size = 9;
-    napi_value values[9]{};
+    size_t size = 10;
+    napi_value values[10]{};
     Args(napi_env e, napi_callback_info info) : env(e) {
         napi_get_cb_info(env, info, &size, values, nullptr, nullptr);
     }
@@ -119,7 +119,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                                a.num(6),
                                a.num(7),
                                a.num(8)};
-            return number(env, ns_send(engine, c));
+            return number(env,
+                          a.size == 10 ? ns_send_with_tail(engine, c, a.num(9)) : ns_send(engine, c));
         }
         if (method == Pcm) {
             const int frames = a.integer(1);

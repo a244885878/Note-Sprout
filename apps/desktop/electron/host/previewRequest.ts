@@ -72,6 +72,11 @@ export function isPreview(input: unknown): input is Preview {
       Math.round(n.at * 48000) >= frames ||
       !valid(n.duration, 0.001, 3600) ||
       !valid(n.offset, 0, 3600) ||
+      (n.tail !== undefined &&
+        (!valid(n.tail, 0.11, 1.2) ||
+          recordings.length > 0 ||
+          n.recording !== undefined ||
+          piano !== 'original')) ||
       !valid(n.velocity, 0, 127)
     )
       return false

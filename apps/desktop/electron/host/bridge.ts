@@ -14,11 +14,12 @@ export type Strike = {
   velocity: number
   touch?: number
   manual: boolean
+  tail?: number
 }
 export type Command =
   | { type: 'strike'; note: Strike }
   | { type: 'release'; id: number }
-  | { type: 'retime'; id: number; end: number }
+  | { type: 'retime'; id: number; end: number; tail?: number }
   | { type: 'pedal'; down: boolean; depth?: number }
   | { type: 'gain'; value: number }
   | { type: 'backing'; at: number; from: number; until: number }

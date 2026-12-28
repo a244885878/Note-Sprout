@@ -3,6 +3,7 @@ import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
 import { recordedBand } from '../../src/band/recorded'
+import { playedTail } from './pedalling'
 import { phrasedTouch, selectedShape, shapedVelocity } from './performance'
 import { timbres } from '../../src/piano/timbres'
 
@@ -153,11 +154,13 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     preset?: string,
     grand = false,
     written?: number,
-    dynamics?: { gain: number; lift: number; speed: number },
+    dynamics?: { gain: number; lift: number; speed: number; tail?: number },
   ): Release {
     let id = 0
-    let lift = 0
+    let lift = 0,
+      tail: number | undefined
     const submit = () => {
+      tail = tone === 'piano' ? dynamics?.tail : undefined
       lift = tone === 'piano' && dynamics ? dynamics.lift : 0
       const length = duration + (dynamics ? lift / dynamics.speed : 0)
       // 暂停后落在提前松键的空白内，不重新触发一次过短的琴声。
@@ -174,6 +177,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         duration: Math.max(0.001, length),
         offset,
         manual,
+        ...(tail ? { tail: playedTail(tail, dynamics!.speed) } : {}),
       }
       if (dynamics?.gain && tone === 'piano')
         note.velocity = shapedVelocity(note.velocity, dynamics.gain)
@@ -189,7 +193,13 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     }
     if (written !== undefined)
       release.retime = (now, from, rate) =>
-        id && api.send({ type: 'retime', id, end: now + Math.max(0, written + lift - from) / rate })
+        id &&
+        api.send({
+          type: 'retime',
+          id,
+          ...(tail ? { tail: playedTail(tail, rate) } : {}),
+          end: now + Math.max(0, written + lift - from) / rate,
+        })
     if (!manual && !preset) {
       prune()
       if (at > time())

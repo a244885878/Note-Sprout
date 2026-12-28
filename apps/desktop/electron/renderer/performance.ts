@@ -2,10 +2,17 @@ import type { DemoTrack } from '../../src/piano/legato'
 import type { Song } from '../../src/library/catalog'
 import type { Studio } from '../host/bridge'
 import type { PreviewNote } from '../host/previewRequest'
+import { pedalling } from './pedalling'
 import { ClipError } from './compare/levels'
 
-export type Performance = 'dynamics' | 'articulation'
-export type Shape = { line: Int32Array; plan: Int32Array; mode: Performance }
+export type Performance = 'dynamics' | 'articulation' | 'phrasePedal'
+export type Shape = {
+  line: Int32Array
+  plan: Int32Array
+  mode: Performance
+  tails?: Float64Array
+  tracks?: WeakSet<DemoTrack>
+}
 export function encoded(track: DemoTrack) {
   const line = new Int32Array(track.length * 4)
   track.forEach((note, i) => {
@@ -18,7 +25,7 @@ export function encoded(track: DemoTrack) {
 }
 
 export async function phrasePlan(
-  { solo }: Song,
+  { solo, harmony }: Song,
   run: Studio['phrasing'],
   mode: Performance = 'dynamics',
 ): Promise<Shape> {
@@ -28,6 +35,16 @@ export async function phrasePlan(
   const plan = await run(Math.round(solo.eighth * 2e6), line)
   if (!(plan instanceof Int32Array) || plan.length !== line.length)
     throw new ClipError('无法计算乐句，请检查曲谱或重试。')
+  if (mode === 'phrasePedal') {
+    if (!harmony?.length) throw new ClipError('请选择有和弦标记的旋律谱。')
+    return {
+      line,
+      plan,
+      mode,
+      tails: pedalling(solo.demo, plan, harmony, solo.eighth),
+      tracks: new WeakSet([solo.demo]),
+    }
+  }
   return { line, plan, mode }
 }
 
@@ -40,20 +57,48 @@ export function shapedVelocity(velocity: number, centiDb: number) {
 export function phrasedTouch(shape: Shape | undefined, index: number) {
   const gain = shape?.mode === 'dynamics' ? shape.plan[index * 4 + 2]! : 0
   const lift = shape?.mode === 'articulation' ? shape.plan[index * 4 + 3]! / 1000 : 0
-  return { gain, lift }
+  return { gain, lift, tail: shape?.tails?.[index] || undefined }
 }
 export function interpret(shape: Shape, events: PreviewNote[], indexes: number[]) {
   if (events.length !== indexes.length) throw new ClipError('请重新选择演奏片段。')
   return events.flatMap((note, i) => {
     const j = indexes[i]! * 4
     if (note.midi !== shape.line[j + 2]) throw new ClipError('乐句与曲谱不一致。')
-    const { gain, lift } = phrasedTouch(shape, indexes[i]!)
+    const { gain, lift, tail } = phrasedTouch(shape, indexes[i]!)
     const duration = note.duration + lift
     if (duration < 0.001) return []
-    return [{ ...note, duration, velocity: shapedVelocity(note.velocity, gain) }]
+    return [
+      {
+        ...note,
+        ...(tail ? { tail } : {}),
+        duration,
+        velocity: shapedVelocity(note.velocity, gain),
+      },
+    ]
   })
 }
+export function nextFocus(shape: Shape, start: number, limit: number) {
+  const positions: number[] = []
+  for (let i = 0; i < shape.line.length / 4; i++) {
+    if (!shape.tails?.[i]) continue
+    const at = Math.max(0, Math.min(limit, Math.floor(shape.line[i * 4 + 1]! / 1000 - 2)))
+    if (at !== start && positions.at(-1) !== at) positions.push(at)
+  }
+  return positions.find((t) => t > start) ?? positions[0]
+}
 export function phraseSummary(shape: Shape, indexes: number[]) {
+  if (shape.mode === 'phrasePedal') {
+    const tails = indexes.map((i) => shape.tails?.[i] ?? 0).filter(Boolean)
+    return (
+      '本段涉及 ' +
+      indexes.length +
+      ' 个音，' +
+      tails.length +
+      ' 处保留踏板余响，最长 ' +
+      Math.round(Math.max(0, ...tails) * 1000) +
+      ' 毫秒。'
+    )
+  }
   if (shape.mode === 'articulation') {
     const deltas = indexes.map((i) => shape.plan[i * 4 + 3]!)
     return (
@@ -98,6 +143,7 @@ export function activateShape(shape?: Shape) {
 }
 export function selectedShape(track: DemoTrack) {
   if (!active || track.length * 4 !== active.line.length) return
+  if (active.tracks && !active.tracks.has(track)) return
   if (!matched.has(track)) {
     const line = active.line
     matched.set(

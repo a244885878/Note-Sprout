@@ -79,6 +79,13 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
   assert.notDeepEqual(after, initial)
   const field = subject === '乐句力度' ? 'velocity' : 'duration'
   for (const [i, n] of after.entries()) {
+    if (subject === '乐句踏板') {
+      const plain = { ...n }
+      if (n.tail !== undefined) assert.ok(n.tail >= 0.14 && n.tail <= 0.48)
+      delete plain.tail
+      assert.deepEqual(plain, initial[i])
+      continue
+    }
     assert.deepEqual({ ...n, [field]: initial[i][field] }, initial[i])
     if (field === 'velocity')
       assert.ok(Math.abs(26 * Math.log10(n.velocity / initial[i].velocity)) <= 1.451)
@@ -97,4 +104,41 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
   assert.deepEqual(await library(page), score)
   assert.deepEqual(errors, [])
   console.log('通过整句盲听、单因素试用、原生出声事件核对、恢复与原谱保护。', subject)
+}
+
+export async function passages(page, files, subject, target) {
+  assert.equal(files.length, 2, '请传入本机谱和伴奏')
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const click = (name) => button(name).click()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await click('我的曲库')
+  await click('添加曲子')
+  await page.locator('input[type=file]').first().setInputFiles(files)
+  await page.getByRole('textbox', { name: '曲名', exact: true }).fill('长曲片段')
+  await click('添加并选用')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const score = await library(page)
+  await click('我的曲库')
+  await click('钢琴对照')
+  const d = page.getByRole('dialog', { name: '钢琴对照' })
+  await d.getByRole('combobox', { name: '对照项目' }).click()
+  await page.locator('.ant-select-item-option-content').filter({ hasText: subject }).first().click()
+  const start = d.getByLabel('起点秒数', { exact: true })
+  for (let i = 0; i < 2; i++) {
+    const previous = await start.inputValue()
+    await click(target)
+    await button('播放对照').waitFor()
+    assert.notEqual(previous, await start.inputValue())
+  }
+  await click('播放对照')
+  await d.getByText('请再听版本 B 的琴声。').waitFor()
+  await d.getByText('版本 B', { exact: true }).click()
+  await click('听不出区别')
+  await d.getByText(/本段涉及/).waitFor()
+  await page.keyboard.press('Escape')
+  await d.waitFor({ state: 'detached' })
+  assert.deepEqual(await library(page), score)
+  assert.deepEqual(errors, [])
+  console.log('通过长曲定位、重新选段、同步盲听、退出与原谱保护。', subject)
 }

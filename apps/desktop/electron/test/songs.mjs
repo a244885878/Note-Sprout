@@ -178,6 +178,43 @@ async function verify(paths) {
           ...measure(openAudio, connected, bytes.subarray(44), 'original'),
           版本: 'articulation',
         })
+        if (song.harmony?.length) {
+          const applied = await phrasePlan(
+            song,
+            async (beat, line) => addon.phrasing(beat, line),
+            'phrasePedal',
+          )
+          const pedalled = interpret(applied, events, indexes)
+          assert.equal(pedalled.length, events.length)
+          const chords = song.harmony.flatMap((h) => h.chords)
+          let changes = 0,
+            longest = 0
+          for (const [j, event] of pedalled.entries()) {
+            const ref = events[j]
+            const { ...plain } = event
+            delete plain.tail
+            assert.deepEqual(plain, ref, '踏板改变了原谱触键')
+            if (!event.tail) continue
+            changes++
+            longest = Math.max(longest, event.tail)
+            assert.ok(event.tail >= 0.14 && event.tail <= 0.48)
+            const halfBar = song.solo.eighth * 4
+            const stop = event.at + event.duration
+            const first = Math.floor((stop - 1e-6) / halfBar)
+            const last = Math.floor((stop + event.tail) / halfBar)
+            for (let h = first; h <= last; h++)
+              assert.equal(chords[first], chords[h], '踏板跨越和弦切换')
+            for (const next of pedalled.slice(j + 1, j + 4)) {
+              if (next.at >= stop + event.tail) break
+              assert.ok(Math.abs(next.midi - event.midi) >= 3, '踏板盖过同键或邻音')
+            }
+          }
+          console.log('乐句踏板数和最长毫秒', changes, Math.round(longest * 1000))
+          results.push({
+            ...measure(openAudio, pedalled, bytes.subarray(44), 'original'),
+            版本: 'phrasePedal',
+          })
+        }
       }
       console.table(results)
     }

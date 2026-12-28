@@ -10,7 +10,7 @@ import { pitch } from './pitch.mjs'
 import { layers } from './layers.mjs'
 import { syllables } from './syllables.mjs'
 import { drafts } from './draft.mjs'
-import { performanceTrial } from './performance.mjs'
+import { performanceTrial, passages } from './performance.mjs'
 import { stems } from './stems.mjs'
 import { trace } from './trace.mjs'
 import { fileURLToPath } from 'node:url'
@@ -381,6 +381,12 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--phrase-pedal')
+  await desktop((page, app) =>
+    process.argv.length > 3
+      ? passages(page, process.argv.slice(3), '乐句踏板', '下一处踏板')
+      : performanceTrial(page, app, '乐句踏板'),
+  )
 else if (process.argv[2] === '--articulation')
   await desktop((page, app) => performanceTrial(page, app, '连奏与换气'))
 else if (process.argv[2] === '--dynamics') await desktop(performanceTrial)

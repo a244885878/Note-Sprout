@@ -117,7 +117,12 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
     duration = 0,
     offset = 0,
     value = 0,
-  ) => !!addon.send(op, id, zone, midi, manual, at, duration, offset, value)
+    tail?: number,
+  ) =>
+    tail === undefined
+      ? !!addon.send(op, id, zone, midi, manual, at, duration, offset, value)
+      : range(tail, 0.11, 1.2) &&
+        !!addon.send(op, id, zone, midi, manual, at, duration, offset, value, tail)
   const live = liveSamples(addon, (bits) => send(8, 0, bits))
   function command(event: Command) {
     if (!event || typeof event !== 'object') return false
@@ -134,6 +139,8 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
           !range(n.offset, 0, 3600) ||
           !range(n.velocity, 0, 127) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
+          (n.tail !== undefined &&
+            (n.manual || !['piano', 'gentle', 'normal', 'firm'].includes(n.tone))) ||
           typeof n.manual !== 'boolean'
         )
           return false
@@ -147,7 +154,18 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
           local ??
           bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
             .index
-        return send(0, n.id, zone, n.midi, Number(n.manual), n.at, n.duration, n.offset, n.velocity)
+        return send(
+          0,
+          n.id,
+          zone,
+          n.midi,
+          Number(n.manual),
+          n.at,
+          n.duration,
+          n.offset,
+          n.velocity,
+          n.tail,
+        )
       }
       case 'release':
         return idOk(event.id) && send(1, event.id)
@@ -155,7 +173,7 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
         return (
           idOk(event.id) &&
           range(event.end, 0, time(status) + 3600) &&
-          send(2, event.id, 0, 0, 0, event.end)
+          send(2, event.id, 0, 0, 0, event.end, 0, 0, 0, event.tail)
         )
       case 'pedal':
         return (

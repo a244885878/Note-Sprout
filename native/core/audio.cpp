@@ -52,6 +52,7 @@ struct Message {
     ns_command command;
     const Track *track = nullptr;
     const Bank *bank = nullptr;
+    float tailDepth = -1;
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -226,7 +227,7 @@ struct ns_engine {
                   {},
                   source,
                   {},
-                  {z.isPiano ? depth() : 0.f},
+                  {z.isPiano ? (message.tailDepth >= 0 ? message.tailDepth : depth()) : 0.f},
                   z.isPiano && bool(profile & NS_STRINGS)};
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
@@ -242,9 +243,12 @@ struct ns_engine {
             bool cancel = false;
             for (auto &v : voices)
                 if (v.id == c.id) {
-                    if (c.op == NS_RETIME)
+                    if (c.op == NS_RETIME) {
                         v.end = frame(c.at);
-                    else if (v.hand && pedal)
+                        if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
+                            zones[v.zone].isPiano)
+                            v.damper.depth = message.tailDepth;
+                    } else if (v.hand && pedal)
                         sustain(v);
                     else if (v.hand && v.start == cursor)
                         v.end = cursor + rate / 100;
@@ -363,7 +367,7 @@ int ns_swap_bank(ns_engine *e, int profile) {
 uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
-int ns_send(ns_engine *e, ns_command c) {
+static int sendNote(ns_engine *e, ns_command c, float tailDepth) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -383,7 +387,18 @@ int ns_send(ns_engine *e, ns_command c) {
             return 0;
         }
     }
-    return e->push({c, nullptr});
+    if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
+        return 0;
+    return e->push({c, nullptr, nullptr, tailDepth});
+}
+int ns_send(ns_engine *e, ns_command c) {
+    return sendNote(e, c, -1);
+}
+int ns_send_with_tail(ns_engine *e, ns_command c, double tail) {
+    if (!c.id || c.manual || (c.op != NS_NOTE && c.op != NS_RETIME) || !(tail >= .11 && tail <= 1.2))
+        return 0;
+    // 与 Damper::release 的收音时长公式互逆，始终小于全踏。
+    return sendNote(e, c, static_cast<float>((tail - .11) / (tail + .27)));
 }
 int ns_pcm(ns_engine *e, const int16_t *p, int frames) {
     if (!e || frames < 0 || frames > 360 * 22050 || (frames && !p))

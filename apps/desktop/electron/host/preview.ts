@@ -39,13 +39,14 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
         return
       }
       const notes = input.notes.map(
-        ({ tone, midi, at, duration, offset, velocity, recording }) => ({
+        ({ tone, midi, at, duration, offset, velocity, tail, recording }) => ({
           tone,
           midi,
           at,
           duration,
           offset,
           velocity,
+          tail,
           recording,
         }),
       )

@@ -5,7 +5,7 @@ import { prepareGrand, usesGrand } from '../../../src/piano/grand'
 import { createPlayer } from '../../../src/piano/sound'
 import { plan, heldKey, velocityKeys, releaseKeys, pedalKeys, resonanceKeys } from './plan'
 import type { Piano } from '../../host/piano'
-import { phrasePlan, interpret, phraseSummary } from '../performance'
+import { phraseSummary, interpret, type Shape } from '../performance'
 import { studio } from '../audio'
 import { isPerformance, isPedal, withSamples, type Subject } from './subjects'
 import { layered, type Bank } from '../samples/bank'
@@ -73,6 +73,7 @@ export async function prepareClip(
   key?: number,
   bank?: Bank,
   repeat?: number,
+  shape?: Shape,
 ) {
   const api = studio()
   if (!api) throw new ClipError('请在桌面客户端中试听。')
@@ -91,7 +92,7 @@ export async function prepareClip(
   const cancel = () => api.cancelPreview()
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const shape = isPerformance(piano) ? await phrasePlan(song, api.phrasing, piano) : undefined
+    if (isPerformance(piano) && shape?.mode !== piano) throw new ClipError('请重新准备乐句。')
     const local =
       bank && withSamples(piano)
         ? layered(bank, events, touches, false, piano === 'rotate', keyUp)
