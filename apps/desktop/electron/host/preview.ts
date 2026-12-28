@@ -1,6 +1,6 @@
 import { utilityProcess } from 'electron'
 import { join } from 'node:path'
-import { isPreview } from './previewRequest'
+import { isPreview, previewFields } from './previewRequest'
 
 let cancel: (() => void) | undefined
 
@@ -38,18 +38,7 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
         child.kill()
         return
       }
-      const notes = input.notes.map(
-        ({ tone, midi, at, duration, offset, velocity, tail, recording }) => ({
-          tone,
-          midi,
-          at,
-          duration,
-          offset,
-          velocity,
-          tail,
-          recording,
-        }),
-      )
+      const notes = input.notes.map(previewFields)
       const recordings = input.recordings?.map(({ key, channels, pcm }) => ({ key, channels, pcm }))
       try {
         child.postMessage({ frames, notes, piano: input.piano, recordings, keyUp: input.keyUp })

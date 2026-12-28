@@ -93,3 +93,17 @@ export function isPreview(input: unknown): input is Preview {
   }
   return used.size === recordings.length
 }
+
+// 转发给独立进程前只保留受支持的音符字段。整曲与短片段共用，避免遗漏踏板等新参数。
+export function previewFields({
+  tone,
+  midi,
+  at,
+  duration,
+  offset,
+  velocity,
+  recording,
+  tail,
+}: PreviewNote): PreviewNote {
+  return { tone, midi, at, duration, offset, velocity, recording, tail }
+}

@@ -7,7 +7,8 @@ import {
   RetweetOutlined,
 } from '@ant-design/icons'
 import { studio } from '../audio'
-import type { Clip } from './render'
+import { WholeStrip } from './WholeStrip'
+import type { Clip, ShortClip } from './render'
 import { isPerformance, versionsFor, experiments, withSamples, type Playing } from './subjects'
 import { rate } from './levels'
 import { usePair } from './usePair'
@@ -15,7 +16,7 @@ import { Ratings } from './Journal'
 import { stamp } from './plan'
 import { validMarks, type Ballot, type Marks } from './results'
 
-function Strip({ clip, cursor }: { clip: Clip; cursor: number }) {
+function Strip({ clip, cursor }: { clip: ShortClip; cursor: number }) {
   const scale = 600 / clip.duration
   const notes = clip.events.filter((n) => n.at + n.duration > clip.skip / rate)
   const lo = Math.min(...notes.map((n) => n.midi)),
@@ -76,11 +77,13 @@ export function Listening({
   open,
   trial,
   record,
+  onRetry,
 }: {
   clip: Clip
   volume: number
   open: boolean
   trial: Trial
+  onRetry: () => void
   record: (ballot: Ballot) => void
 }) {
   const {
@@ -99,6 +102,9 @@ export function Listening({
     play,
     again,
     rewind,
+    seek,
+    starting,
+    heardShare,
   } = usePair(clip, volume, open)
   const [scores, setScores] = useState<{ solo: Marks; band: Marks }>({ solo: {}, band: {} })
   const mode = ensemble ? 'band' : 'solo'
@@ -108,13 +114,18 @@ export function Listening({
   const labels = reversed ? [...versions].reverse() : versions
   return (
     <>
-      <Strip clip={clip} cursor={cursor} />
+      {'whole' in clip ? (
+        <WholeStrip clip={clip} cursor={cursor} seek={seek} />
+      ) : (
+        <Strip clip={clip} cursor={cursor} />
+      )}
       <Flex justify="space-between" align="center" wrap gap={12}>
         <Flex gap={8}>
           <Button
             type="primary"
             aria-label={playing ? '暂停对照' : '播放对照'}
             icon={playing ? <PauseOutlined /> : <CaretRightOutlined />}
+            loading={starting}
             onClick={playing ? pause : play}
           >
             {playing ? '暂停' : cursor ? '继续' : '播放'}
@@ -141,7 +152,18 @@ export function Listening({
           <span className="comparison-solo">钢琴独奏</span>
         )}
       </Flex>
-      {error && <Alert type="error" showIcon title="暂时无法试听，请检查音频设备后重试。" />}
+      {error && (
+        <Alert
+          type="error"
+          showIcon
+          title="试听中断，请检查音频设备或重新准备。"
+          action={
+            <Button size="small" onClick={onRetry}>
+              重新准备
+            </Button>
+          }
+        />
+      )}
       {!volume && <Alert type="info" title="演奏室已静音。请先恢复音量再试听。" />}
       <div className="comparison-verdict">
         {vote === undefined ? (
@@ -156,6 +178,11 @@ export function Listening({
                     ? '播放时可切换 A、B。请在相同伴奏设置下听过两版再选。'
                     : '播放时可切换 A、B。两版都听过后再选。'}
             </span>
+            {heardShare && (
+              <span>
+                有琴声的部分已听 A {heardShare[0]}% · B {heardShare[1]}%
+              </span>
+            )}
             <Ratings marks={marks} change={(next) => setScores({ ...scores, [mode]: next })} />
             <Flex gap={8} wrap>
               {['更喜欢 A', '更喜欢 B', '听不出区别'].map((label, i) => (
@@ -163,7 +190,7 @@ export function Listening({
                   key={label}
                   disabled={pair !== 3 || !volume || !validMarks(marks)}
                   onClick={() => {
-                    record({ pick: i, reversed, ensemble, marks })
+                    record({ pick: i, reversed, ensemble, marks, heardShare })
                     setVote(i)
                   }}
                 >

@@ -5,7 +5,8 @@ import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { activateShape, selectedShape, phrasePlan, nextFocus } from '../performance'
 import { studio } from '../audio'
-import { prepareClip, type Clip } from './render'
+import { prepareWhole } from './whole'
+import { loadBacking, prepareClip, type Clip } from './render'
 import { scoreRange, stamp } from './plan'
 import {
   experiments,
@@ -45,6 +46,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [song, setSong] = useState(current)
   const { limit, duration } = scoreRange(song)
   const [start, setStart] = useState(() => scoreRange(current).initial)
+  const [whole, setWhole] = useState(false)
   const [focus, setFocus] = useState<number>()
   const [clip, setClip] = useState<Clip>()
   const [issue, setIssue] = useState('')
@@ -109,9 +111,17 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
         if (!api) throw new ClipError('请在桌面端试听。')
         shape = await phrasePlan(song, api.phrasing, piano)
         request.signal.throwIfAborted()
-        setFocus(nextFocus(shape, start, limit))
+        if (!whole) setFocus(nextFocus(shape, start, limit))
         if (piano === 'phrasePedal' && shape.tails && !shape.tails.some(Boolean))
           throw new ClipError('这首谱没有适合加踏板的位置，请换一首曲子。')
+        if (whole)
+          return prepareWhole(
+            api,
+            song,
+            shape,
+            await loadBacking(song, request.signal),
+            request.signal,
+          )
       }
       return prepareClip(song, start, request.signal, piano, key, bank, repeat, shape)
     }
@@ -134,7 +144,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       clearTimeout(launch)
       request.abort()
     }
-  }, [song, start, open, revision, piano, key, bank, ready, repeat, limit])
+  }, [song, start, open, revision, piano, key, bank, ready, repeat, limit, whole])
   function update(next: Song, time: number, setting = piano, held: number | null = key ?? null) {
     if (next === song && time === start && setting === piano && held === (key ?? null) && !issue)
       return
@@ -145,6 +155,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setSong(next)
     setStart(time)
     if (setting !== piano || key !== held) setTouch(undefined)
+    if (!isPerformance(setting)) setWhole(false)
     setPiano(setting)
     setKey(held ?? undefined)
     retry((n) => n + 1)
@@ -172,6 +183,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             <Select
               aria-label="对照项目"
               virtual={false}
+              showSearch={{ optionFilterProp: 'label' }}
+              listHeight={Math.min(425, window.innerHeight * 0.48)}
+              popupMatchSelectWidth={215}
               className="comparison-subject"
               value={isPedal(piano) ? 'pedal50' : piano}
               options={groupedSubjects}
@@ -188,7 +202,21 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             />
           </label>
           {isPerformance(piano) ? (
-            <p>{performanceHelp[piano]}</p>
+            <Segmented
+              aria-label="演奏对照长度"
+              options={[
+                { label: '片段', value: 0 },
+                { label: '整曲', value: 1 },
+              ]}
+              value={Number(whole)}
+              onChange={(n) => {
+                setFocus(undefined)
+                setWhole(!!n)
+                setClip(undefined)
+                setPending(true)
+                setIssue('')
+              }}
+            />
           ) : piano === 'original' ? (
             <p>两版等响度，顺序随机。</p>
           ) : (
@@ -209,6 +237,12 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             )
           )}
         </Flex>
+        {isPerformance(piano) && (
+          <p>
+            {performanceHelp[piano]}
+            {whole && ' 整曲匹配响度，拖动进度或按句定位。'}
+          </p>
+        )}
         {isPedal(piano) && (
           <Flex vertical gap={8}>
             <Segmented
@@ -311,21 +345,23 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                     if (next) update(next, scoreRange(next).initial)
                   }}
                 />
-                <label>
-                  起点{' '}
-                  <InputNumber
-                    aria-label="起点秒数"
-                    suffix="秒"
-                    disabled={!limit}
-                    min={0}
-                    max={limit}
-                    precision={0}
-                    value={start}
-                    onChange={(n) => {
-                      if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
-                    }}
-                  />
-                </label>
+                {!whole && (
+                  <label>
+                    起点{' '}
+                    <InputNumber
+                      aria-label="起点秒数"
+                      suffix="秒"
+                      disabled={!limit}
+                      min={0}
+                      max={limit}
+                      precision={0}
+                      value={start}
+                      onChange={(n) => {
+                        if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
+                      }}
+                    />
+                  </label>
+                )}
                 {focus !== undefined && (
                   <Button
                     aria-label={piano === 'phrasePedal' ? '下一处踏板' : '下一处转段'}
@@ -335,7 +371,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                   </Button>
                 )}
               </Flex>
-              {limit > 0 && (
+              {!whole && limit > 0 && (
                 <div className="comparison-range">
                   <span>{stamp(0)}</span>
                   <Slider
@@ -370,7 +406,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
         )}
         {pending && ready && (
           <div className="comparison-loading" role="status">
-            正在准备 {key === undefined ? duration : 6} 秒对照…
+            {whole
+              ? '正在测量两版整曲响度…'
+              : '正在准备 ' + (key === undefined ? duration : 6) + ' 秒对照…'}
           </div>
         )}
         {issue && (
@@ -388,6 +426,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
         {clip && (
           <Listening
             clip={clip}
+            onRetry={() => {
+              setClip(undefined)
+              setPending(true)
+              retry((n) => n + 1)
+            }}
             volume={volume}
             open={open}
             record={(ballot) => {

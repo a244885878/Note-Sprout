@@ -1,3 +1,4 @@
+import type { WholeRequest, Scans, Chunk } from './wholeRequest'
 import type { Preview } from './previewRequest'
 import type { Piano } from './piano'
 import type { BankUpdate } from './samples'
@@ -30,6 +31,9 @@ export type Studio = {
   send: (event: Command) => void
   load: (samples: Uint8Array) => void
   time: () => number
+  startWhole: (request: WholeRequest) => Promise<Scans | null>
+  readWhole: (id: number, index: number) => Promise<Chunk | null>
+  cancelWhole: (id: number) => void
   preview: (data: Preview) => Promise<Float32Array>
   phrasing: (beatUs: number, line: Int32Array) => Promise<Int32Array | null>
   setPiano: (name: Piano) => Promise<boolean>

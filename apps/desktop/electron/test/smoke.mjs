@@ -10,6 +10,7 @@ import { pitch } from './pitch.mjs'
 import { layers } from './layers.mjs'
 import { syllables } from './syllables.mjs'
 import { drafts } from './draft.mjs'
+import { whole } from './whole.mjs'
 import { performanceTrial, passages } from './performance.mjs'
 import { stems } from './stems.mjs'
 import { trace } from './trace.mjs'
@@ -381,6 +382,8 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--whole')
+  await desktop((page, app) => whole(page, app, process.argv.slice(3)))
 else if (process.argv[2] === '--ensemble')
   await desktop((page, app) =>
     process.argv.length > 3

@@ -106,6 +106,11 @@ function History({ rows, clear }: { rows: Entry[]; clear: () => void }) {
               {' · ' + r.subjectName + ' · ' + r.mix}
               {r.focus && ' · ' + r.focus}
             </span>
+            {r.heardShare && (
+              <span>
+                整曲模式 · 已听 A {r.heardShare[0]}% / B {r.heardShare[1]}%
+              </span>
+            )}
             <strong>{r.winner === 'tie' ? '听不出区别' : r[r.winner]}</strong>
           </div>
         ))}

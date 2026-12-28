@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
+import { continuous } from './continuous.mjs'
 import { version } from '../version.mjs'
 import { file as timing, backing as silentTrack } from './timing.mjs'
 
@@ -194,6 +195,12 @@ async function verify(paths) {
           assert.ok(db >= -1.651 && db <= 1.551)
           assert.equal(event.duration, connected[j].duration)
         }
+        const last = song.solo.demo.at(-1)
+        continuous(
+          load,
+          combined,
+          frame(Math.max((bytes.length - 44) / 88200, last.start + last.seconds + 0.75)),
+        )
         console.log('乐句综合踏板数', combined.filter((e) => e.tail).length)
         results.push({
           ...measure(openAudio, combined, bytes.subarray(44), 'original'),

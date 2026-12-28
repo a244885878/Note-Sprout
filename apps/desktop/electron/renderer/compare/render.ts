@@ -1,3 +1,4 @@
+import type { WholeClip } from './whole'
 import type { Song } from '../../../src/library/catalog'
 import { originalFile } from '../../../src/collection/cache'
 import { readBacking } from '../../../src/band/recordingPcm'
@@ -20,7 +21,8 @@ export async function loadBacking(song: Song, signal: AbortSignal) {
   return samples
 }
 
-export type Clip = Awaited<ReturnType<typeof prepareClip>>
+export type ShortClip = Awaited<ReturnType<typeof prepareClip>>
+export type Clip = ShortClip | WholeClip
 async function webReference(
   song: Song,
   interval: ReturnType<typeof plan>,

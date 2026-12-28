@@ -25,6 +25,7 @@ export type Ballot = {
   pick: number
   ensemble: boolean
   marks: Marks
+  heardShare?: [number, number]
 }
 
 // 不持有曲谱、录音或文件路径。关闭对照窗口后，编号和结果一同释放。
@@ -37,13 +38,44 @@ export function numberSources() {
   }
 }
 
-export function hasPiano(pcm: Float32Array, from: number, to: number) {
+export function hasPiano(pcm: Float32Array | Uint8Array, from: number, to: number) {
+  if (pcm instanceof Uint8Array)
+    return pcm
+      .subarray(Math.max(0, Math.ceil(from * 100 - 1e-8)), Math.floor(to * 100 + 1e-8))
+      .some(Boolean)
   const first = Math.max(0, Math.ceil(rate * from)) * 2
   const end = Math.min(pcm.length, Math.floor(rate * to) * 2)
   for (let i = first; i < end; i++) if (Math.abs(pcm[i]!) > 0.00001) return true
   return false
 }
 
+// 只累计实际走过的有声区间，同一位置反复播放不重复计数。琴声独奏与合奏分开。
+export function listeningShare(a: Uint8Array, b: Uint8Array) {
+  const totals = [a, b].map((t) => t.reduce((n, x) => n + Number(!!x), 0))
+  const bins = Array.from({ length: 4 }, () => new Uint8Array(a.length))
+  const count = [0, 0, 0, 0]
+  const share = (i: number) => Math.floor((100 * count[i]!) / Math.max(1, totals[i % 2]!))
+  return {
+    reset() {
+      bins.forEach((b) => b.fill(0))
+      count.fill(0)
+    },
+    add(index: number, from: number, to: number) {
+      const data = index % 2 ? b : a
+      const seen = bins[index]!
+      const stop = Math.min(data.length, Math.floor(to * 100 + 1e-8))
+      for (let i = Math.max(0, Math.ceil(from * 100 - 1e-8)); i < stop; i++)
+        if (data[i] && !seen[i]) {
+          seen[i] = 1
+          count[index]!++
+        }
+    },
+    read(band: boolean): [number, number] {
+      const i = band ? 2 : 0
+      return [share(i), share(i + 1)]
+    },
+  }
+}
 export function validMarks({ a, b }: Marks) {
   if (a === undefined && b === undefined) return true
   return [a, b].every((n) => n !== undefined && n >= 0 && n <= 10)
@@ -64,7 +96,7 @@ type Passage = {
 }
 
 export function result(
-  { pick, reversed, ensemble, marks }: Ballot,
+  { pick, reversed, ensemble, marks, heardShare }: Ballot,
   { piano, start, duration, values }: Passage,
   { song, key, layer, bank }: Material,
 ) {
@@ -73,6 +105,7 @@ export function result(
   const winner: 'tie' | 'reference' | 'candidate' =
     pick === 2 ? 'tie' : pick === Number(reversed) ? 'reference' : 'candidate'
   return {
+    ...(heardShare ? { heardShare } : {}),
     subject: piano,
     subjectName: experiments[piano],
     mix: ensemble ? '合奏' : '独奏',
@@ -99,7 +132,12 @@ export type Result = ReturnType<typeof result>
 export function summarize(records: Result[]) {
   const groups = new Map<string, Result[]>()
   for (const row of records) {
-    const id = [row.subject, row.mix, row.song === undefined ? 'key' : 'song', row.bank].join('/')
+    const id = [
+      row.subject,
+      row.mix,
+      row.heardShare ? 'whole' : row.song === undefined ? 'key' : 'song',
+      row.bank,
+    ].join('/')
     const entries = groups.get(id) ?? []
     entries.push(row)
     groups.set(id, entries)
@@ -120,7 +158,7 @@ export function summarize(records: Result[]) {
       bank,
       reference,
       candidate,
-      kind: song === undefined ? '试键' : '曲谱',
+      kind: rows[0]!.heardShare ? '整曲模式' : song === undefined ? '试键' : '曲谱',
       songs: new Set(rows.flatMap((r) => (r.song === undefined ? [] : [r.song]))).size,
       votes: rows.length,
       referenceWins: rows.filter((r) => r.winner === 'reference').length,

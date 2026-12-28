@@ -1,7 +1,7 @@
-import type { Clip } from './render'
+import type { ShortClip } from './render'
 import { rate } from './levels'
 
-function buffer(pcm: Float32Array) {
+export function buffer(pcm: Float32Array) {
   const out = new AudioBuffer({ length: pcm.length / 2, sampleRate: rate, numberOfChannels: 2 })
   for (let c = 0; c < 2; c++) {
     const samples = out.getChannelData(c)
@@ -11,7 +11,7 @@ function buffer(pcm: Float32Array) {
 }
 
 // A、B 与伴奏从同一采样帧起播。切换时只交叉淡化琴声，伴奏和游标保持原位。
-type Tracks = Pick<Clip, 'reference' | 'candidate' | 'band'> & {
+type Tracks = Pick<ShortClip, 'reference' | 'candidate' | 'band'> & {
   voice?: Float32Array
   other?: Float32Array
 }
