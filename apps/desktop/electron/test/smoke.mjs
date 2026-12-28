@@ -21,6 +21,7 @@ import { mixing } from './mixing.mjs'
 import { calibrationUI } from './calibrationUI.mjs'
 import { startup } from './startup.mjs'
 import { endurance } from './endurance.mjs'
+import { toolbar } from './toolbar.mjs'
 import { guitar } from './guitar.mjs'
 import { singing } from './singing.mjs'
 import { whole } from './whole.mjs'
@@ -405,6 +406,7 @@ else if (process.argv[2] === '--mixing') await desktop(mixing)
 else if (process.argv[2] === '--calibration') await desktop(calibrationUI)
 else if (process.argv[2] === '--startup') await startup()
 else if (process.argv[2] === '--endurance') await desktop(endurance)
+else if (process.argv[2] === '--toolbar') await desktop(toolbar)
 else if (process.argv[2] === '--guitar') await desktop(guitar)
 else if (process.argv[2] === '--singing-live')
   await desktop((page, app) => singingLive(page, app, process.argv.slice(3)))

@@ -45,7 +45,7 @@ async function source(p: Piano, settings: Snapshot): Promise<Source> {
 }
 
 function Time({ start }: { start: number }) {
-  const [value, set] = useState(0)
+  const [value, set] = useState(() => Math.max(0, performance.now() - start) / 1000)
   useEffect(() => {
     const tick = () => set(Math.max(0, performance.now() - start) / 1000)
     tick()

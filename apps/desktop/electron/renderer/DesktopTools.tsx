@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, Tooltip } from 'antd'
 import { SlidersOutlined } from '@ant-design/icons'
 import { useTake } from './takes/Control'
@@ -31,6 +32,15 @@ function GuitarMark() {
     </svg>
   )
 }
+// 沉浸时页头折叠。停止录音跟随仍在显示的曲名、进度，给演奏控制留出独立位置。
+function RecordingProgress({ children }: { children: ReactNode }) {
+  const [target, attach] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    attach(document.querySelector<HTMLElement>('main.workspace .reading .tracker'))
+  }, [])
+  return target ? createPortal(<div className="desktop-recording">{children}</div>, target) : null
+}
+
 export default function DesktopTools({
   piano,
   hidden,
@@ -58,27 +68,26 @@ export default function DesktopTools({
   }
   return (
     <>
-      <Header
-        hiddenForPlaying={hidden}
-        pressedKeys={
-          piano.session.mode === 'demo'
-            ? []
-            : piano.mapping
-                .filter(({ midi }) => piano.active.includes(midi))
-                .map(({ label }) => label)
-        }
-        volume={piano.volume}
-        updateVolume={piano.updateVolume}
-        openLibrary={() => {
-          if (take.active) void take.stop().then(openLibrary)
-          else openLibrary()
-        }}
-      />
-      {take.dialog}
-      <div className="desktop-tools">
-        {take.button}
+      <div className="desktop-bar">
+        <Header
+          hiddenForPlaying={hidden}
+          pressedKeys={
+            piano.session.mode === 'demo'
+              ? []
+              : piano.mapping
+                  .filter(({ midi }) => piano.active.includes(midi))
+                  .map(({ label }) => label)
+          }
+          volume={piano.volume}
+          updateVolume={piano.updateVolume}
+          openLibrary={() => {
+            if (take.active) void take.stop().then(openLibrary)
+            else openLibrary()
+          }}
+        />
         {!hidden && (
-          <>
+          <div className="desktop-tools" role="group" aria-label="演奏工具">
+            {take.button}
             <Tooltip title="木吉他 · 扫弦与指弹">
               <Button
                 aria-label="木吉他"
@@ -109,9 +118,11 @@ export default function DesktopTools({
                 </Button>
               </Tooltip>
             )}
-          </>
+          </div>
         )}
       </div>
+      {take.dialog}
+      {hidden && take.button && <RecordingProgress>{take.button}</RecordingProgress>}
       {guitar && (
         <Suspense fallback={null}>
           <Guitar
