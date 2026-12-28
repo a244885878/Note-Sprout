@@ -84,6 +84,32 @@ function band(
   }
 }
 
+// 实时演奏和对照渲染共用采样分区、力度与平衡补偿。
+export function selectSample(
+  tone: Tone,
+  midi: number,
+  velocity: number,
+  curve?: Expression,
+  preset?: string,
+  grand = false,
+) {
+  const sample =
+    !preset &&
+    tone === 'piano' &&
+    (grand || curve?.backingDb !== undefined) &&
+    midi >= 39 &&
+    midi <= 83
+      ? velocity < 57
+        ? 'gentle'
+        : velocity < 78
+          ? 'normal'
+          : 'firm'
+      : (preset ?? tone)
+  const accent = tone === 'piano' ? (curve?.pianoAccentDb ?? 0) + (curve?.pianoBalanceDb ?? 0) : 0
+  const scaled = velocity * (preset ? 1 : timbres[tone].gain / 1.35) * 10 ** (accent / 26)
+  return { tone: sample, velocity: Math.min(127, scaled) }
+}
+
 export function createNative(api: Studio, tone: Tone): NativeEngine {
   let seq = 0,
     level = 0.65
@@ -129,29 +155,13 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
   ): Release {
     let id = 0
     const submit = () => {
-      const sample =
-        !preset &&
-        tone === 'piano' &&
-        (grand || curve?.backingDb !== undefined) &&
-        midi >= 39 &&
-        midi <= 83
-          ? velocity < 57
-            ? 'gentle'
-            : velocity < 78
-              ? 'normal'
-              : 'firm'
-          : (preset ?? tone)
-      const accent =
-        tone === 'piano' ? (curve?.pianoAccentDb ?? 0) + (curve?.pianoBalanceDb ?? 0) : 0
-      const scaled = velocity * (preset ? 1 : timbres[tone].gain / 1.35) * 10 ** (accent / 26)
       const note: Strike = {
         id: ++seq,
-        tone: sample,
+        ...selectSample(tone, midi, velocity, curve, preset, grand),
         midi,
         at,
         duration: Math.max(0.001, duration),
         offset,
-        velocity: Math.min(127, scaled),
         manual,
       }
       id = note.id

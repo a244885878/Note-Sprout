@@ -13,6 +13,7 @@ import { useCollection, canRemove, hasWords, type Entry } from './context'
 import SongRow from './SongRow'
 import ImportForm from './ImportForm'
 import './library.css'
+import CompareButton from '../../electron/renderer/compare/CompareButton'
 
 export type View = 'list' | 'add'
 interface Props {
@@ -169,9 +170,11 @@ export default function LibraryDialog({ initial, current, choose, close }: Props
       {!adding && (
         <div className="collection-foot">
           <DatabaseOutlined aria-hidden="true" />
-          {import.meta.env.MODE === 'desktop'
-            ? '导入的曲目仅保存在这台电脑的音芽曲库，请保留原文件。'
-            : '导入的曲目仅保存在当前浏览器，请保留原文件。'}
+          {import.meta.env.MODE === 'desktop' ? (
+            <CompareButton current={current} stop={() => setListeningId(undefined)} />
+          ) : (
+            '导入的曲目仅保存在当前浏览器，请保留原文件。'
+          )}
         </div>
       )}
       {editing && (

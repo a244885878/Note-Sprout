@@ -1,3 +1,5 @@
+import type { Preview } from './previewRequest'
+
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 export type Strike = {
   id: number
@@ -23,5 +25,7 @@ export type Studio = {
   send: (event: Command) => void
   load: (samples: Uint8Array) => void
   time: () => number
+  preview: (data: Preview) => Promise<Float32Array>
+  cancelPreview: () => void
   onInterrupt: (callback: (failed: boolean) => void) => () => void
 }

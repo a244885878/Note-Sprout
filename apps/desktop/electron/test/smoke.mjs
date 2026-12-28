@@ -1,8 +1,6 @@
-import { _electron as electron, chromium } from 'playwright-core'
-import { executable } from '../package.mjs'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { desktop } from './hidden.mjs'
+import { compare } from './compare.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { preview } from 'vite'
@@ -216,6 +214,7 @@ async function check(page, app) {
   await click('结束演奏')
   await silent()
   console.log('通过：和弦、示范、暂停、继续、变速、等待练习、正式演奏')
+  await compare(page, app)
   await click('我的曲库')
   await page.getByRole('textbox', { name: '在曲库中搜索' }).fill('窗台')
   await button('选择曲目 窗台上的芽').waitFor()
@@ -273,6 +272,7 @@ async function check(page, app) {
     })
   await silent()
   if (app) {
+    await compare(page, app, true)
     await click('跟谱练习')
     await target(60)
     const initial = await stats()
@@ -388,29 +388,6 @@ async function check(page, app) {
     assert.equal(final.muted, 1)
   }
 }
-async function desktop() {
-  const profile = mkdtempSync(join(tmpdir(), 'notesprout-check-'))
-  let app
-  try {
-    app = await electron.launch({
-      executablePath: executable,
-      args: ['--background', '--mute-audio', '--no-error-dialogs', '--user-data-dir=' + profile],
-      timeout: 15000,
-    })
-    const page = await app.firstWindow({ timeout: 15000 })
-    const state = () =>
-      app.evaluate(({ BrowserWindow }) => {
-        const win = BrowserWindow.getAllWindows()[0]
-        return [win.isVisible(), win.isFocused(), win.webContents.isAudioMuted()]
-      })
-    assert.deepEqual(await state(), [false, false, true])
-    await check(page, app)
-    assert.deepEqual(await state(), [false, false, true])
-  } finally {
-    await app?.close()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 4 })
-  }
-}
 async function web() {
   const server = await preview({
     root: fileURLToPath(new URL('../../', import.meta.url)),
@@ -428,4 +405,4 @@ async function web() {
   }
 }
 if (process.argv.includes('--web')) await web()
-else await desktop()
+else await desktop(process.argv.includes('--compare') ? compare : check)

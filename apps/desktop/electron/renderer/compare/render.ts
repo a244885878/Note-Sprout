@@ -1,0 +1,125 @@
+import type { Song } from '../../../src/library/catalog'
+import { originalFile } from '../../../src/collection/cache'
+import { readBacking } from '../../../src/band/recordingPcm'
+import { prepareGrand, usesGrand } from '../../../src/piano/grand'
+import { createPlayer } from '../../../src/piano/sound'
+import type { PreviewNote } from '../../host/previewRequest'
+import { selectSample, studio } from '../audio'
+import { accompaniment, ClipError, match, rate } from './levels'
+
+const clipSeconds = 12
+
+export function scoreRange({ solo }: Song) {
+  const last = solo.demo?.at(-1)
+  const end = Math.ceil((last ? last.start + last.seconds : solo.totalSlots * solo.eighth) + 0.75)
+  const first = solo.demo?.[0]?.start ?? (solo.notes.find((n) => !n.rest)?.start ?? 0) * solo.eighth
+  const duration = Math.min(end, clipSeconds)
+  const limit = end - duration
+  return { initial: Math.max(0, Math.min(limit, Math.floor(first - 0.3))), duration, limit }
+}
+
+export async function loadBacking(song: Song, signal: AbortSignal) {
+  if (!song.backing || !song.localId) return
+  const wav = await originalFile('backing:' + song.localId)
+  signal.throwIfAborted()
+  const samples = wav && (await readBacking(wav))
+  if (!samples) throw new ClipError('这首曲子的伴奏无法用于对照，请重新导入音芽伴奏 WAV。')
+  return samples
+}
+
+export function plan(song: Song, start: number, duration = scoreRange(song).duration) {
+  const { demo, notes, eighth, pianoPedal } = song.solo
+  const from = Math.max(0, start - 2)
+  const until = start + duration
+  const events: PreviewNote[] = []
+  const indexes: number[] = []
+  for (const [i, note] of (demo ?? notes).entries()) {
+    const timed = 'midi' in note
+    if (!timed && note.rest) continue
+    const at = timed ? note.start : note.start * eighth
+    if (at >= until) break
+    const offset = Math.max(0, from - at)
+    const held = note.seconds - offset
+    if (held <= 0.01) continue
+    const midi = timed ? note.midi : note.key.midi
+    const velocity = timed ? note.velocity : (note.velocity * held) / note.seconds
+    events.push({
+      ...selectSample('piano', midi, velocity, timed ? note.expression : undefined),
+      midi,
+      at: Math.max(0, at - from),
+      offset,
+      duration: held + (timed ? 0 : (pianoPedal?.[i] ?? 0)),
+    })
+    indexes.push(i)
+  }
+  const frames = Math.round((until - from) * rate)
+  const skip = Math.round((start - from) * rate)
+  if (!events.some((n) => n.at + n.duration > start - from))
+    throw new ClipError('这段没有主奏，请换一个起点。')
+  return { frames, skip, events, indexes }
+}
+
+export type Clip = Awaited<ReturnType<typeof prepareClip>>
+
+// 同一遍逐音计划同时驱动封版网页播放器与桌面离线进程。预滚后再剪到相同的帧。
+export async function prepareClip(song: Song, start: number, signal: AbortSignal) {
+  const api = studio()
+  if (!api) throw new ClipError('请在桌面客户端中试听。')
+  const { frames, skip, events, indexes } = plan(song, start)
+  const { demo, notes, pianoPedal, instrumental, picking } = song.solo
+  const samples = await loadBacking(song, signal)
+  if (usesGrand(demo) && !instrumental && !(await prepareGrand(signal)))
+    throw new ClipError('钢琴采样未就绪，请稍后重试。')
+  signal.throwIfAborted()
+  const context = new OfflineAudioContext(2, frames, rate)
+  const player = createPlayer('piano', context)
+  const surrounding = demo?.slice(Math.max(0, indexes[0]! - 3), indexes.at(-1)! + 4)
+  player.beginTake(surrounding, instrumental ? undefined : samples)
+  player.volume.value = 0.65
+  player.setRecording(!!samples, 0.65, !!samples)
+  for (const [idx, note] of events.entries()) {
+    const i = indexes[idx]!
+    if (demo) player.playDemo(demo, i, note.at, note.offset, 1, instrumental, !!picking)
+    else {
+      const held = notes[i]!.seconds - note.offset
+      const pedal = pianoPedal?.[i] ?? 0
+      player.play(
+        note.midi,
+        note.at,
+        held + Math.max(0.9, pedal + 0.24),
+        note.velocity,
+        held,
+        pedal,
+      )
+    }
+  }
+  const cancel = () => api.cancelPreview()
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    const [web, native] = await Promise.all([
+      context.startRendering(),
+      api.preview({ frames, notes: events }),
+    ])
+    signal.throwIfAborted()
+    const reference = new Float32Array((frames - skip) * 2)
+    for (let ch = 0; ch < 2; ch++) {
+      const channel = web.getChannelData(ch)
+      for (let i = skip; i < frames; i++) reference[(i - skip) * 2 + ch] = channel[i]!
+    }
+    const candidate = native.subarray(skip * 2)
+    const band = samples && accompaniment(samples, start, frames - skip)
+    const values = match(reference, candidate, band)
+    return {
+      reference,
+      candidate,
+      band,
+      values,
+      events,
+      skip,
+      start,
+      duration: (frames - skip) / rate,
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}

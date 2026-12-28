@@ -56,7 +56,7 @@ napi_value number(napi_env env, double value) {
     return result;
 }
 
-enum Method { Init, Zone, Start, Send, Pcm, Status, Stop };
+enum Method { Init, Zone, Start, Send, Pcm, Status, Stop, Render };
 template <Method method> napi_value call(napi_env env, napi_callback_info info) {
     try {
         Args a(env, info);
@@ -101,6 +101,20 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
             const int frames = a.integer(1);
             return number(env, ns_pcm(engine, a.pcm(static_cast<size_t>(frames) * 4), frames));
         }
+        if (method == Render) {
+            // 离线任务在独立进程中执行，不允许与设备回调同时消费同一个引擎。
+            const int frames = a.integer(0);
+            if (running || frames < 1 || frames > 48000)
+                throw std::invalid_argument("无法离线渲染该音频块");
+            void *samples = nullptr;
+            napi_value buffer, pcm;
+            if (napi_create_arraybuffer(env, frames * 2 * sizeof(float), &samples, &buffer) !=
+                    napi_ok ||
+                napi_create_typedarray(env, napi_float32_array, frames * 2, buffer, 0, &pcm) != napi_ok)
+                throw std::runtime_error("无法创建离线音频块");
+            ns_render(engine, static_cast<float *>(samples), frames);
+            return pcm;
+        }
         const auto s = ns_read(engine);
         napi_value out;
         napi_create_object(env, &out);
@@ -135,6 +149,7 @@ NAPI_MODULE_INIT() {
     expose("start", call<Start>);
     expose("send", call<Send>);
     expose("pcm", call<Pcm>);
+    expose("render", call<Render>);
     expose("status", call<Status>);
     expose("close", call<Stop>);
     napi_add_env_cleanup_hook(env, close, nullptr);

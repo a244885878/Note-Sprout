@@ -3,6 +3,7 @@ import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
 import { configureDesktop } from './menu'
+import { cancelPreview, requestPreview } from './preview'
 
 const port = process.argv.find((arg) => /^--studio-port=\d{1,5}$/.test(arg))?.split('=')[1]
 const dev = !!port && !app.isPackaged
@@ -37,7 +38,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
-function trusted(event: Electron.IpcMainEvent) {
+function trusted(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
   return (
     !!win &&
     event.sender === win.webContents &&
@@ -56,6 +57,13 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('studio:preview', (e, request) => {
+    if (!trusted(e)) throw new Error('无效的试听页面')
+    return requestPreview(request)
+  })
+  ipcMain.on('studio:cancel-preview', (e) => {
+    if (trusted(e)) cancelPreview()
+  })
   ipcMain.on('studio:time', (e) => {
     e.returnValue = trusted(e) && audio ? audio.poll().seconds : 0
   })
@@ -85,7 +93,7 @@ function listen() {
 function createWindow() {
   if (!webAudio) {
     try {
-      audio = openAudio(background)
+      audio = openAudio(background ? 'muted' : 'live')
     } catch (e) {
       console.error('原生音频不可用，改用网页音频。', e)
     }
@@ -139,13 +147,18 @@ function createWindow() {
   })
   window.webContents.on('will-redirect', (e) => e.preventDefault())
   window.webContents.on('will-attach-webview', (e) => e.preventDefault())
-  window.webContents.on('render-process-gone', () => audio?.command({ type: 'silence' }))
-  window.webContents.on('did-start-navigation', () => audio?.command({ type: 'silence' }))
+  function reset() {
+    cancelPreview()
+    audio?.command({ type: 'silence' })
+  }
+  window.webContents.on('render-process-gone', reset)
+  window.webContents.on('did-start-navigation', reset)
   window.on('blur', () => interrupt())
   window.on('hide', () => interrupt())
   window.on('minimize', () => interrupt())
   if (!background) window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
+    cancelPreview()
     clearInterval(timer)
     win = undefined
     audio?.close()

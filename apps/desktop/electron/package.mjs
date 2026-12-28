@@ -1,3 +1,4 @@
+import { buildNumber, version as desktopVersion } from './version.mjs'
 import { Resvg } from '@resvg/resvg-js'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -62,7 +63,7 @@ function macBundle(target, app) {
     CFBundleExecutable: '音芽',
     CFBundleIdentifier: 'io.github.a244885878.notesprout.desktop',
     CFBundleIconFile: 'sprout.icns',
-    CFBundleVersion: '2.0.0',
+    CFBundleVersion: '2.0.' + buildNumber,
     CFBundleShortVersionString: '2.0.0',
     LSApplicationCategoryType: 'public.app-category.music',
   }
@@ -93,14 +94,14 @@ async function windowsBundle(target, app) {
     Resource.IconGroupEntry.replaceIconsForResource(res.entries, id, lang, icons)
   }
   for (const version of Resource.VersionInfo.fromEntries(res.entries)) {
-    version.setFileVersion(2, 0, 0, 1, 1033)
+    version.setFileVersion(2, 0, 0, buildNumber, 1033)
     version.setStringValues(
       { lang: 1033, codepage: 1200 },
       {
         FileDescription: '音芽 NoteSprout',
         ProductName: '音芽',
         OriginalFilename: '音芽.exe',
-        ProductVersion: '2.0.0-alpha.1',
+        ProductVersion: desktopVersion,
       },
     )
     version.outputToResourceEntries(res.entries)

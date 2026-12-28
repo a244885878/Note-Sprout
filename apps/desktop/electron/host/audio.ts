@@ -21,21 +21,23 @@ type Addon = {
   status(): Status
   send(...args: number[]): number
   pcm(samples: Uint8Array, frames: number): number
+  render(frames: number): Float32Array
 }
 
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
 
-export function openAudio(muted = false) {
+export function openAudio(mode: 'live' | 'muted' | 'offline') {
   const addon = createRequire(__filename)('./audio.node') as Addon
   if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
   const zones = new Map<string, { key: number; index: number }[]>()
-  for (const bank of ['FluidR3', 'Grand', 'Folk']) {
+  for (const bank of mode === 'offline' ? ['FluidR3', 'Grand'] : ['FluidR3', 'Grand', 'Folk']) {
     const file = readFileSync(join(__dirname, bank + '.bin'))
     const offset = 6 + Number(file.subarray(0, 6))
     type Zone = [number, number, number, number, number, unknown, number?]
     const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>
     for (const [name, items] of Object.entries(rows)) {
+      if (mode === 'offline' && bank === 'FluidR3' && name !== 'piano') continue
       zones.set(
         name,
         items.map(([key, hz, start, frames, loop, , channels = 1]) => {
@@ -73,8 +75,8 @@ export function openAudio(muted = false) {
       { key: 69, index: addon.zone(new Uint8Array(data.buffer), data.length, 1, 0, 440) },
     ])
   }
-  const start = () => !!addon.start(Number(muted))
-  if (!start()) {
+  const start = () => !!addon.start(Number(mode === 'muted'))
+  if (mode !== 'offline' && !start()) {
     addon.close()
     throw new Error('无法打开本机音频输出')
   }
@@ -154,6 +156,7 @@ export function openAudio(muted = false) {
   }
   return {
     command,
+    render: (frames: number) => addon.render(frames),
     pcm(bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 360 * 22050 * 4)
         return false

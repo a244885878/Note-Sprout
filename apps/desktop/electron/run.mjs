@@ -1,3 +1,4 @@
+import { version as desktopVersion } from './version.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
@@ -73,7 +74,7 @@ async function compile(out) {
     JSON.stringify({
       name: 'notesprout-desktop',
       productName: '音芽',
-      version: '2.0.0-alpha.1',
+      version: desktopVersion,
       main: 'main.js',
       type: 'commonjs',
     }),
