@@ -41,6 +41,23 @@ export async function samples(dialog, button, select) {
   await dialog.getByText(/1 个音高 · 16 档力度/).waitFor()
   await ready.waitFor({ timeout: 12000 })
   await select('对照项目', '内置与实录')
+  await select('对照项目', '同键轮换', false)
+  await dialog.getByText(/没有同档多次实录/).waitFor()
+  assert.equal(await ready.count(), 0)
+  await input.setInputFiles([
+    { ...signal(1), name: 'A4v5r1.wav' },
+    { ...signal(1), name: 'A4v5r2.wav' },
+  ])
+  await dialog.getByText(/两版录音没有差异/).waitFor()
+  await input.setInputFiles(
+    [1, 3, 7, 9].map((layer, i) => ({
+      ...signal(layer),
+      name: 'A4v' + (i < 2 ? 5 : 12) + 'r' + (1 + (i % 2)) + '.wav',
+    })),
+  )
+  await ready.waitFor({ timeout: 12000 })
+  await select('连击力度', '第 12 档 · 2 次')
+  assert.equal(await dialog.locator('.comparison-strip rect').count(), 8)
   await button('清除采样').click()
   await button('选择钢琴单音').waitFor()
   assert.equal(await ready.count(), 0)
@@ -48,7 +65,8 @@ export async function samples(dialog, button, select) {
   console.log('通过：2 档与 16 档试键、重复、损坏后保留、替换与清除采样')
 }
 
-export async function trial(page, app, files) {
+export async function trial(page, app, files, rotate = false) {
+  const experiment = rotate ? '同键轮换' : '多力度实录'
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const click = (name) => button(name).click()
   const stats = () =>
@@ -66,13 +84,16 @@ export async function trial(page, app, files) {
   await dialog.getByRole('combobox', { name: '对照项目' }).click()
   await page
     .locator('.ant-select-item-option-content')
-    .filter({ hasText: '多力度实录' })
+    .filter({ hasText: experiment })
     .first()
     .click()
   // 默认使用测试信号。明确提供单音路径时用本机的 C4 音域验收。
   const wave = files.length
     ? files
-    : [signal(3), signal(13)].map((file) => ({ ...file, name: file.name.replace('A4', 'C4') }))
+    : [signal(3), signal(13)].map((file, i) => ({
+        ...file,
+        name: rotate ? 'C4v8r' + (i + 1) + '.wav' : file.name.replace('A4', 'C4'),
+      }))
   await dialog.locator('input[type=file]').setInputFiles(wave)
   await button('播放对照').waitFor({ timeout: 30000 })
   await click('播放对照')
@@ -80,7 +101,7 @@ export async function trial(page, app, files) {
   await page.getByText('版本 B', { exact: true }).click()
   await click('听不出区别')
   const start = performance.now()
-  await click('在演奏室试用多力度实录')
+  await click('在演奏室试用' + experiment)
   await button('恢复原声').waitFor({ timeout: 15000 })
   const loaded = await stats()
   assert.ok(loaded.sampleBytes > 0)

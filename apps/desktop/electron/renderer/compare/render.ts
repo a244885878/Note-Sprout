@@ -6,6 +6,7 @@ import { createPlayer } from '../../../src/piano/sound'
 import type { PreviewNote } from '../../host/previewRequest'
 import type { Piano } from '../../host/piano'
 import { selectSample, studio } from '../audio'
+import { withSamples, type Subject } from './subjects'
 import { layered, type Bank } from '../samples/bank'
 import { accompaniment, ClipError, match, rate } from './levels'
 
@@ -64,20 +65,6 @@ export function plan(song: Song, start: number, duration = scoreRange(song).dura
 }
 
 export type Clip = Awaited<ReturnType<typeof prepareClip>>
-export type Subject = Piano | 'layers' | 'recorded'
-export function withSamples(piano: Subject): piano is 'layers' | 'recorded' {
-  return piano === 'layers' || piano === 'recorded'
-}
-
-export const experiments = {
-  original: '网页与原生',
-  tune: '长音音准',
-  decay: '尾音衰减',
-  sustain: '音准与衰减',
-  layers: '多力度实录',
-  recorded: '内置与实录',
-} satisfies Record<Subject, string>
-
 export function heldKey(midi: number): ReturnType<typeof plan> {
   const events = [
     {
@@ -91,13 +78,13 @@ export function heldKey(midi: number): ReturnType<typeof plan> {
   return { frames: 6 * rate, skip: 0, events, indexes: [], touches: [70] }
 }
 
-export function velocityKeys(midi: number): ReturnType<typeof plan> {
-  const touches = [25, 45, 65, 85, 105, 122]
+export function velocityKeys(midi: number, repeat?: number): ReturnType<typeof plan> {
+  const touches = repeat === undefined ? [25, 45, 65, 85, 105, 122] : Array<number>(8).fill(repeat)
   const events = touches.map((velocity, i) => ({
     ...selectSample('piano', midi, velocity, undefined, undefined, true),
     midi,
-    at: 0.25 + i * 0.9,
-    duration: 0.7,
+    at: 0.25 + i * (repeat === undefined ? 0.9 : 0.68),
+    duration: repeat === undefined ? 0.7 : 0.48,
     offset: 0,
   }))
   return { frames: 6 * rate, skip: 0, events, indexes: [], touches }
@@ -154,13 +141,14 @@ export async function prepareClip(
   piano: Subject = 'original',
   key?: number,
   bank?: Bank,
+  repeat?: number,
 ) {
   const api = studio()
   if (!api) throw new ClipError('请在桌面客户端中试听。')
   const testKey = piano !== 'original' && key !== undefined
   const interval = testKey
     ? withSamples(piano)
-      ? velocityKeys(key)
+      ? velocityKeys(key, piano === 'rotate' ? repeat : undefined)
       : heldKey(key)
     : plan(song, start)
   const { frames, skip, events, touches } = interval
@@ -169,7 +157,10 @@ export async function prepareClip(
   const cancel = () => api.cancelPreview()
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const local = bank && withSamples(piano) ? layered(bank, events, touches) : undefined
+    const local =
+      bank && withSamples(piano)
+        ? layered(bank, events, touches, false, piano === 'rotate')
+        : undefined
     if (!local && withSamples(piano)) throw new ClipError('请先选择钢琴单音。')
     const native = async (version: Piano, selection?: ReturnType<typeof layered>) => {
       signal.throwIfAborted()
@@ -186,17 +177,21 @@ export async function prepareClip(
         ? await webReference(song, interval, samples, signal)
         : await native(
             'original',
-            piano === 'layers' && bank ? layered(bank, events, touches, true) : undefined,
+            (piano === 'layers' || piano === 'rotate') && bank
+              ? layered(bank, events, touches, piano === 'layers')
+              : undefined,
           )
     const candidate = await native(withSamples(piano) ? 'original' : piano, local)
     signal.throwIfAborted()
     if (piano !== 'original' && !candidate.some((n, i) => Math.abs(n - reference[i]!) > 1e-7))
       throw new ClipError(
-        withSamples(piano)
-          ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
-          : testKey
-            ? '这个琴键没有可对照的差异，请换个音高。'
-            : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
+        piano === 'rotate'
+          ? '两版录音没有差异，请核对同一档的录音或更换片段。'
+          : withSamples(piano)
+            ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
+            : testKey
+              ? '这个琴键没有可对照的差异，请换个音高。'
+              : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
       )
     const band = samples && accompaniment(samples, start, frames - skip)
     const values = match(reference, candidate, band)
@@ -208,7 +203,11 @@ export async function prepareClip(
       events,
       skip,
       piano,
-      coverage: local && { covered: local.covered, total: events.length },
+      coverage: local && {
+        covered: local.covered,
+        total: events.length,
+        alternated: local.alternated,
+      },
       start: testKey ? 0 : start,
       duration: (frames - skip) / rate,
     }

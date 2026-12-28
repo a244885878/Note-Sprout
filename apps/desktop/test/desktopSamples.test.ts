@@ -150,3 +150,54 @@ it('实时试听整批生效，坏批次和过期请求不能覆盖正在使用�
   expect(live.lookup(61, 100, 0)).toBeUndefined()
   expect(swaps).toBe(2)
 })
+
+describe('同键轮换', () => {
+  const take = (number: number, layer = 8) => ({ ...sample(layer), take: number })
+  it('同一档以编号排序，第一份未写序号时按 r1 处理', () => {
+    expect(identify('C4v8r7.wav')).toEqual({ key: 60, layer: 8, take: 7 })
+    for (const part of ['r0', 'r9', 'r11', 'rr1'])
+      expect(() => identify('A4v8' + part + '.flac')).toThrow()
+    expect(() => group([sample(8), take(1)])).toThrow(/重复/)
+    const bank = group([take(7), take(3), take(1), take(2, 15)])
+    const turns = new Map()
+    const hits = () => pick(bank, 60, 50, turns)?.take
+    expect(hits()).toBe(1)
+    expect(pick(bank, 61, 50, turns)?.take).toBe(1)
+    expect(pick(bank, 60, 120, turns)?.take).toBe(2)
+    expect([hits(), hits(), hits(), hits()]).toEqual([3, 7, 1, 3])
+    expect(pick(bank, 61, 50, turns)?.take).toBe(3)
+    expect(pick(bank, 60, 50)?.take).toBe(1)
+    expect(pick(bank, 60, 50)?.take).toBe(1)
+  })
+  it('只轮换同一层的实录，对照保留首次录音和原始力度', () => {
+    const bank = group([take(2), take(1), take(3)])
+    const { events, touches, frames } = velocityKeys(60, 64)
+    const normal = layered(bank, events, touches)
+    const rr = layered(bank, events, touches, false, true)
+    expect(normal.recordings).toHaveLength(1)
+    expect(rr.recordings).toHaveLength(3)
+    expect(rr.alternated).toBe(5)
+    expect(rr.notes.map((n) => n.recording)).toEqual([0, 1, 2, 0, 1, 2, 0, 1])
+    expect(isPreview({ frames, ...rr })).toBe(true)
+    expect(rr.notes).toMatchObject(events)
+    expect(new Set(rr.notes.map((n) => n.velocity)).size).toBe(1)
+    expect(() => layered(bank, events.slice(0, 1), touches, false, true)).toThrow(/重复触键/)
+  })
+  it('实时试用在重置时从第一份开始，拒绝非法轮次和虚假的同档试用', () => {
+    let zone = 0
+    const live = liveSamples({ stage: () => ++zone, swap: () => 1, discard: () => {} }, () => true)
+    const start = () => live.update({ type: 'begin', token: 1 })
+    const add = (n: number, l?: number) =>
+      live.update({ type: 'sample', token: 1, value: take(n, l) })
+    const apply = () => live.update({ type: 'apply', token: 1, rotate: true })
+    expect(start() && add(2) && add(1) && apply()).toBe(true)
+    expect([live.lookup(60, 50, 0), live.lookup(60, 50, 0), live.lookup(60, 50, 0)]).toEqual([
+      2, 1, 2,
+    ])
+    live.reset()
+    expect(live.lookup(60, 50, 0)).toBe(2)
+    expect(start() && add(1) && add(9)).toBe(false)
+    expect(start() && add(1, 1) && add(1, 2) && apply()).toBe(false)
+    expect(live.lookup(60, 50, 0)).toBe(1)
+  })
+})

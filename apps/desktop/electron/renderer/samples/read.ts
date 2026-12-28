@@ -19,7 +19,7 @@ export async function readSamples(
   const decoder = new OfflineAudioContext(2, 1, 24000)
   const samples: Sample[] = []
   let bytes = 0
-  for (const { file, key, layer } of inputs) {
+  for (const { file, key, layer, take } of inputs) {
     signal.throwIfAborted()
     const raw = await file.arrayBuffer()
     signal.throwIfAborted()
@@ -36,7 +36,7 @@ export async function readSamples(
     bytes += pcm.byteLength
     if (bytes > 128 * 1024 * 1024)
       throw new ClipError('解码后的采样超过 128 MB，请减少音高或力度档数。')
-    samples.push({ key, layer, channels, pcm })
+    samples.push({ key, layer, take, channels, pcm })
     progress(samples.length)
   }
   return group(samples)

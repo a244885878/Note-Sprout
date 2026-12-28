@@ -169,7 +169,11 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
       case 'stopBacking':
         return send(6)
       case 'silence':
+        live.reset()
         return send(7)
+      case 'beginTake':
+        live.reset()
+        return true
       default:
         return false
     }

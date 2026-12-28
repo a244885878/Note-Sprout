@@ -1,9 +1,12 @@
 import { maxDistance, validRecording, type Recording } from './previewRequest'
 import { isPiano, profile } from './piano'
 
-export type SampleEntry = Recording & { layer: number }
+export type Slot = { key: number; layer: number; take?: number }
+export type SampleEntry = Recording & Slot
+export type Layout<T> = Map<number, T[][]>
 export type BankUpdate =
-  | { type: 'begin' | 'cancel' | 'apply'; token: number }
+  | { type: 'begin' | 'cancel'; token: number }
+  | { type: 'apply'; token: number; rotate?: boolean }
   | { type: 'sample'; token: number; value: SampleEntry }
 
 type NativeBank = {
@@ -12,15 +15,39 @@ type NativeBank = {
   swap(profile: number): number
 }
 
-type Loaded = { key: number; layer: number; index: number; frames: number }
+type Loaded = Slot & { index: number; frames: number }
+
+export function insert<T extends Slot>(bank: Layout<T>, item: T) {
+  const row = bank.get(item.key) ?? []
+  const takes = row.find((group) => group[0]!.layer === item.layer) ?? []
+  if (takes.some((sample) => (sample.take ?? 1) === (item.take ?? 1))) return false
+  if (!takes.length) row.push(takes)
+  takes.push(item)
+  takes.sort((a, b) => (a.take ?? 1) - (b.take ?? 1))
+  row.sort((a, b) => a[0]!.layer - b[0]!.layer)
+  bank.set(item.key, row)
+  return true
+}
 
 // 各音高只使用实际拥有的档位。按轻到重排列，不要求档号连续。
 // 试听和实时演奏共用这条规则，音域之外沿用内置钢琴。
-export function pick<T>(bank: Map<number, T[]>, midi: number, touch: number) {
+export function pick<T extends Slot>(
+  bank: Layout<T>,
+  midi: number,
+  touch: number,
+  turns?: Map<number, number>,
+) {
   for (let gap = 0; gap <= maxDistance; gap++) {
     const row = bank.get(midi - gap) ?? bank.get(midi + gap)
-    if (row)
-      return row[Math.min(row.length - 1, Math.floor((Math.max(0, touch) / 128) * row.length))]
+    if (!row) continue
+    const takes =
+      row[Math.min(row.length - 1, Math.floor((Math.max(0, touch) / 128) * row.length))]!
+    if (!turns || takes.length === 1) return takes[0]
+    // 相邻按键可能借用同一组录音，轮次仍按实际琴键和力度档独立计数。
+    const id = midi * 16 + takes[0]!.layer - 1
+    const next = turns.get(id) ?? 0
+    turns.set(id, (next + 1) % takes.length)
+    return takes[next]
   }
 }
 
@@ -29,8 +56,9 @@ export function available(offset: number, midi: number, key: number, frames: num
 }
 
 export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boolean) {
-  let installed: Map<number, Loaded[]> | undefined
-  let pending: Map<number, Loaded[]> | undefined
+  let installed: Layout<Loaded> | undefined
+  let pending: Layout<Loaded> | undefined
+  let turns: Map<number, number> | undefined
   let token = 0
   function discard() {
     addon.discard()
@@ -52,25 +80,24 @@ export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boo
       return true
     }
     if (event.type === 'apply') {
-      if (![...pending.values()].some((row) => row.length > 1) || !addon.swap(0)) return discard()
+      if (event.rotate !== undefined && typeof event.rotate !== 'boolean') return discard()
+      const ok = [...pending.values()].some((row) =>
+        event.rotate ? row.some((takes) => takes.length > 1) : row.length > 1,
+      )
+      if (!ok || !addon.swap(0)) return discard()
+      turns = event.rotate ? new Map() : undefined
       installed = pending
       pending = undefined
       token = 0
       return true
     }
     if (event.type !== 'sample' || !validRecording(event.value)) return discard()
-    const { key, pcm, channels, layer } = event.value
+    const { key, pcm, channels, layer, take = 1 } = event.value
     if (!Number.isInteger(layer) || layer < 1 || layer > 16) return discard()
-    const row = pending.get(key) ?? []
-    if (row.some((sample) => sample.layer === layer)) return discard()
+    if (!Number.isInteger(take) || take < 1 || take > 8) return discard()
     const frames = pcm.length / (channels * 2)
     const index = addon.stage(pcm, frames, channels, 440 * 2 ** ((key - 69) / 12))
-    if (index < 0) return discard()
-    row.push({ key, layer, index, frames })
-    pending.set(
-      key,
-      row.sort((a, b) => a.layer - b.layer),
-    )
+    if (index < 0 || !insert(pending, { key, layer, take, index, frames })) return discard()
     return true
   }
   return {
@@ -82,11 +109,15 @@ export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boo
       if (!installed) return setProfile(bits)
       if (!addon.swap(bits)) return false
       installed = undefined
+      turns = undefined
       return true
+    },
+    reset() {
+      turns?.clear()
     },
     lookup(midi: number, touch: number, offset: number) {
       if (!installed) return
-      const sample = pick(installed, midi, touch)
+      const sample = pick(installed, midi, touch, turns)
       if (sample && available(offset, midi, sample.key, sample.frames)) return sample.index
     },
   }

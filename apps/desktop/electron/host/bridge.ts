@@ -21,7 +21,7 @@ export type Command =
   | { type: 'pedal'; down: boolean }
   | { type: 'gain'; value: number }
   | { type: 'backing'; at: number; from: number; until: number }
-  | { type: 'stopBacking' | 'silence' }
+  | { type: 'stopBacking' | 'silence' | 'beginTake' }
 
 export type Studio = {
   native: boolean

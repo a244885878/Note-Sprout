@@ -11,11 +11,13 @@ export function ImportSamples({
   onChange,
   open,
   disabled,
+  rotate,
 }: {
   bank?: Bank
   onChange: (bank?: Bank) => void
   open: boolean
   disabled: boolean
+  rotate: boolean
 }) {
   const [state, setState] = useState<{ done: number; total: number }>()
   const [error, setError] = useState('')
@@ -80,8 +82,10 @@ export function ImportSamples({
       )}
       {!bank && !state && (
         <p>
-          选同一琴键由轻到重的多份录音，例如 C4v5.wav、C4v11.wav。支持 WAV 和 FLAC，档号从 1 到
-          16。只在本机使用。选择试用后，演奏室会保留采样，直至恢复原声或退出。
+          {rotate
+            ? '选同一琴键、同一力度的多次录音，例如 C4v5r1.wav、C4v5r2.wav。每档最多 8 次。'
+            : '选同一琴键由轻到重的多份录音，例如 C4v5.wav、C4v11.wav。档号从 1 到 16。'}
+          支持 WAV 和 FLAC。只在本机使用，试用时保留至恢复原声或退出。
         </p>
       )}
       {error && <Alert type="warning" showIcon title={error} />}

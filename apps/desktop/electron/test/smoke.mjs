@@ -406,6 +406,8 @@ async function web() {
   }
 }
 if (process.argv.includes('--web')) await web()
-else if (process.argv[2] === '--samples')
-  await desktop((page, app) => trial(page, app, process.argv.slice(3)))
+else if (['--samples', '--rotate'].includes(process.argv[2]))
+  await desktop((page, app) =>
+    trial(page, app, process.argv.slice(3), process.argv[2] === '--rotate'),
+  )
 else await desktop(process.argv.includes('--compare') ? compare : check)

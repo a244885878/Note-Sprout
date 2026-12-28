@@ -10,16 +10,16 @@ import {
 import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { studio } from '../audio'
-import type { Piano } from '../../host/piano'
+import { prepareClip, scoreRange, type Clip } from './render'
 import {
   experiments,
-  prepareClip,
-  scoreRange,
   withSamples,
-  type Clip,
+  descriptions,
+  versionsFor,
+  type Playing,
   type Subject,
-} from './render'
-import { defaultKey, keyName, type Bank } from '../samples/bank'
+} from './subjects'
+import { defaultKey, keyName, repeatOptions, trialKeys, type Bank } from '../samples/bank'
 import { ImportSamples } from '../samples/Import'
 import { install } from '../samples/trial'
 import { ClipError, rate } from './levels'
@@ -84,7 +84,6 @@ function Strip({ clip, cursor }: { clip: Clip; cursor: number }) {
   )
 }
 
-type Playing = Piano | 'layers'
 type Trial = { current: Playing; busy: boolean; changed: boolean; change: (name: Playing) => void }
 let session: Playing = 'original'
 
@@ -158,15 +157,8 @@ function Listening({
     setVote(undefined)
     setCursor(0)
   }
-  const versions =
-    clip.piano === 'layers'
-      ? ['固定一档', '多力度实录']
-      : clip.piano === 'recorded'
-        ? ['内置钢琴', '多力度实录']
-        : clip.piano === 'original'
-          ? ['网页版', '桌面原生']
-          : ['原生原声', experiments[clip.piano]]
-  const live = withSamples(clip.piano) ? 'layers' : clip.piano
+  const versions = versionsFor(clip.piano)
+  const live = clip.piano === 'recorded' ? 'layers' : clip.piano
   const labels = reversed ? [...versions].reverse() : versions
   return (
     <>
@@ -249,7 +241,7 @@ function Listening({
             <Flex gap={8} wrap>
               {live !== 'original' &&
                 studio()?.native &&
-                (trial.current !== live || (live === 'layers' && trial.changed)) && (
+                (trial.current !== live || (withSamples(live) && trial.changed)) && (
                   <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
                     在演奏室试用{experiments[live]}
                   </Button>
@@ -282,9 +274,14 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [piano, setPiano] = useState<Subject>('original')
   const [bank, setBank] = useState<Bank>()
   const local = withSamples(piano)
-  const ready = !local || !!bank
-  const testLabel = local ? '力度试键' : '长按试键'
+  const rotate = piano === 'rotate'
+  const keys = bank && local ? trialKeys(bank, rotate) : []
+  const ready = !local || keys.length > 0
+  const testLabel = rotate ? '同键连击' : local ? '力度试键' : '长按试键'
   const [key, setKey] = useState<number>()
+  const [touch, setTouch] = useState<number>()
+  const options = rotate && bank && key !== undefined ? repeatOptions(bank, key) : []
+  const repeat = options.find((item) => item.value === touch)?.value ?? options[0]?.value
   const [currentPiano, setCurrentPiano] = useState<Playing>(session)
   const installed = useRef<Bank | undefined>(undefined)
   const transfer = useRef<AbortController | undefined>(undefined)
@@ -304,12 +301,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setBusy(true)
     setFailed(false)
     try {
-      const ok =
-        name === 'layers'
-          ? bank && (await install(api, bank, task.signal))
-          : await api.setPiano(name)
+      const ok = withSamples(name)
+        ? bank && (await install(api, bank, task.signal, name === 'rotate'))
+        : await api.setPiano(name)
       if (!ok) throw new Error()
-      installed.current = name === 'layers' ? bank : undefined
+      installed.current = withSamples(name) ? bank : undefined
       session = name
       setCurrentPiano(name)
     } catch {
@@ -323,7 +319,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     if (!open || !ready) return
     const request = new AbortController()
     const launch = setTimeout(() => {
-      void prepareClip(song, start, request.signal, piano, key, bank)
+      void prepareClip(song, start, request.signal, piano, key, bank, repeat)
         .then((next) => {
           if (!request.signal.aborted) {
             setClip(next)
@@ -341,7 +337,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       clearTimeout(launch)
       request.abort()
     }
-  }, [song, start, open, revision, piano, key, bank, ready])
+  }, [song, start, open, revision, piano, key, bank, ready, repeat])
   function update(next: Song, time: number, setting = piano, held: number | null = key ?? null) {
     if (next === song && time === start && setting === piano && held === (key ?? null) && !issue)
       return
@@ -350,6 +346,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setPending(true)
     setSong(next)
     setStart(time)
+    if (setting !== piano || key !== held) setTouch(undefined)
     setPiano(setting)
     setKey(held ?? undefined)
     retry((n) => n + 1)
@@ -379,20 +376,14 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               className="comparison-subject"
               value={piano}
               options={Object.entries(experiments).map(([value, label]) => ({ value, label }))}
-              onChange={(value: Subject) =>
-                update(
-                  song,
-                  start,
-                  value,
-                  value === 'original'
+              onChange={(value: Subject) => {
+                const keepScore = withSamples(value) && local && key === undefined
+                const held =
+                  value === 'original' || keepScore
                     ? null
-                    : withSamples(value)
-                      ? local
-                        ? (key ?? null)
-                        : defaultKey(bank)
-                      : 69,
-                )
-              }
+                    : defaultKey(withSamples(value) ? bank : undefined, value === 'rotate')
+                update(song, start, value, held)
+              }}
             />
           </label>
           {piano === 'original' ? (
@@ -408,7 +399,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                     song,
                     start,
                     piano,
-                    v === testLabel ? defaultKey(local ? bank : undefined) : null,
+                    v === testLabel ? defaultKey(local ? bank : undefined, rotate) : null,
                   )
                 }
               />
@@ -418,18 +409,31 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
         {local && (
           <ImportSamples
             open={open}
+            rotate={rotate}
             bank={bank}
             disabled={busy}
             onChange={(next) => {
-              if (!next && installed.current === bank && currentPiano === 'layers')
+              if (!next && installed.current === bank && withSamples(currentPiano))
                 void change('original')
               installed.current = undefined
               setClip(undefined)
               setIssue('')
               setPending(true)
               setBank(next)
-              setKey(defaultKey(next))
+              setTouch(undefined)
+              setKey(defaultKey(next, rotate))
             }}
+          />
+        )}
+        {local && bank && !ready && (
+          <Alert
+            type="info"
+            showIcon
+            title={
+              rotate
+                ? '这套录音没有同档多次实录。请选择同一琴键同一力度的 r1、r2 等录音。'
+                : '这套录音没有多档力度。请选择不同力度的录音，或切到「同键轮换」。'
+            }
           />
         )}
         {ready &&
@@ -444,7 +448,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                   value={key}
                   options={
                     local && bank
-                      ? [...bank.keys()].map((value) => ({ label: keyName(value), value }))
+                      ? keys.map((value) => ({ label: keyName(value), value }))
                       : [
                           { label: '低音 A2', value: 45 },
                           { label: '中音 A3', value: 57 },
@@ -455,11 +459,29 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                   onChange={(value) => update(song, start, piano, value)}
                 />
               </label>
-              <p>
-                {local
-                  ? '同一琴键由轻到重，连续弹奏六次。'
-                  : '同一琴键长按 5 秒，留意后半段的变化。'}
-              </p>
+              {rotate ? (
+                <label>
+                  力度
+                  <Select
+                    className="comparison-subject"
+                    aria-label="连击力度"
+                    value={repeat}
+                    options={options}
+                    onChange={(v) => {
+                      setClip(undefined)
+                      setIssue('')
+                      setPending(true)
+                      setTouch(v)
+                    }}
+                  />
+                </label>
+              ) : (
+                <p>
+                  {local
+                    ? '同一琴键由轻到重，连续弹奏六次。'
+                    : '同一琴键长按 5 秒，留意后半段的变化。'}
+                </p>
+              )}
             </Flex>
           ) : (
             <>
@@ -510,16 +532,18 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
           ))}
         {ready && local && (
           <p>
-            {piano === 'layers'
-              ? '同一套录音，比较固定一档和随力度换档。'
-              : '比较内置钢琴和本机多力度录音。'}
+            {descriptions[piano]}
+            {rotate && key !== undefined && '同一琴键连击八次。'}
             {clip?.coverage &&
               key === undefined &&
               '实录覆盖 ' +
                 clip.coverage.covered +
                 ' / ' +
                 clip.coverage.total +
-                ' 音（含预滚），其余沿用内置钢琴。'}
+                ' 音（含预滚）。' +
+                (rotate
+                  ? '其中 ' + clip.coverage.alternated + ' 音切换了录音。'
+                  : '其余沿用内置钢琴。')}
           </p>
         )}
         {pending && ready && (

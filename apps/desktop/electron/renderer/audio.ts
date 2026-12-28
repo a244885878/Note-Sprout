@@ -215,6 +215,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     },
     beginTake() {
       prune()
+      api.send({ type: 'beginTake' })
     },
     nativeBand(player, eighth, samples) {
       if (cached !== samples) {
