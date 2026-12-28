@@ -17,10 +17,11 @@ const dist = join(desktop, 'electron/dist')
 const cache = join(native, 'dist')
 const [action, ...flags] = process.argv.slice(2)
 const vocals = action === 'test' ? flags.map((path) => resolve(path)) : []
+if (process.env.LLVM_MINGW) process.env.LLVM_MINGW = resolve(process.env.LLVM_MINGW)
 process.chdir(desktop)
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: 'inherit' })
 
-async function compile(out) {
+async function buildInputs() {
   const androidSdk = join(homedir(), 'Library/Android/sdk/cmake/3.22.1/bin/cmake')
   const cmake = process.env.CMAKE || (existsSync(androidSdk) ? androidSdk : 'cmake')
   mkdirSync(cache, { recursive: true })
@@ -34,6 +35,11 @@ async function compile(out) {
     if (!res.ok || hash(bytes) !== expected) throw new Error('miniaudio 下载或校验失败')
     writeFileSync(header, bytes)
   }
+  return { cmake, header, url, native, cache, napi: dirname(require.resolve('node-api-headers')) }
+}
+
+async function compile(out) {
+  const { cmake, header, url, napi } = await buildInputs()
   const dir = join(cache, process.platform + '-' + process.arch)
   const args =
     process.platform === 'win32' ? ['-A', process.arch === 'arm64' ? 'ARM64' : 'x64'] : []
@@ -45,7 +51,7 @@ async function compile(out) {
     dir,
     ...args,
     '-DCMAKE_BUILD_TYPE=Release',
-    '-DNAPI_DIR=' + dirname(require.resolve('node-api-headers')),
+    '-DNAPI_DIR=' + napi,
     '-DAUDIO_DIR=' + cache,
   )
   run(cmake, '--build', dir, '--config', 'Release', '--parallel', '4')
@@ -99,7 +105,12 @@ async function compile(out) {
   )
 }
 
-if (!['test', 'build', 'dev', 'start'].includes(action)) throw new Error('请指定桌面任务')
+if (!['test', 'build', 'dev', 'start', 'windows-native'].includes(action))
+  throw new Error('请指定桌面任务')
+if (action === 'windows-native') {
+  const { checkWindows } = await import('./test/windowsNative.mjs')
+  checkWindows(await buildInputs())
+}
 if (action === 'test') await compile()
 if (action === 'build') {
   mkdirSync(dist, { recursive: true })

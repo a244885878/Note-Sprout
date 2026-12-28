@@ -40,3 +40,9 @@ Apple Silicon 上测试包 332841737 字节。与打包前的应用清单逐项�
 `pnpm test:windows` 校验图标和文件范围，追加 `--compile` 后用小型合成数据编译两种架构的安装脚本，再用 [7-Zip](https://www.7-zip.org/) 展开，比对中文路径、内容、版本信息和图标。再追加 `--resources` 可在 x64 脚本中加入完整公开渲染资源。测试目录用后自动清理。安装脚本的编译和解包测试不执行 Windows 安装、更新或卸载。
 
 在本机用 NSIS 3.13 和 7-Zip 26.06 验证了两种架构的脚本。x64 校验样本含 124 个文件，覆盖完整公开渲染资源和合成主程序，解包内容逐字节一致。ARM64 完成合成数据检查。首轮编译器对通用输出文件名给出警告，已改用产品名，两种架构均在警告视为错误的模式下通过。
+
+## 6.5 · Windows 双架构原生模块
+
+在 macOS 上准备 CMake、Ninja 和 [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215)，把 `LLVM_MINGW` 指向工具链根目录，将其 `bin` 和 Ninja 加入当前终端的 `PATH`。可用 `CMAKE` 指定 CMake 可执行文件。运行 `pnpm test:windows:native`，两次编译均在临时目录进行，结束后清除。首次使用会与本机构建一样校验 miniaudio 头文件，校验通过后能离线复测。
+
+在 Apple Silicon 上用 LLVM-MinGW 20261215 分别生成并检查了 x64 和 ARM64 的 `audio.node`。两个模块均包含注册入口和版本入口，仅直接依赖系统内核和 UCRT，12 个 Node-API 接口都在项目的 SDK 定义内且延迟导入。按照 [Electron 原生模块的 Windows 加载要求](https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules#delay-loading-nodeexe-in-windows)检查了宿主查找钩子和延迟加载实现，错误架构会被测试拒绝。此步骤只检查二进制结构，未运行 Windows 程序。正式 Windows 本机打包仍使用 MSVC。
