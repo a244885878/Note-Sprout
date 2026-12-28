@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "../instruments/piano.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -11,6 +12,7 @@ struct Zone {
     std::vector<int16_t> samples;
     int frames, channels, loop;
     double hz;
+    piano::Sample piano;
 };
 struct Track {
     std::vector<int16_t> data;
@@ -26,7 +28,9 @@ struct Voice {
     bool hand, sustained;
     uint64_t start, end;
     double phase, step;
-    float level, gain, fade;
+    double level;
+    float gain, fade;
+    piano::Sustain sustain;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -55,6 +59,7 @@ struct ns_engine {
     uint64_t cursor = 0;
     float volume = 0.65f, target = 0.65f;
     bool pedal = false;
+    int profile = 0;
     std::atomic<uint64_t> frames{0}, started{0}, dropped{0}, backingFrames{0};
     std::atomic<unsigned> active{0}, peakVoices{0};
     std::atomic<float> peak{0};
@@ -120,7 +125,9 @@ struct ns_engine {
                   24000. / rate * pitch / z.hz,
                   static_cast<float>(0.62 * std::pow(c.velocity / 100., 1.3)),
                   0,
-                  0};
+                  0,
+                  {}};
+            v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
             break;
         }
         case NS_RETIME:
@@ -158,6 +165,9 @@ struct ns_engine {
         case NS_SILENCE:
             clear();
             break;
+        case NS_PROFILE:
+            profile = c.zone;
+            break;
         }
     }
 };
@@ -174,13 +184,21 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
     if (!e || !data || e->frames || frames < 2 || frames > 2400000 ||
         (channels != 1 && channels != 2) || loop < 0 || loop >= frames || !(hz > 1 && hz < 24000))
         return -1;
-    e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz});
+    e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz, {}});
     return static_cast<int>(e->zones.size() - 1);
 }
+int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
+    if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
+        return 0;
+    auto &z = e->zones[zone];
+    return z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop);
+}
 int ns_send(ns_engine *e, ns_command c) {
-    if (!e || c.op < NS_NOTE || c.op > NS_SILENCE || !(c.at >= 0 && c.at < 1e9) ||
+    if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
+        return 0;
+    if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY)))
         return 0;
     if (c.op == NS_NOTE && (c.zone < 0 || static_cast<size_t>(c.zone) >= e->zones.size() ||
                             c.midi < 0 || c.midi > 127 || !c.id || !c.length))
@@ -254,7 +272,11 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
                 out[i * 2 + ch] += gain * interpolate(p[k], p[next], v.phase - k);
             }
-            v.phase += v.step;
+            v.sustain.advance(v.phase, v.step, v.level);
+            if (v.level < 1e-7 && v.sustain.fade < 1) {
+                v.id = 0;
+                break;
+            }
         }
         if (v.id)
             ++count;

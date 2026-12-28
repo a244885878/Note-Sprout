@@ -56,7 +56,7 @@ napi_value number(napi_env env, double value) {
     return result;
 }
 
-enum Method { Init, Zone, Start, Send, Pcm, Status, Stop, Render };
+enum Method { Init, Zone, Piano, Start, Send, Pcm, Status, Stop, Render };
 template <Method method> napi_value call(napi_env env, napi_callback_info info) {
     try {
         Args a(env, info);
@@ -78,13 +78,26 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
             auto p = a.pcm(static_cast<size_t>(frames) * channels * 2);
             return number(env, ns_zone(engine, p, frames, channels, a.integer(3), a.num(4)));
         }
+        if (method == Piano) {
+            size_t length;
+            void *data;
+            napi_typedarray_type type;
+            if (running || a.size != 2 ||
+                napi_get_typedarray_info(env, a.values[1], &type, &length, &data, nullptr, nullptr) !=
+                    napi_ok ||
+                type != napi_float64_array || length % 2 || length > 128 ||
+                (length && (!data || reinterpret_cast<uintptr_t>(data) % alignof(double))))
+                throw std::invalid_argument("钢琴采样校正参数无效");
+            return number(env, ns_piano(engine, a.integer(0), static_cast<const double *>(data),
+                                        static_cast<int>(length / 2)));
+        }
         if (method == Start) {
             running = open_device(engine, a.size && a.integer(0) != 0);
             return number(env, running);
         }
         if (method == Send) {
             const int op = a.integer(0);
-            if (op > NS_SILENCE)
+            if (op > NS_PROFILE)
                 throw std::invalid_argument("不支持的演奏指令");
             const ns_command c{static_cast<ns_op>(op),
                                static_cast<uint32_t>(a.integer(1)),
@@ -146,6 +159,7 @@ NAPI_MODULE_INIT() {
     };
     expose("init", call<Init>);
     expose("zone", call<Zone>);
+    expose("piano", call<Piano>);
     expose("start", call<Start>);
     expose("send", call<Send>);
     expose("pcm", call<Pcm>);

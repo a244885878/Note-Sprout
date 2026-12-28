@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import type { Command } from './bridge'
+import { isPiano, profile } from './piano'
 
 type Status = {
   frames: number
@@ -16,6 +17,7 @@ type Status = {
 type Addon = {
   init(version: number): number
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
+  piano(index: number, points: Float64Array): number
   start(muted: number): number
   close(): void
   status(): Status
@@ -34,18 +36,23 @@ export function openAudio(mode: 'live' | 'muted' | 'offline') {
   for (const bank of mode === 'offline' ? ['FluidR3', 'Grand'] : ['FluidR3', 'Grand', 'Folk']) {
     const file = readFileSync(join(__dirname, bank + '.bin'))
     const offset = 6 + Number(file.subarray(0, 6))
-    type Zone = [number, number, number, number, number, unknown, number?]
+    type Zone = [number, number, number, number, number, [number, number][], number?]
     const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>
     for (const [name, items] of Object.entries(rows)) {
       if (mode === 'offline' && bank === 'FluidR3' && name !== 'piano') continue
       zones.set(
         name,
-        items.map(([key, hz, start, frames, loop, , channels = 1]) => {
+        items.map(([key, hz, start, frames, loop, tuning, channels = 1]) => {
           const begin = offset + start
           // 部分音色分区按三字节对齐，先复制到自然对齐的临时缓冲。
           const pcm = Uint8Array.from(file.subarray(begin, begin + frames * channels * 2))
           const index = addon.zone(pcm, frames, channels, loop, hz)
           if (index < 0) throw new Error('采样分区损坏')
+          if (
+            (bank === 'Grand' || name === 'piano') &&
+            !addon.piano(index, new Float64Array(tuning.flat()))
+          )
+            throw new Error('钢琴采样校正数据损坏')
           return { key, index }
         }),
       )
@@ -156,6 +163,7 @@ export function openAudio(mode: 'live' | 'muted' | 'offline') {
   }
   return {
     command,
+    setPiano: (name: unknown) => isPiano(name) && send(8, 0, profile(name)),
     render: (frames: number) => addon.render(frames),
     pcm(bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 360 * 22050 * 4)

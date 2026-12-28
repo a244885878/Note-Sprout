@@ -1,7 +1,8 @@
 import type { Strike } from './bridge'
+import { isPiano, type Piano } from './piano'
 
 export type PreviewNote = Omit<Strike, 'id' | 'manual'>
-export type Preview = { frames: number; notes: PreviewNote[] }
+export type Preview = { frames: number; notes: PreviewNote[]; piano?: Piano }
 const valid = (n: unknown, min: number, max: number) =>
   typeof n === 'number' && n >= min && n <= max
 const layers = new Set(['piano', 'gentle', 'normal', 'firm'])
@@ -9,8 +10,9 @@ const layers = new Set(['piano', 'gentle', 'normal', 'firm'])
 // 每次只离线渲染一个短片段，含预滚与余音。进程间不接受文件路径或任意演奏命令。
 export function isPreview(input: unknown): input is Preview {
   if (!input || typeof input !== 'object') return false
-  const { frames, notes } = input as Preview
+  const { frames, notes, piano } = input as Preview
   if (
+    (piano !== undefined && !isPiano(piano)) ||
     !Number.isInteger(frames) ||
     !valid(frames, 1, 16 * 48000) ||
     !Array.isArray(notes) ||

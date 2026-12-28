@@ -2,9 +2,10 @@ import { openAudio } from './audio'
 import type { Preview } from './previewRequest'
 
 // 单次任务完成后由主进程关闭。按时间分块投递，不让长片段挤占固定声部。
-export function render({ frames, notes }: Preview) {
+export function render({ frames, notes, piano = 'original' }: Preview) {
   const audio = openAudio('offline')
   try {
+    if (!audio.setPiano(piano)) throw new Error('钢琴版本无效')
     const pcm = new Float32Array(2 * frames)
     let next = 0
     for (let start = 0; start < frames; start += 2048) {

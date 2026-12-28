@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { loudness, match, accompaniment, rate } from '../electron/renderer/compare/levels'
 import { isPreview } from '../electron/host/previewRequest'
-import { plan, scoreRange } from '../electron/renderer/compare/render'
+import { heldKey, plan, scoreRange } from '../electron/renderer/compare/render'
+import { isPiano, profile } from '../electron/host/piano'
 import { sprout } from '../src/library/catalog'
 import { original } from '../src/piano/demo'
 
@@ -61,6 +62,8 @@ describe('桌面钢琴对照', () => {
     const note = { tone: 'piano', midi: 60, at: 0.4, duration: 1, offset: 0, velocity: 70 }
     const job = { frames: rate, notes: [note] }
     expect(isPreview(job)).toBe(true)
+    for (const piano of [null, 0, 'toString', '__proto__', 'web', ['tune']])
+      expect(isPreview({ ...job, piano })).toBe(false)
     for (const frames of [0, 1.5, Infinity, 17 * rate])
       expect(isPreview({ ...job, frames })).toBe(false)
     for (const part of [
@@ -74,6 +77,20 @@ describe('桌面钢琴对照', () => {
       expect(isPreview({ ...job, notes: [{ ...note, ...part }] })).toBe(false)
     expect(isPreview({ ...job, notes: [note, { ...note, at: 0 }] })).toBe(false)
     expect(isPreview({ ...job, notes: Array(1025).fill(note) })).toBe(false)
+  })
+  it('隔离长音校正、衰减和原声，试键固定力度和时长', () => {
+    expect(profile('original')).toBe(0)
+    expect(profile('tune') & profile('decay')).toBe(0)
+    expect(profile('sustain')).toBe(profile('tune') | profile('decay'))
+    for (const midi of [45, 57, 69, 81]) {
+      const { frames, events } = heldKey(midi)
+      expect(events).toMatchObject([{ at: 0.25, midi, duration: 5, tone: 'normal' }])
+      expect(frames).toBe(6 * rate)
+      for (const piano of ['original', 'tune', 'decay', 'sustain']) {
+        expect(isPiano(piano)).toBe(true)
+        expect(isPreview({ frames, notes: events, piano })).toBe(true)
+      }
+    }
   })
 })
 

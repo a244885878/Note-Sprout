@@ -1,4 +1,5 @@
 import type { Preview } from './previewRequest'
+import type { Piano } from './piano'
 
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 export type Strike = {
@@ -26,6 +27,7 @@ export type Studio = {
   load: (samples: Uint8Array) => void
   time: () => number
   preview: (data: Preview) => Promise<Float32Array>
+  setPiano: (name: Piano) => Promise<boolean>
   cancelPreview: () => void
   onInterrupt: (callback: (failed: boolean) => void) => () => void
 }

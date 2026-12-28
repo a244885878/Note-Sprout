@@ -47,7 +47,7 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
         velocity,
       }))
       try {
-        child.postMessage({ frames, notes })
+        child.postMessage({ frames, notes, piano: input.piano })
       } catch {
         finish()
       }

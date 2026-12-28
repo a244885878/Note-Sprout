@@ -64,6 +64,7 @@ function listen() {
   ipcMain.on('studio:cancel-preview', (e) => {
     if (trusted(e)) cancelPreview()
   })
+  ipcMain.handle('studio:piano', (e, value) => trusted(e) && !!audio?.setPiano(value))
   ipcMain.on('studio:time', (e) => {
     e.returnValue = trusted(e) && audio ? audio.poll().seconds : 0
   })
@@ -150,6 +151,7 @@ function createWindow() {
   function reset() {
     cancelPreview()
     audio?.command({ type: 'silence' })
+    audio?.setPiano('original')
   }
   window.webContents.on('render-process-gone', reset)
   window.webContents.on('did-start-navigation', reset)

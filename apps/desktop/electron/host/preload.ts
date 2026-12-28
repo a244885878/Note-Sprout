@@ -23,6 +23,7 @@ const studio: Studio = {
   send: (event) => ipcRenderer.send('studio:command', event),
   load: (pcm) => ipcRenderer.send('studio:pcm', pcm),
   preview: (data) => ipcRenderer.invoke('studio:preview', data),
+  setPiano: (name) => ipcRenderer.invoke('studio:piano', name),
   cancelPreview: () => ipcRenderer.send('studio:cancel-preview'),
   time: () => (last = Math.max(last, base + Math.min(0.1, (performance.now() - anchor) / 1000))),
   onInterrupt(callback) {

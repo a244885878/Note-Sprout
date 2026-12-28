@@ -4,6 +4,7 @@ import { readBacking } from '../../../src/band/recordingPcm'
 import { prepareGrand, usesGrand } from '../../../src/piano/grand'
 import { createPlayer } from '../../../src/piano/sound'
 import type { PreviewNote } from '../../host/previewRequest'
+import type { Piano } from '../../host/piano'
 import { selectSample, studio } from '../audio'
 import { accompaniment, ClipError, match, rate } from './levels'
 
@@ -61,13 +62,34 @@ export function plan(song: Song, start: number, duration = scoreRange(song).dura
 
 export type Clip = Awaited<ReturnType<typeof prepareClip>>
 
-// 同一遍逐音计划同时驱动封版网页播放器与桌面离线进程。预滚后再剪到相同的帧。
-export async function prepareClip(song: Song, start: number, signal: AbortSignal) {
-  const api = studio()
-  if (!api) throw new ClipError('请在桌面客户端中试听。')
-  const { frames, skip, events, indexes } = plan(song, start)
+export const experiments = {
+  original: '网页与原生',
+  tune: '长音音准',
+  decay: '尾音衰减',
+  sustain: '音准与衰减',
+} satisfies Record<Piano, string>
+
+export function heldKey(midi: number): ReturnType<typeof plan> {
+  const events = [
+    {
+      ...selectSample('piano', midi, 70, undefined, undefined, true),
+      midi,
+      at: 0.25,
+      offset: 0,
+      duration: 5,
+    },
+  ]
+  return { frames: 6 * rate, skip: 0, events, indexes: [] }
+}
+
+async function webReference(
+  song: Song,
+  interval: ReturnType<typeof plan>,
+  samples: DataView | undefined,
+  signal: AbortSignal,
+) {
+  const { frames, skip, events, indexes } = interval
   const { demo, notes, pianoPedal, instrumental, picking } = song.solo
-  const samples = await loadBacking(song, signal)
   if (usesGrand(demo) && !instrumental && !(await prepareGrand(signal)))
     throw new ClipError('钢琴采样未就绪，请稍后重试。')
   signal.throwIfAborted()
@@ -93,20 +115,51 @@ export async function prepareClip(song: Song, start: number, signal: AbortSignal
       )
     }
   }
+  const web = await context.startRendering()
+  const reference = new Float32Array((frames - skip) * 2)
+  for (let ch = 0; ch < 2; ch++) {
+    const channel = web.getChannelData(ch)
+    for (let i = skip; i < frames; i++) reference[(i - skip) * 2 + ch] = channel[i]!
+  }
+  return reference
+}
+
+// 网页对照固定使用封版播放器。其余实验每次只开一个原生渲染进程，
+// 原声和候选均不继承实时演奏设置，预滚后再剪到相同的帧。
+export async function prepareClip(
+  song: Song,
+  start: number,
+  signal: AbortSignal,
+  piano: Piano = 'original',
+  key?: number,
+) {
+  const api = studio()
+  if (!api) throw new ClipError('请在桌面客户端中试听。')
+  const testKey = piano !== 'original' && key !== undefined
+  const interval = testKey ? heldKey(key) : plan(song, start)
+  const { frames, skip, events } = interval
+  const samples = testKey ? undefined : await loadBacking(song, signal)
+  signal.throwIfAborted()
   const cancel = () => api.cancelPreview()
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const [web, native] = await Promise.all([
-      context.startRendering(),
-      api.preview({ frames, notes: events }),
-    ])
-    signal.throwIfAborted()
-    const reference = new Float32Array((frames - skip) * 2)
-    for (let ch = 0; ch < 2; ch++) {
-      const channel = web.getChannelData(ch)
-      for (let i = skip; i < frames; i++) reference[(i - skip) * 2 + ch] = channel[i]!
+    const native = async (version: Piano) => {
+      signal.throwIfAborted()
+      const raw = await api.preview({ frames, notes: events, piano: version })
+      return raw.subarray(skip * 2)
     }
-    const candidate = native.subarray(skip * 2)
+    const reference =
+      piano === 'original'
+        ? await webReference(song, interval, samples, signal)
+        : await native('original')
+    const candidate = await native(piano)
+    signal.throwIfAborted()
+    if (piano !== 'original' && !candidate.some((n, i) => Math.abs(n - reference[i]!) > 1e-7))
+      throw new ClipError(
+        testKey
+          ? '这个琴键没有可对照的差异，请换个音高。'
+          : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
+      )
     const band = samples && accompaniment(samples, start, frames - skip)
     const values = match(reference, candidate, band)
     return {
@@ -116,7 +169,8 @@ export async function prepareClip(song: Song, start: number, signal: AbortSignal
       values,
       events,
       skip,
-      start,
+      piano,
+      start: testKey ? 0 : start,
       duration: (frames - skip) / rate,
     }
   } finally {

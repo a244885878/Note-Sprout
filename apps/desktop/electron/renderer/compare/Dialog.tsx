@@ -10,7 +10,8 @@ import {
 import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { studio } from '../audio'
-import { prepareClip, scoreRange, type Clip } from './render'
+import type { Piano } from '../../host/piano'
+import { experiments, prepareClip, scoreRange, type Clip } from './render'
 import { ClipError, rate } from './levels'
 import { createAudition } from './player'
 import './compare.css'
@@ -73,7 +74,20 @@ function Strip({ clip, cursor }: { clip: Clip; cursor: number }) {
   )
 }
 
-function Listening({ clip, volume, open }: { clip: Clip; volume: number; open: boolean }) {
+type Trial = { current: Piano; busy: boolean; change: (name: Piano) => void }
+let session: Piano = 'original'
+
+function Listening({
+  clip,
+  volume,
+  open,
+  trial,
+}: {
+  clip: Clip
+  volume: number
+  open: boolean
+  trial: Trial
+}) {
   const [reversed, setReversed] = useState(() => Math.random() < 0.5)
   const [choice, setChoice] = useState(0)
   const [ensemble, setEnsemble] = useState(false)
@@ -133,7 +147,9 @@ function Listening({ clip, volume, open }: { clip: Clip; volume: number; open: b
     setVote(undefined)
     setCursor(0)
   }
-  const labels = reversed ? ['桌面原生', '网页版'] : ['网页版', '桌面原生']
+  const versions =
+    clip.piano === 'original' ? ['网页版', '桌面原生'] : ['原生原声', experiments[clip.piano]]
+  const labels = reversed ? [...versions].reverse() : versions
   return (
     <>
       <Strip clip={clip} cursor={cursor} />
@@ -209,12 +225,23 @@ function Listening({ clip, volume, open }: { clip: Clip; volume: number; open: b
           <>
             <strong>{vote === 2 ? '这次听不出区别' : '这次更喜欢' + labels[vote]}</strong>
             <span>
-              版本 A 是{labels[0]}，版本 B 是{labels[1]}。原生钢琴已调整{' '}
+              版本 A 是{labels[0]}，版本 B 是{labels[1]}。{versions[1]}已调整{' '}
               {clip.values.trimDb.toFixed(1)} dB。结果仅本次可见。
             </span>
-            <Button icon={<RetweetOutlined aria-hidden />} onClick={again}>
-              重新打乱
-            </Button>
+            <Flex gap={8} wrap>
+              {clip.piano !== 'original' && studio()?.native && trial.current !== clip.piano && (
+                <Button
+                  type="primary"
+                  loading={trial.busy}
+                  onClick={() => trial.change(clip.piano)}
+                >
+                  在演奏室试用{experiments[clip.piano]}
+                </Button>
+              )}
+              <Button icon={<RetweetOutlined aria-hidden />} onClick={again}>
+                重新打乱
+              </Button>
+            </Flex>
           </>
         )}
       </div>
@@ -233,11 +260,29 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [issue, setIssue] = useState('')
   const [revision, retry] = useState(0)
   const [pending, setPending] = useState(true)
+  const [piano, setPiano] = useState<Piano>('original')
+  const [key, setKey] = useState<number>()
+  const [currentPiano, setCurrentPiano] = useState<Piano>(session)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function change(name: Piano) {
+    setBusy(true)
+    setFailed(false)
+    try {
+      if (!(await studio()?.setPiano(name))) throw new Error()
+      session = name
+      setCurrentPiano(name)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
   useEffect(() => {
     if (!open) return
     const request = new AbortController()
     const launch = setTimeout(() => {
-      void prepareClip(song, start, request.signal)
+      void prepareClip(song, start, request.signal, piano, key)
         .then((next) => {
           if (!request.signal.aborted) {
             setClip(next)
@@ -255,14 +300,17 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       clearTimeout(launch)
       request.abort()
     }
-  }, [song, start, open, revision])
-  function update(next: Song, time: number) {
-    if (next === song && time === start && !issue) return
+  }, [song, start, open, revision, piano, key])
+  function update(next: Song, time: number, setting = piano, held: number | null = key ?? null) {
+    if (next === song && time === start && setting === piano && held === (key ?? null) && !issue)
+      return
     setClip(undefined)
     setIssue('')
     setPending(true)
     setSong(next)
     setStart(time)
+    setPiano(setting)
+    setKey(held ?? undefined)
     retry((n) => n + 1)
   }
   return (
@@ -282,53 +330,99 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       }
     >
       <div className="comparison-body">
-        <p>同一份主旋律，按原调、原速匹配琴声响度。每轮随机排列两版。</p>
-        <Flex gap={12} align="center" wrap>
-          <Select
-            showSearch={{ optionFilterProp: 'label' }}
-            aria-label="对照曲目"
-            className="comparison-song"
-            value={entries.find((e) => e.song === song)?.id ?? song.title}
-            options={entries.map((e) => ({ value: e.id, label: e.song.title }))}
-            onChange={(key) => {
-              const next = entries.find((e) => e.id === key)?.song
-              if (next) update(next, scoreRange(next).initial)
-            }}
-          />
+        <Flex gap={12} align="center" justify="space-between" wrap>
           <label>
-            起点{' '}
-            <InputNumber
-              aria-label="起点秒数"
-              suffix="秒"
-              disabled={!limit}
-              min={0}
-              max={limit}
-              precision={0}
-              value={start}
-              onChange={(n) => {
-                if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
-              }}
+            对照项目
+            <Select
+              aria-label="对照项目"
+              className="comparison-subject"
+              value={piano}
+              options={Object.entries(experiments).map(([value, label]) => ({ value, label }))}
+              onChange={(value: Piano) =>
+                update(song, start, value, value === 'original' ? null : 69)
+              }
             />
           </label>
-        </Flex>
-        {limit > 0 && (
-          <div className="comparison-range">
-            <span>{stamp(0)}</span>
-            <Slider
-              min={0}
-              max={Math.max(1, limit)}
-              disabled={!limit}
-              value={start}
-              ariaLabelForHandle="片段起点"
-              tooltip={{ formatter: (n) => stamp(n ?? 0) }}
-              onChange={(value) => update(song, value)}
+          {piano === 'original' ? (
+            <p>两版等响度，顺序随机。</p>
+          ) : (
+            <Segmented
+              aria-label="试听内容"
+              options={['长按试键', '曲谱片段']}
+              value={key === undefined ? '曲谱片段' : '长按试键'}
+              onChange={(v) => update(song, start, piano, v === '长按试键' ? 69 : null)}
             />
-            <span>{stamp(limit)}</span>
-          </div>
+          )}
+        </Flex>
+        {key !== undefined ? (
+          <Flex gap={12} align="center" wrap>
+            <label>
+              音高
+              <Select
+                aria-label="试键音高"
+                className="comparison-subject"
+                value={key}
+                options={[
+                  { label: '低音 A2', value: 45 },
+                  { label: '中音 A3', value: 57 },
+                  { label: '中音 A4', value: 69 },
+                  { label: '高音 A5', value: 81 },
+                ]}
+                onChange={(value) => update(song, start, piano, value)}
+              />
+            </label>
+            <p>同一琴键长按 5 秒，留意后半段的变化。</p>
+          </Flex>
+        ) : (
+          <>
+            <Flex gap={12} align="center" wrap>
+              <Select
+                showSearch={{ optionFilterProp: 'label' }}
+                aria-label="对照曲目"
+                className="comparison-song"
+                value={entries.find((e) => e.song === song)?.id ?? song.title}
+                options={entries.map((e) => ({ value: e.id, label: e.song.title }))}
+                onChange={(key) => {
+                  const next = entries.find((e) => e.id === key)?.song
+                  if (next) update(next, scoreRange(next).initial)
+                }}
+              />
+              <label>
+                起点{' '}
+                <InputNumber
+                  aria-label="起点秒数"
+                  suffix="秒"
+                  disabled={!limit}
+                  min={0}
+                  max={limit}
+                  precision={0}
+                  value={start}
+                  onChange={(n) => {
+                    if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
+                  }}
+                />
+              </label>
+            </Flex>
+            {limit > 0 && (
+              <div className="comparison-range">
+                <span>{stamp(0)}</span>
+                <Slider
+                  min={0}
+                  max={Math.max(1, limit)}
+                  disabled={!limit}
+                  value={start}
+                  ariaLabelForHandle="片段起点"
+                  tooltip={{ formatter: (n) => stamp(n ?? 0) }}
+                  onChange={(value) => update(song, value)}
+                />
+                <span>{stamp(limit)}</span>
+              </div>
+            )}
+          </>
         )}
         {pending && (
           <div className="comparison-loading" role="status">
-            正在准备 {duration} 秒对照…
+            正在准备 {key === undefined ? duration : 6} 秒对照…
           </div>
         )}
         {issue && (
@@ -343,7 +437,26 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             }
           />
         )}
-        {clip && <Listening clip={clip} volume={volume} open={open} />}
+        {clip && (
+          <Listening
+            clip={clip}
+            volume={volume}
+            open={open}
+            trial={{ current: currentPiano, busy, change }}
+          />
+        )}
+        {failed && <Alert type="error" title="未能切换钢琴，请稍后重试。" />}
+        {currentPiano !== 'original' && (
+          <Alert
+            type="info"
+            title={'演奏室正在试用「' + experiments[currentPiano] + '」，重启后恢复原声。'}
+            action={
+              <Button size="small" loading={busy} onClick={() => change('original')}>
+                恢复原声
+              </Button>
+            }
+          />
+        )}
       </div>
     </Modal>
   )

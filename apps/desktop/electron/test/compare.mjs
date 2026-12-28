@@ -48,6 +48,40 @@ export async function compare(page, app, paired = false) {
   assert.match(await dialog.innerText(), /版本 A 是(网页版|桌面原生)，版本 B 是(网页版|桌面原生)/)
   await click('重新打乱')
   assert.equal(await button('更喜欢 B').isDisabled(), true)
+  if (!paired) {
+    assert.equal(await page.evaluate(() => globalThis.noteSprout.setPiano('__proto__')), false)
+    const select = async (field, option) => {
+      await dialog.getByRole('combobox', { name: field }).click()
+      await page
+        .locator('.ant-select-item-option-content')
+        .getByText(option, { exact: true })
+        .or(
+          page
+            .locator('.ant-select-item-option-content')
+            .filter({ hasText: new RegExp('^' + option + '$') }),
+        )
+        .first()
+        .click()
+      await play.waitFor({ timeout: 12000 })
+    }
+    await select('对照项目', '长音音准')
+    await select('试键音高', '低音 A2')
+    await select('对照项目', '尾音衰减')
+    await select('对照项目', '音准与衰减')
+    await click('播放对照')
+    await button('暂停对照').waitFor()
+    await page.getByText('版本 B', { exact: true }).click()
+    await click('更喜欢 B')
+    await click('在演奏室试用音准与衰减')
+    await button('恢复原声').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.music-dialog.comparison').waitFor({ state: 'detached' })
+    await click('钢琴对照')
+    await click('恢复原声')
+    await button('恢复原声').waitFor({ state: 'hidden' })
+    await play.waitFor()
+    console.log('通过：试键、校音、尾音、演奏室试用和恢复原声')
+  }
   const start = dialog.getByRole('spinbutton', { name: '起点秒数' })
   if (await start.isEnabled()) {
     await start.fill('1')

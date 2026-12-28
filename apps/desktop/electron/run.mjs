@@ -49,6 +49,7 @@ async function compile(out) {
   run(cmake, '--build', dir, '--config', 'Release', '--parallel', '4')
   if (action === 'test') {
     run(join(dir, 'out', process.platform === 'win32' ? 'audio_test.exe' : 'audio_test'))
+    run(process.execPath, 'electron/test/sampler.mjs', join(dir, 'out', 'audio.node'))
     return
   }
   mkdirSync(out, { recursive: true })
