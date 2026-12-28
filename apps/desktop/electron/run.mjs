@@ -1,3 +1,4 @@
+import { checkAssets } from './distribution/inputs.mjs'
 import { version as desktopVersion } from './version.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -54,6 +55,7 @@ async function compile(out) {
     run(process.execPath, 'electron/test/reviewCore.mjs', join(dir, 'out', 'audio.node'), ...vocals)
     return
   }
+  checkAssets()
   mkdirSync(out, { recursive: true })
   copyFileSync(join(dir, 'out', 'audio.node'), join(out, 'audio.node'))
   // 主进程只接收固定音色库，不扫描本机用户目录。
@@ -71,6 +73,19 @@ async function compile(out) {
     out,
   )
   writeFileSync(join(out, 'sprout.png'), logo(512))
+  const text = readFileSync(header, 'utf8')
+  const start = text.lastIndexOf(
+    'This software is available as a choice of the following licenses.',
+  )
+  if (start < 0) throw Error('缺少 miniaudio 许可')
+  writeFileSync(
+    join(out, 'miniaudio-LICENSE.txt'),
+    'miniaudio 0.11.23\n' + url + '\n\n' + text.slice(start, text.lastIndexOf('*/')).trim() + '\n',
+  )
+  copyFileSync(
+    join(dirname(require.resolve('node-api-headers')), 'LICENSE'),
+    join(out, 'Node-API-LICENSE.txt'),
+  )
   copyFileSync(resolve(desktop, '../../LICENSE'), join(out, 'LICENSE'))
   writeFileSync(
     join(out, 'package.json'),

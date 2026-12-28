@@ -1,3 +1,5 @@
+import { sealApp, verifyApp } from './distribution/inventory.mjs'
+import { desktopBuild } from './distribution/inputs.mjs'
 import { buildNumber, version as desktopVersion } from './version.mjs'
 import { Resvg } from '@resvg/resvg-js'
 import { createRequire } from 'node:module'
@@ -22,7 +24,7 @@ const require = createRequire(import.meta.url)
 const mac = process.platform === 'darwin'
 const folder = fileURLToPath(new URL('./dist/', import.meta.url))
 const product = mac ? '音芽.app' : '音芽'
-const appPath = join(folder, product)
+export const appPath = join(folder, product)
 export const executable = mac ? join(appPath, 'Contents/MacOS/音芽') : join(appPath, '音芽.exe')
 const source = readFileSync(new URL('../src/assets/sprout.svg', import.meta.url), 'utf8')
 // 将演奏室原始矢量标记等比例置于方形图标内。
@@ -75,6 +77,7 @@ function macBundle(target, app) {
     copyFileSync(join(runtime, name), join(res, name))
   // 本机开发签名。正式发行前另行签名、公证。
   execFileSync('codesign', ['--force', '--sign', '-', join(res, 'app/audio.node')])
+  sealApp(join(res, 'app'))
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', target])
   execFileSync('codesign', ['--verify', '--deep', '--strict', target])
 }
@@ -84,6 +87,7 @@ async function windowsBundle(target, app) {
   copy(dirname(require('electron')), target)
   const resources = join(target, 'resources')
   rmSync(join(resources, 'default_app.asar'), { force: true })
+  sealApp(app)
   renameSync(app, join(resources, 'app'))
   const binary = join(target, 'electron.exe')
   const exe = NtExecutable.from(readFileSync(binary), { ignoreCert: true })
@@ -122,10 +126,12 @@ export async function bundle(compile, build) {
     require('electron')
     const app = join(stage, 'app')
     await compile(app)
-    await build({ mode: 'desktop', build: { outDir: join(app, 'renderer') } })
+    await build(desktopBuild(join(app, 'renderer')))
     const target = join(stage, product)
     if (mac) macBundle(target, app)
     else await windowsBundle(target, app)
+    const verified = verifyApp(target, false)
+    console.log('已检查桌面应用文件', verified.files.length, verified.models)
     const old = join(stage, 'previous')
     if (existsSync(appPath)) renameSync(appPath, old)
     try {

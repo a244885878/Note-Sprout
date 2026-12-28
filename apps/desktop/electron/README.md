@@ -10,6 +10,7 @@
 | ------------------------------------------------- | ------------------------------------------------------------------ |
 | `pnpm dev:desktop`                                | 编译主进程、preload 和原生模块，以独立的本机 Vite 服务启动开发窗口 |
 | `pnpm build:desktop`                              | 按当前系统和架构生成应用，成功后再替换上一次的本地成品             |
+| `pnpm verify:desktop`                             | 核对桌面文件、公开资源和许可清单，检查测试用私人标记的隔离         |
 | `pnpm start:desktop`                              | 启动上一次生成的应用                                               |
 | `pnpm start:desktop --web-audio`                  | 用相同的桌面界面对照 Web Audio                                     |
 | `pnpm test:native`                                | 编译并离线测试 C++ 音频核心                                        |
@@ -22,6 +23,8 @@
 macOS 产物为 `apps/desktop/electron/dist/音芽.app`，仅做本机临时签名。Windows 目标为 `apps/desktop/electron/dist/音芽/音芽.exe`，需保留同目录的依赖。当前阶段不提供发行安装包、开发者签名或公证。
 
 自动验收窗口始终隐藏。测试进程在启动和恢复设备时都将自身的原生输出流静音，同时关闭测试页面的媒体声音。混音峰值与声部计数采集于静音之前。测试不会更改系统音量或正常使用的音芽曲库。
+
+准备完整离线包前，在仓库根目录执行 `pnpm prepare:voice` 和 `pnpm prepare:lyrics`。已有完整资源时不需要重复下载。桌面打包只复制[公开资源清单](distribution/resources.json)中的静态文件。缺少整组模型时允许开发构建，完整性检查会标明缺项。详见[桌面发行与验收](../../../docs/交付/Electron桌面发行.md)。
 
 ## 试用
 

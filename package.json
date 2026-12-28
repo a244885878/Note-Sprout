@@ -23,6 +23,7 @@
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
     "dev:desktop": "node apps/desktop/electron/run.mjs dev",
     "build:desktop": "node apps/desktop/electron/run.mjs build",
+    "verify:desktop": "node apps/desktop/electron/test/distribution.mjs",
     "start:desktop": "node apps/desktop/electron/run.mjs start",
     "test:native": "node apps/desktop/electron/run.mjs test",
     "test:piano": "node apps/desktop/electron/test/songs.mjs",
