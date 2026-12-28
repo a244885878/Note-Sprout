@@ -20,7 +20,9 @@
 
 首次编译获取 [miniaudio 0.11.23](https://github.com/mackron/miniaudio/blob/0.11.23/miniaudio.h) 并校验 SHA-256，头文件缓存于 `native/dist/miniaudio.h`。该文件末尾列出 Public Domain 与 MIT No Attribution 两种许可。首次启动开发窗口或打包还需要本机平台的 Electron 运行时。网页开发和网页构建无需启动 Electron 或编译 C++。
 
-macOS 产物为 `apps/desktop/electron/dist/音芽.app`，仅做本机临时签名。Windows 目标为 `apps/desktop/electron/dist/音芽/音芽.exe`，需保留同目录的依赖。当前阶段不提供发行安装包、开发者签名或公证。
+macOS 产物为 `apps/desktop/electron/dist/音芽.app`，仅做本机临时签名。Windows 目标为 `apps/desktop/electron/dist/音芽/音芽.exe`，需保留同目录的依赖。
+
+macOS 上用 `pnpm test:installer` 制作并展开临时安装包，在隔离的临时曲库断网启动、静音验收后自动清理。需要保留内部测试包时，运行 `pnpm package:desktop` 生成带版本号和架构的目录，包含 `.pkg` 与 SHA-256 文件。两个命令都要求当前版本已经构建成功，不会执行系统安装。此包没有开发者签名和公证。
 
 自动验收窗口始终隐藏。测试进程在启动和恢复设备时都将自身的原生输出流静音，同时关闭测试页面的媒体声音。混音峰值与声部计数采集于静音之前。测试不会更改系统音量或正常使用的音芽曲库。
 
