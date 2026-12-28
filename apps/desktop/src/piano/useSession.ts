@@ -110,7 +110,12 @@ export function useSession(
     audio.beginTake(melody, score.instrumental ? undefined : samples)
     const band = recording
       ? isNative(audio)
-        ? audio.nativeBand(recording, score.eighth, samples)
+        ? audio.nativeBand(
+            recording,
+            score.eighth,
+            samples,
+            mode === 'demo' && !!score.demo?.length && !score.instrumental && !score.picking,
+          )
         : recordedBand(
             recording,
             score.eighth,

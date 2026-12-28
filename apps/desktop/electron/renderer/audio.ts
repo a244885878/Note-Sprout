@@ -1,4 +1,5 @@
-import type { Studio, Strike } from '../host/bridge'
+import { demoBackingGain, type Studio, type Strike } from '../host/bridge'
+import { backingLevel, leadTarget } from './demoMix'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
@@ -23,6 +24,7 @@ export type NativeEngine = Pick<
     player: HTMLAudioElement,
     eighth: number,
     samples?: DataView,
+    vocalDemo?: boolean,
   ) => ReturnType<typeof recordedBand>
 }
 
@@ -39,6 +41,7 @@ function band(
   eighth: number,
   samples: DataView | undefined,
   context: () => AudioContext,
+  vocalDemo: boolean,
 ): ReturnType<typeof recordedBand> {
   const graph = context()
   const media = recordedBand(player, eighth, graph)
@@ -71,7 +74,8 @@ function band(
       if (!samples || pitch || Math.abs(eighth / seconds - 1) > 1e-6) {
         if (playing) cancel()
         prepareMedia(player, graph, api)
-        if (!routed) alignMedia(player, now - api.time() - pitchDelay(player))
+        if (!routed)
+          alignMedia(player, now - api.time() - pitchDelay(player), vocalDemo ? demoBackingGain : 1)
         routed = true
         media.schedule(now, slot, seconds, until)
         return
@@ -82,7 +86,7 @@ function band(
       if (!playing) cancel()
       const skip = Math.max(0, nativeAfter - now)
       if (from + skip >= limit) return
-      api.send({ type: 'backing', at: now + skip, from: from + skip, until: limit })
+      api.send({ type: 'backing', at: now + skip, from: from + skip, until: limit, vocalDemo })
       playing = true
       end = limit
     },
@@ -139,6 +143,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
   let level = 0.65
   let media: AudioContext | undefined
   let cached: DataView | undefined
+  let balanceDemo = false
   const scheduled = new Map<number, { start: number; replace: () => void }>()
   const time = () => api.time()
   const context = {
@@ -177,6 +182,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     grand = false,
     written?: number,
     dynamics?: { gain: number; lift: number; speed: number; tail?: number },
+    backingDb?: number,
   ): Release {
     let id = 0
     let lift = 0,
@@ -204,6 +210,10 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       }
       if (dynamics?.gain && tone === 'piano')
         note.velocity = shapedVelocity(note.velocity, dynamics.gain)
+      if (backingDb !== undefined) {
+        const touch = (note.velocity * 1.35) / timbres[tone].gain
+        note.leadRms = leadTarget(backingDb, touch)
+      }
       id = note.id
       api.send({ type: 'strike', note })
     }
@@ -260,10 +270,12 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       for (const item of scheduled.values()) item.replace()
     },
     beginTake() {
+      balanceDemo = false
       prune()
       api.send({ type: 'beginTake' })
     },
-    nativeBand(player, eighth, samples) {
+    nativeBand(player, eighth, samples, vocalDemo = false) {
+      balanceDemo = vocalDemo
       if (cached !== samples) {
         api.load(
           samples
@@ -278,6 +290,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         eighth,
         samples,
         () => (media ??= new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })),
+        vocalDemo,
       )
     },
     play(midi, at, length, velocity, held = length, pedal = 0) {
@@ -298,6 +311,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         false,
         n.seconds,
         shape ? { ...phrasedTouch(shape, index), speed } : undefined,
+        balanceDemo ? backingLevel(n, cached) : undefined,
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

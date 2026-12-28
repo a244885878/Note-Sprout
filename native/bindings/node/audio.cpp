@@ -17,8 +17,8 @@ void close(void *) {
 
 struct Args {
     napi_env env;
-    size_t size = 10;
-    napi_value values[10]{};
+    size_t size = 11;
+    napi_value values[11]{};
     Args(napi_env e, napi_callback_info info) : env(e) {
         napi_get_cb_info(env, info, &size, values, nullptr, nullptr);
     }
@@ -151,6 +151,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                                a.num(8)};
             if (method == Band)
                 return number(env, a.size == 9 && ns_send_band(engine, c));
+            if (a.size == 11)
+                return number(env, ns_send_demo(engine, c, a.num(9), a.num(10)));
             return number(env,
                           a.size == 10 ? ns_send_with_tail(engine, c, a.num(9)) : ns_send(engine, c));
         }

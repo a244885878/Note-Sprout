@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import type { Command } from './bridge'
+import { demoBackingGain, type Command } from './bridge'
 import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
@@ -53,13 +53,15 @@ export function openAudio(
   const addon = createRequire(__filename)('./audio.node') as Addon
   if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
   const zones = new Map<string, { key: number; index: number }[]>()
-  for (const bank of mode === 'offline' ? ['FluidR3', 'Grand'] : ['FluidR3', 'Grand', 'Folk']) {
+  const folk =
+    mode !== 'offline' || ['erhu', 'guzheng', 'dizi'].some((name) => instruments?.has(name))
+  for (const bank of !folk ? ['FluidR3', 'Grand'] : ['FluidR3', 'Grand', 'Folk']) {
     const file = readFileSync(join(__dirname, 'renderer/banks', bank + '.bin'))
     const offset = 6 + Number(file.subarray(0, 6))
     type Zone = [number, number, number, number, number, [number, number][], number?]
     const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>
     for (const [name, items] of Object.entries(rows)) {
-      if (mode === 'offline' && bank === 'FluidR3' && name !== 'piano' && !instruments?.has(name))
+      if (mode === 'offline' && bank !== 'Grand' && name !== 'piano' && !instruments?.has(name))
         continue
       zones.set(
         name,
@@ -159,9 +161,13 @@ export function openAudio(
           !range(n.duration, 0.001, 3600) ||
           !range(n.offset, 0, 3600) ||
           !range(n.velocity, 0, 127) ||
+          (n.leadRms !== undefined &&
+            (n.manual || n.accompaniment || !range(n.leadRms, 0, 0.18))) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
-            (n.manual || !['piano', 'gentle', 'normal', 'firm'].includes(n.tone))) ||
+            (n.manual ||
+              !range(n.tail, 0.11, 1.2) ||
+              !['piano', 'gentle', 'normal', 'firm'].includes(n.tone))) ||
           (n.accompaniment !== undefined &&
             (typeof n.accompaniment !== 'boolean' ||
               (n.accompaniment && (n.manual || n.tail !== undefined)))) ||
@@ -178,6 +184,20 @@ export function openAudio(
           local ??
           bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
             .index
+        if (n.leadRms !== undefined)
+          return !!addon.send(
+            0,
+            n.id,
+            zone,
+            n.midi,
+            0,
+            n.at,
+            n.duration,
+            n.offset,
+            n.velocity,
+            local === undefined ? (n.tail ?? 0) : 0,
+            n.leadRms,
+          )
         if (n.accompaniment)
           return !!addon.band(0, n.id, zone, n.midi, 0, n.at, n.duration, n.offset, n.velocity)
         return send(
@@ -212,9 +232,20 @@ export function openAudio(
       case 'backing':
         return (
           range(event.at, 0, time(status) + 8) &&
+          (event.vocalDemo === undefined || typeof event.vocalDemo === 'boolean') &&
           range(event.from, 0, 360) &&
           range(event.until, event.from, 360) &&
-          send(5, 0, 0, 0, 0, event.at, event.until - event.from, event.from)
+          send(
+            5,
+            0,
+            0,
+            0,
+            0,
+            event.at,
+            event.until - event.from,
+            event.from,
+            event.vocalDemo ? demoBackingGain : 0,
+          )
         )
       case 'stopBacking':
         return send(6)

@@ -17,6 +17,57 @@
 
 #include "capture_test.h"
 
+static void demoBalance() {
+    std::vector<float> block(4800 * 2);
+    for (int amp : {2048, 8192}) {
+        auto *e = ns_create(NS_AUDIO_ABI, 48000);
+        std::vector<int16_t> sample(9600, amp);
+        std::fill(sample.begin() + 4800, sample.end(), -amp);
+        CHECK(ns_zone(e, sample.data(), 4800, 2, 0, 440) == 0);
+        const ns_command n{NS_NOTE, 1, 0, 69, 0, 0, .05, 0, 60};
+        CHECK(!ns_send_demo(e, n, 0, .19));
+        CHECK(!ns_send_demo(e, n, .09, .1));
+        CHECK(!ns_send_demo(e, {NS_NOTE, 1, 0, 69, 1, 0, .05, 0, 60}, 0, .1));
+        CHECK(!ns_send_demo(e, {NS_BACKING}, 0, .1));
+        CHECK(ns_send_demo(e, n, 0, .1));
+        ns_render(e, block.data(), 4800);
+        CHECK(std::abs(block[1000] - .065) < 1e-5);
+        CHECK(std::abs(block[1001] + .065) < 1e-5);
+        CHECK(ns_send(e, {NS_SILENCE}));
+        CHECK(ns_send(e, n));
+        ns_render(e, block.data(), 4800);
+        CHECK(std::abs(block[1000] - .65 * .62 * std::pow(.6, 1.3) * amp / 32768.) < 1e-5);
+        ns_destroy(e);
+    }
+    // 缓起后才渐强的采样。短音应比同力度长音的开头清楚，长音后段仍保留余量。
+    auto swell = [](double duration) {
+        auto *engine = ns_create(NS_AUDIO_ABI, 48000);
+        std::vector<int16_t> sample(9600, 1024);
+        std::fill(sample.begin() + 2400, sample.begin() + 4800, 4096);
+        std::fill(sample.begin() + 4800, sample.end(), 30000);
+        CHECK(ns_zone(engine, sample.data(), sample.size(), 1, 0, 440) == 0);
+        CHECK(ns_send_demo(engine, {NS_NOTE, 1, 0, 69, 0, 0, duration, 0, 60}, 0, .15));
+        std::vector<float> out(2 * 14400);
+        ns_render(engine, out.data(), 14400);
+        CHECK(ns_read(engine).peak <= .65 * .8 + 1e-5);
+        ns_destroy(engine);
+        return out[1000];
+    };
+    const auto sustained = swell(.35);
+    CHECK(sustained > 0 && swell(.08) > sustained);
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    std::vector<int16_t> stereo(22050, 8192);
+    CHECK(ns_pcm(e, stereo.data(), 11025));
+    CHECK(!ns_send(e, {NS_BACKING, 0, 0, 0, 0, 0, .1, 0, 1.1}));
+    CHECK(ns_send(e, {NS_BACKING, 0, 0, 0, 0, 0, .1, 0, .71}));
+    ns_render(e, block.data(), 4800);
+    CHECK(std::abs(block[1000] - .65 * .25 * .71) < 1e-5);
+    CHECK(ns_send(e, {NS_BACKING, 0, 0, 0, 0, .1, .1}));
+    ns_render(e, block.data(), 4800);
+    CHECK(std::abs(block[1000] - .65 * .25) < 1e-5);
+    ns_destroy(e);
+}
+
 static void boundaries() {
     std::vector<int16_t> voice(22050);
     int32_t fields[]{100, 440, 69, 70, 440, 860, 69, 72}, out[8]{};
@@ -465,6 +516,7 @@ int main() {
     plucked();
     phrasing();
     articulationCheck();
+    demoBalance();
     boundaries();
     pitch_review();
     resonance();

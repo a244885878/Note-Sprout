@@ -207,6 +207,17 @@ async function check(page, app) {
   console.log('通过：和弦、示范、暂停、继续、变速、等待练习、正式演奏')
   await compare(page, app)
   await click('我的曲库')
+  const collection = page.getByRole('dialog', { name: /我的曲库/ })
+  const close = collection.locator('button.ant-modal-close')
+  await close.hover()
+  const background = await close.evaluate(async (el) => {
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished))
+    return el.matches(':hover') && globalThis.getComputedStyle(el).backgroundColor
+  })
+  assert.match(background, /^rgb\(/, '曲库关闭按钮悬停应保留不透明底色')
+  await close.click()
+  await collection.waitFor({ state: 'hidden' })
+  await click('我的曲库')
   await page.getByRole('textbox', { name: '在曲库中搜索' }).fill('窗台')
   await button('选择曲目 窗台上的芽').waitFor()
   await click('添加曲子')

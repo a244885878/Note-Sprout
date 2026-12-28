@@ -78,6 +78,14 @@
   color: #32433b;
   background: #fffefaee;
 }
+.ant-modal .ant-modal-close:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ant-modal .ant-modal-close:not(:disabled):active {
+  background: #dcebdc;
+}
 .music-dialog small,
 .collection-foot,
 .instructions {

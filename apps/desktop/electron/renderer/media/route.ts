@@ -44,7 +44,7 @@ export function prepareMedia(player: HTMLAudioElement, context: AudioContext, ap
 
 // 媒体可能在示范预滚期间就开始输出，不能让它抢在原生首键前。
 // 只在起播时调整一次，持续播放中不拉伸时间，也不会跳过伴奏原本的前奏。
-export function alignMedia(player: HTMLAudioElement, seconds: number) {
+export function alignMedia(player: HTMLAudioElement, seconds: number, level = 1) {
   const route = routes.get(player)
   if (!route) return
   const { delay, gate } = route
@@ -53,7 +53,7 @@ export function alignMedia(player: HTMLAudioElement, seconds: number) {
   delay.delayTime.setValueAtTime(wait, now)
   gate.gain.cancelScheduledValues(now)
   gate.gain.setValueAtTime(0, now)
-  gate.gain.setValueAtTime(1, now + wait)
+  gate.gain.setValueAtTime(level, now + wait)
 }
 export function stopMedia(player: HTMLAudioElement) {
   const gate = routes.get(player)?.gate

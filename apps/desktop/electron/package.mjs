@@ -27,12 +27,18 @@ const product = mac ? '音芽.app' : '音芽'
 export const appPath = join(folder, product)
 export const executable = mac ? join(appPath, 'Contents/MacOS/音芽') : join(appPath, '音芽.exe')
 const source = readFileSync(new URL('../src/assets/sprout.svg', import.meta.url), 'utf8')
-// 将演奏室原始矢量标记等比例置于方形图标内。
+// 桌面图标自带浅象牙色底，避免系统给透明标志加上默认灰底。保留网页原始标志。
 export function logo(size) {
-  const svg = source.replace(
-    'viewBox="0 0 44 48"',
-    'width="' + size + '" height="' + size + '" viewBox="-8 -6 60 60"',
-  )
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 90 90">
+    <defs>
+      <linearGradient id="paper" x1="0" y1="0" x2="0.2" y2="1">
+        <stop stop-color="#fffef8"/>
+        <stop offset="1" stop-color="#f7eedb"/>
+      </linearGradient>
+    </defs>
+    <path fill="url(#paper)" d="M34 9H56C74 9 81 16 81 34V56C81 74 74 81 56 81H34C16 81 9 74 9 56V34C9 16 16 9 34 9Z"/>
+    ${source.replace('<svg ', '<svg x="23" y="21" width="44" height="48" ')}
+  </svg>`
   return new Resvg(svg).render().asPng()
 }
 const copy = (src, dest) =>

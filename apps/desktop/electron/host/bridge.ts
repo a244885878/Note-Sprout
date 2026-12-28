@@ -5,6 +5,9 @@ import type { Piano } from './piano'
 import type { BankUpdate } from './samples'
 import type { ReviewTask } from './reviewRequest'
 
+// 只在有主唱旋律的分轨示范中使用。常速 PCM 与保调媒体走同一伴奏电平。
+export const demoBackingGain = 0.71
+
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 export type Strike = {
   id: number
@@ -14,6 +17,7 @@ export type Strike = {
   duration: number
   offset: number
   velocity: number
+  leadRms?: number
   touch?: number
   manual: boolean
   accompaniment?: boolean
@@ -25,7 +29,7 @@ export type Command =
   | { type: 'retime'; id: number; end: number; tail?: number }
   | { type: 'pedal'; down: boolean; depth?: number }
   | { type: 'gain'; value: number }
-  | { type: 'backing'; at: number; from: number; until: number }
+  | { type: 'backing'; at: number; from: number; until: number; vocalDemo?: boolean }
   | { type: 'stopBacking' | 'silence' | 'beginTake' }
 
 export type Studio = {

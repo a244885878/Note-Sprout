@@ -22,6 +22,7 @@ typedef enum {
 enum { NS_TUNE = 1, NS_DECAY = 2, NS_SHALLOW = 8, NS_HALF = 16, NS_DEEP = 24, NS_STRINGS = 32 };
 // NS_PEDAL 的 manual 表示踩下，velocity 可指定 0 到 1 的踏板深度。
 // 踩下且未指定深度（0）时采用当前预设，原声默认全踏。
+// NS_BACKING 的 velocity 为本次伴奏增益，0 表示默认原始音量。
 // 仅传给 ns_swap_bank。每键一份最多 350 毫秒的独立松键录音。
 enum { NS_KEY_UP = 4 };
 typedef struct {
@@ -58,6 +59,8 @@ int ns_send(ns_engine *, ns_command command);
 // 只给一个示范琴音添加有限的踏板尾音。与触键/变速指令同时入队，不改变全局踏板。
 // tail 为原生时钟上的秒数，允许 0.11 至 1.2，不含按键时长。
 int ns_send_with_tail(ns_engine *, ns_command command, double tail);
+// 只给乐队示范的主奏设置起音目标均方根，tail 为 0 时沿用原踏板。
+int ns_send_demo(ns_engine *, ns_command command, double tail, double rms);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);
 void ns_render(ns_engine *, float *stereo, unsigned frames);

@@ -43,6 +43,8 @@ export async function media(page, app) {
         last = -1,
         peak = 0,
         lead = -1,
+        leadEnergy = 0,
+        bandEnergy = 0,
         diff = 0
       for (let index = 0; offset < take.frames; index++) {
         const piece = await api.read(take.id, index)
@@ -51,6 +53,8 @@ export async function media(page, app) {
           const l = piece.band[i],
             r = piece.band[i + 1]
           if (lead < 0 && Math.abs(piece.lead[i]) > 0.0001) lead = offset
+          leadEnergy += piece.lead[i] ** 2
+          bandEnergy += l ** 2
           left[offset] = l
           if (Math.abs(l) > 0.004) {
             if (first < 0) first = offset
@@ -75,6 +79,7 @@ export async function media(page, app) {
         speeds: take.speeds,
         data: !!take.band,
         missing: !!take.missingMedia,
+        balanceDb: 10 * Math.log10(leadEnergy / bandEnergy),
         hz: Math.round((crosses * 48000) / n),
         lead,
         first,
@@ -107,6 +112,9 @@ export async function media(page, app) {
     assert.ok(
       info.peak > 0.05 && info.peak < 0.25 && info.diff < (native ? 1e-7 : info.peak * 0.002),
     )
+    // 原速、变速和移调均在实际录制的两条分轨上核对示范平衡。
+    assert.ok(info.balanceDb > -6 && info.balanceDb < 6)
+    if (native) assert.ok(Math.abs(info.peak - (4300 / 32768) * 0.71) < 0.001)
     assert.ok(Math.abs(info.hz - hz) < 4)
     assert.ok(Math.abs(info.first - info.lead) < 0.04 * 48000)
     await click('停止示范')

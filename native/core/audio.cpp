@@ -20,7 +20,37 @@ struct Zone {
     piano::Sample piano;
     bool isPiano = false;
     int pluck = 0;
-    double strength = 0;
+    double strength = 0, rms = 0, peak = 0, attack = 0;
+    // 在注册采样的控制线程上测量起音的前 200 毫秒。声道按平面排列。
+    void measure() {
+        const int count = std::min(4800, frames);
+        double energy = 0, early = 0;
+        for (int ch = 0; ch < channels; ++ch) {
+            for (int i = 0; i < count; ++i) {
+                const double x = samples[ch * frames + i] / 32768.;
+                strength = std::max(strength, std::abs(x));
+                energy += x * x;
+                if (i < count / 2)
+                    early += x * x;
+            }
+        }
+        rms = std::sqrt(energy / (channels * count));
+        attack = std::sqrt(early / (channels * (count / 2)));
+        // 弓弦和管乐可能在起音之后才达到峰值，保留渐强空间。
+        int maximum = 0;
+        for (const auto s : samples)
+            maximum = std::max(maximum, std::abs(int(s)));
+        peak = maximum / 32768.;
+    }
+    double demoLevel(double level, double target, double seconds) const {
+        if (target <= 0 || rms < 1e-6)
+            return level;
+        // 弱起的短音可能在渐强前就已松键。只补偿缺少的起音能量，最多约 3 dB。
+        const double shortfall = std::clamp(1. - seconds / .25, 0., 1.);
+        const double lift = 1. + shortfall * std::clamp(1. - attack / rms, 0., .4);
+        const double gain = std::max(level, target / rms);
+        return std::min({gain * lift, level * 12. * lift, .58 / strength, .8 * lift / peak});
+    }
 };
 struct Track {
     std::vector<int16_t> data;
@@ -59,6 +89,7 @@ struct Message {
     const Bank *bank = nullptr;
     float tailDepth = -1;
     bool band = false;
+    float leadRms = 0;
     capture::Tap *start = nullptr;
     bool stop = false;
 };
@@ -122,6 +153,7 @@ struct ns_engine {
     const Track *track = nullptr;
     uint64_t from = 0, until = 0;
     double offset = 0;
+    float backingGain = 1;
     std::unique_ptr<capture::Tap> recorder; // 控制线程持有
     capture::Tap *tap = nullptr;            // 回调线程独占，停止发布后不再引用
     std::array<Message, 2048> queue{};
@@ -260,6 +292,9 @@ struct ns_engine {
                   {z.isPiano ? (message.tailDepth >= 0 ? message.tailDepth : depth()) : 0.f},
                   z.isPiano && bool(profile & NS_STRINGS)};
             v->band = message.band;
+            // 分区和力度已确定。只调整示范本音的增益，恢复播放时按原音长度计算。
+            if (message.leadRms > 0)
+                v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz);
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -318,6 +353,7 @@ struct ns_engine {
             target = static_cast<float>(c.velocity);
             break;
         case NS_BACKING:
+            backingGain = c.velocity > 0 ? static_cast<float>(c.velocity) : 1.f;
             from = frame(c.at);
             offset = c.offset * 22050.;
             until = from + frame(c.length);
@@ -348,6 +384,7 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
         (channels != 1 && channels != 2) || loop < 0 || loop >= frames || !(hz > 1 && hz < 24000))
         return -1;
     e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz, {}});
+    e->zones.back().measure();
     return static_cast<int>(e->zones.size() - 1);
 }
 int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
@@ -367,10 +404,6 @@ int ns_pluck(ns_engine *e, int zone, int kind) {
     if (z.channels != 1 || z.isPiano || z.pluck)
         return 0;
     z.pluck = kind;
-    int peak = 0;
-    for (int i = 0; i < std::min(4800, z.frames); ++i)
-        peak = std::max(peak, std::abs(int(z.samples[i])));
-    z.strength = peak / 32768.;
     return 1;
 }
 int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double hz) {
@@ -381,6 +414,7 @@ int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double
     if (e->staging.bytes + size > maxBytes || e->bytes + e->staging.bytes + size > 2 * maxBytes)
         return -1;
     e->staging.entries.push_back({{data, data + frames * channels}, frames, channels, 0, hz, {}});
+    e->staging.entries.back().measure();
     e->staging.bytes += size;
     return local + static_cast<int>(e->staging.entries.size()) - 1;
 }
@@ -425,12 +459,12 @@ int ns_swap_bank(ns_engine *e, int profile) {
 uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
-static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false) {
+static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
         return 0;
-    if (c.op == NS_PEDAL && c.velocity > 1)
+    if ((c.op == NS_PEDAL || c.op == NS_BACKING) && c.velocity > 1)
         return 0;
     if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY | NS_DEEP | NS_STRINGS)))
         return 0;
@@ -447,16 +481,25 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     }
     if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
-    return e->push({c, nullptr, nullptr, tailDepth, band});
+    return e->push({c, nullptr, nullptr, tailDepth, band, leadRms});
 }
 int ns_send(ns_engine *e, ns_command c) {
     return sendNote(e, c, -1);
 }
+static float tailDepth(double tail) {
+    // 与 Damper::release 的收音时长公式互逆，始终小于全踏。
+    return static_cast<float>((tail - .11) / (tail + .27));
+}
 int ns_send_with_tail(ns_engine *e, ns_command c, double tail) {
     if (!c.id || c.manual || (c.op != NS_NOTE && c.op != NS_RETIME) || !(tail >= .11 && tail <= 1.2))
         return 0;
-    // 与 Damper::release 的收音时长公式互逆，始终小于全踏。
-    return sendNote(e, c, static_cast<float>((tail - .11) / (tail + .27)));
+    return sendNote(e, c, tailDepth(tail));
+}
+int ns_send_demo(ns_engine *e, ns_command c, double tail, double rms) {
+    if (c.op != NS_NOTE || c.manual || !(rms >= 0 && rms <= .18) ||
+        (tail != 0 && !(tail >= .11 && tail <= 1.2)))
+        return 0;
+    return sendNote(e, c, tail ? tailDepth(tail) : -1.f, false, static_cast<float>(rms));
 }
 int ns_send_band(ns_engine *e, ns_command c) {
     if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||
@@ -644,7 +687,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             if (k < p.size() / 2) {
                 const size_t next = std::min(k + 1, p.size() / 2 - 1);
                 for (int ch = 0; ch < 2; ++ch) {
-                    const auto value = interpolate(p[2 * k + ch], p[2 * next + ch], f - k);
+                    const auto value =
+                        e->backingGain * interpolate(p[2 * k + ch], p[2 * next + ch], f - k);
                     out[i * 2 + ch] += value;
                     if (tap)
                         tap->channel(i, true)[ch] += value;
