@@ -2,14 +2,16 @@ import type { DemoTrack } from '../../src/piano/legato'
 import type { Song } from '../../src/library/catalog'
 import type { Studio } from '../host/bridge'
 import type { PreviewNote } from '../host/previewRequest'
+import { shapeSections } from './sections'
 import { pedalling } from './pedalling'
 import { ClipError } from './compare/levels'
 
-export type Performance = 'dynamics' | 'articulation' | 'phrasePedal'
+export type Performance = 'dynamics' | 'articulation' | 'phrasePedal' | 'sections'
 export type Shape = {
   line: Int32Array
   plan: Int32Array
   mode: Performance
+  sections?: ReturnType<typeof shapeSections>
   tails?: Float64Array
   tracks?: WeakSet<DemoTrack>
 }
@@ -35,6 +37,11 @@ export async function phrasePlan(
   const plan = await run(Math.round(solo.eighth * 2e6), line)
   if (!(plan instanceof Int32Array) || plan.length !== line.length)
     throw new ClipError('无法计算乐句，请检查曲谱或重试。')
+  if (mode === 'sections') {
+    const sections = shapeSections(solo.demo, plan, harmony, solo.eighth)
+    if (!sections) throw new ClipError('请选择主歌和副歌都有示范音的曲谱，副歌需有标记。')
+    return { line, plan, mode, sections, tracks: new WeakSet([solo.demo]) }
+  }
   if (mode === 'phrasePedal') {
     if (!harmony?.length) throw new ClipError('请选择有和弦标记的旋律谱。')
     return {
@@ -55,7 +62,8 @@ export function shapedVelocity(velocity: number, centiDb: number) {
 }
 
 export function phrasedTouch(shape: Shape | undefined, index: number) {
-  const gain = shape?.mode === 'dynamics' ? shape.plan[index * 4 + 2]! : 0
+  const gain =
+    shape?.mode === 'dynamics' ? shape.plan[index * 4 + 2]! : (shape?.sections?.gains[index] ?? 0)
   const lift = shape?.mode === 'articulation' ? shape.plan[index * 4 + 3]! / 1000 : 0
   return { gain, lift, tail: shape?.tails?.[index] || undefined }
 }
@@ -78,6 +86,10 @@ export function interpret(shape: Shape, events: PreviewNote[], indexes: number[]
   })
 }
 export function nextFocus(shape: Shape, start: number, limit: number) {
+  if (shape.sections) {
+    const list = shape.sections.positions.map((t) => Math.min(limit, t)).filter((t) => t !== start)
+    return list.find((t) => t > start) ?? list[0]
+  }
   const positions: number[] = []
   for (let i = 0; i < shape.line.length / 4; i++) {
     if (!shape.tails?.[i]) continue
@@ -87,6 +99,20 @@ export function nextFocus(shape: Shape, start: number, limit: number) {
   return positions.find((t) => t > start) ?? positions[0]
 }
 export function phraseSummary(shape: Shape, indexes: number[]) {
+  if (shape.sections) {
+    const section = shape.sections
+    const count = indexes.filter((i) => section.chorus[i] === 1).length
+    const changes = indexes.filter((i) => section.gains[i]).length
+    return (
+      '本段涉及 ' +
+      indexes.length +
+      ' 个音，含 ' +
+      count +
+      ' 个标记为副歌的音。共调整 ' +
+      changes +
+      ' 个音的力度。'
+    )
+  }
   if (shape.mode === 'phrasePedal') {
     const tails = indexes.map((i) => shape.tails?.[i] ?? 0).filter(Boolean)
     return (

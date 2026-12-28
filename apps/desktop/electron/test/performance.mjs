@@ -43,10 +43,18 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
     await click('选择曲目 ' + title)
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
   }
-  const other = JSON.parse(file.buffer)
+  const base = JSON.parse(file.buffer)
+  if (subject === '段落变化') {
+    const [a, b] = base.sections[0].bars
+    base.sections = [
+      { name: '前段', bars: [a] },
+      { name: '后段', chorus: true, bars: [b] },
+    ]
+  }
+  const other = structuredClone(base)
   other.phrasing.at(-1)[3] -= 6
   await add({ ...file, buffer: Buffer.from(JSON.stringify(other)) }, '另一个版本')
-  await add(file, '乐句验收')
+  await add({ ...file, buffer: Buffer.from(JSON.stringify(base)) }, '乐句验收')
   const score = await library(page)
   await app.evaluate(({ ipcMain }) => {
     globalThis.phraseEvents = []
@@ -77,7 +85,7 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
   await leave()
   const after = await run()
   assert.notDeepEqual(after, initial)
-  const field = subject === '乐句力度' ? 'velocity' : 'duration'
+  const field = subject === '连奏与换气' ? 'duration' : 'velocity'
   for (const [i, n] of after.entries()) {
     if (subject === '乐句踏板') {
       const plain = { ...n }

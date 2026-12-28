@@ -214,6 +214,39 @@ async function verify(paths) {
             ...measure(openAudio, pedalled, bytes.subarray(44), 'original'),
             版本: 'phrasePedal',
           })
+          const flags = new Set(
+            events.map(
+              (e) => song.harmony[Math.floor((e.at + 1e-6) / (song.solo.eighth * 8))]?.chorus,
+            ),
+          )
+          if (flags.has(true) && flags.has(false)) {
+            const arranged = await phrasePlan(
+              song,
+              async (beat, line) => addon.phrasing(beat, line),
+              'sections',
+            )
+            const section = interpret(arranged, events, indexes)
+            let stronger = 0,
+              lighter = 0
+            for (const [j, event] of section.entries()) {
+              const original = events[j]
+              assert.deepEqual({ ...event, velocity: original.velocity }, original)
+              const delta = 26 * Math.log10(event.velocity / original.velocity)
+              assert.ok(delta >= -1.051 && delta <= 1.151)
+              if (delta > 0) stronger++
+              if (delta < 0) lighter++
+            }
+            console.log(
+              '乐句转段、增减力度音数',
+              arranged.sections.positions.length,
+              stronger,
+              lighter,
+            )
+            results.push({
+              ...measure(openAudio, section, bytes.subarray(44), 'original'),
+              版本: 'sections',
+            })
+          }
         }
       }
       console.table(results)

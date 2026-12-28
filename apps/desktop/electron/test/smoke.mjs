@@ -381,6 +381,12 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--sections')
+  await desktop((page, app) =>
+    process.argv.length > 3
+      ? passages(page, process.argv.slice(3), '段落变化', '下一处转段')
+      : performanceTrial(page, app, '段落变化'),
+  )
 else if (process.argv[2] === '--phrase-pedal')
   await desktop((page, app) =>
     process.argv.length > 3

@@ -327,8 +327,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                   />
                 </label>
                 {focus !== undefined && (
-                  <Button aria-label="下一处踏板" onClick={() => update(song, focus)}>
-                    下一处踏板
+                  <Button
+                    aria-label={piano === 'sections' ? '下一处转段' : '下一处踏板'}
+                    onClick={() => update(song, focus)}
+                  >
+                    {piano === 'sections' ? '下一处转段' : '下一处踏板'}
                   </Button>
                 )}
               </Flex>

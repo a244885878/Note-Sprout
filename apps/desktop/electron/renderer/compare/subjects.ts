@@ -20,6 +20,7 @@ export const experiments = {
   dynamics: '乐句力度',
   articulation: '连奏与换气',
   phrasePedal: '乐句踏板',
+  sections: '段落变化',
 } satisfies Record<Subject, string>
 
 export const depths = [
@@ -32,6 +33,7 @@ export const performanceHelp = {
   dynamics: '只变力度，保持采样、起止和伴奏不变。',
   articulation: '只变松键时机，保持力度、落键和伴奏不变。',
   phrasePedal: '只变踏板余响，换和弦与换气前收住。',
+  sections: '按副歌标记调整强弱，保留原有落键与松键。',
 } satisfies Record<Performance, string>
 export function isPerformance(name: Subject): name is Performance {
   return Object.hasOwn(performanceHelp, name)
@@ -76,6 +78,8 @@ export const descriptions = {
 export function versionsFor(name: Subject) {
   if (isPedal(name)) return ['原有收音', experiments[name]]
   switch (name) {
+    case 'sections':
+      return ['原谱力度', '段落变化']
     case 'phrasePedal':
       return ['原声收音', '乐句踏板']
     case 'articulation':
