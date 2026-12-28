@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { samples } from './samples.mjs'
 
 export async function compare(page, app, paired = false) {
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
@@ -50,19 +51,14 @@ export async function compare(page, app, paired = false) {
   assert.equal(await button('更喜欢 B').isDisabled(), true)
   if (!paired) {
     assert.equal(await page.evaluate(() => globalThis.noteSprout.setPiano('__proto__')), false)
-    const select = async (field, option) => {
+    const select = async (field, option, ready = true) => {
       await dialog.getByRole('combobox', { name: field }).click()
       await page
         .locator('.ant-select-item-option-content')
-        .getByText(option, { exact: true })
-        .or(
-          page
-            .locator('.ant-select-item-option-content')
-            .filter({ hasText: new RegExp('^' + option + '$') }),
-        )
+        .filter({ hasText: new RegExp('^' + option + '$') })
         .first()
         .click()
-      await play.waitFor({ timeout: 12000 })
+      if (ready) await play.waitFor({ timeout: 12000 })
     }
     await select('对照项目', '长音音准')
     await select('试键音高', '低音 A2')
@@ -81,6 +77,7 @@ export async function compare(page, app, paired = false) {
     await button('恢复原声').waitFor({ state: 'hidden' })
     await play.waitFor()
     console.log('通过：试键、校音、尾音、演奏室试用和恢复原声')
+    await samples(dialog, button, select)
   }
   const start = dialog.getByRole('spinbutton', { name: '起点秒数' })
   if (await start.isEnabled()) {
@@ -95,6 +92,12 @@ export async function compare(page, app, paired = false) {
   await page.keyboard.press('Escape')
   await page.locator('.music-dialog.comparison').waitFor({ state: 'detached' })
   await button('钢琴对照').waitFor()
+  await page.waitForFunction(
+    () => !!globalThis.document.activeElement?.closest('.music-dialog.collection'),
+  )
+  await page.keyboard.press('Escape')
+  await page.locator('.music-dialog.collection').waitFor({ state: 'detached' })
+  await click('我的曲库')
   await click('钢琴对照')
   await dialog.waitFor()
   await dialog.getByRole('button', { name: '关闭' }).click()

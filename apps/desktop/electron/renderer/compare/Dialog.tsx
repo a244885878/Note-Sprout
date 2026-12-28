@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, InputNumber, Modal, Segmented, Select, Slider, Switch } from 'antd'
 import {
   CaretRightOutlined,
@@ -11,7 +11,16 @@ import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { studio } from '../audio'
 import type { Piano } from '../../host/piano'
-import { experiments, prepareClip, scoreRange, type Clip } from './render'
+import {
+  experiments,
+  prepareClip,
+  scoreRange,
+  withSamples,
+  type Clip,
+  type Subject,
+} from './render'
+import { defaultKey, keyName, type Bank } from '../samples/bank'
+import { ImportSamples } from '../samples/Import'
 import { ClipError, rate } from './levels'
 import { createAudition } from './player'
 import './compare.css'
@@ -148,7 +157,14 @@ function Listening({
     setCursor(0)
   }
   const versions =
-    clip.piano === 'original' ? ['网页版', '桌面原生'] : ['原生原声', experiments[clip.piano]]
+    clip.piano === 'layers'
+      ? ['固定一档', '多力度实录']
+      : clip.piano === 'recorded'
+        ? ['内置钢琴', '多力度实录']
+        : clip.piano === 'original'
+          ? ['网页版', '桌面原生']
+          : ['原生原声', experiments[clip.piano]]
+  const live = withSamples(clip.piano) ? undefined : clip.piano
   const labels = reversed ? [...versions].reverse() : versions
   return (
     <>
@@ -229,12 +245,8 @@ function Listening({
               {clip.values.trimDb.toFixed(1)} dB。结果仅本次可见。
             </span>
             <Flex gap={8} wrap>
-              {clip.piano !== 'original' && studio()?.native && trial.current !== clip.piano && (
-                <Button
-                  type="primary"
-                  loading={trial.busy}
-                  onClick={() => trial.change(clip.piano)}
-                >
+              {live && live !== 'original' && studio()?.native && trial.current !== live && (
+                <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
                   在演奏室试用{experiments[clip.piano]}
                 </Button>
               )}
@@ -252,7 +264,10 @@ function Listening({
 export default function Dialog({ current, close }: { current: Song; close: () => void }) {
   const { entries } = useCollection()
   const { volume } = useContext(PreviewSettings)
-  const [open, setOpen] = useState(true)
+  // 懒加载的首次渲染可能被 React 放弃。挂载后再打开，避免未提交的
+  // Portal 在键盘弹窗栈中占位，导致返回曲库后 Esc 无响应。
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => setOpen(true), [])
   const [song, setSong] = useState(current)
   const { limit, duration } = scoreRange(song)
   const [start, setStart] = useState(() => scoreRange(current).initial)
@@ -260,7 +275,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [issue, setIssue] = useState('')
   const [revision, retry] = useState(0)
   const [pending, setPending] = useState(true)
-  const [piano, setPiano] = useState<Piano>('original')
+  const [piano, setPiano] = useState<Subject>('original')
+  const [bank, setBank] = useState<Bank>()
+  const local = withSamples(piano)
+  const ready = !local || !!bank
+  const testLabel = local ? '力度试键' : '长按试键'
   const [key, setKey] = useState<number>()
   const [currentPiano, setCurrentPiano] = useState<Piano>(session)
   const [busy, setBusy] = useState(false)
@@ -279,10 +298,10 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     }
   }
   useEffect(() => {
-    if (!open) return
+    if (!open || !ready) return
     const request = new AbortController()
     const launch = setTimeout(() => {
-      void prepareClip(song, start, request.signal, piano, key)
+      void prepareClip(song, start, request.signal, piano, key, bank)
         .then((next) => {
           if (!request.signal.aborted) {
             setClip(next)
@@ -300,7 +319,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
       clearTimeout(launch)
       request.abort()
     }
-  }, [song, start, open, revision, piano, key])
+  }, [song, start, open, revision, piano, key, bank, ready])
   function update(next: Song, time: number, setting = piano, held: number | null = key ?? null) {
     if (next === song && time === start && setting === piano && held === (key ?? null) && !issue)
       return
@@ -338,89 +357,146 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               className="comparison-subject"
               value={piano}
               options={Object.entries(experiments).map(([value, label]) => ({ value, label }))}
-              onChange={(value: Piano) =>
-                update(song, start, value, value === 'original' ? null : 69)
+              onChange={(value: Subject) =>
+                update(
+                  song,
+                  start,
+                  value,
+                  value === 'original'
+                    ? null
+                    : withSamples(value)
+                      ? local
+                        ? (key ?? null)
+                        : defaultKey(bank)
+                      : 69,
+                )
               }
             />
           </label>
           {piano === 'original' ? (
             <p>两版等响度，顺序随机。</p>
           ) : (
-            <Segmented
-              aria-label="试听内容"
-              options={['长按试键', '曲谱片段']}
-              value={key === undefined ? '曲谱片段' : '长按试键'}
-              onChange={(v) => update(song, start, piano, v === '长按试键' ? 69 : null)}
-            />
+            ready && (
+              <Segmented
+                aria-label="试听内容"
+                options={[testLabel, '曲谱片段']}
+                value={key === undefined ? '曲谱片段' : testLabel}
+                onChange={(v) =>
+                  update(
+                    song,
+                    start,
+                    piano,
+                    v === testLabel ? defaultKey(local ? bank : undefined) : null,
+                  )
+                }
+              />
+            )
           )}
         </Flex>
-        {key !== undefined ? (
-          <Flex gap={12} align="center" wrap>
-            <label>
-              音高
-              <Select
-                aria-label="试键音高"
-                className="comparison-subject"
-                value={key}
-                options={[
-                  { label: '低音 A2', value: 45 },
-                  { label: '中音 A3', value: 57 },
-                  { label: '中音 A4', value: 69 },
-                  { label: '高音 A5', value: 81 },
-                ]}
-                onChange={(value) => update(song, start, piano, value)}
-              />
-            </label>
-            <p>同一琴键长按 5 秒，留意后半段的变化。</p>
-          </Flex>
-        ) : (
-          <>
+        {local && (
+          <ImportSamples
+            open={open}
+            bank={bank}
+            onChange={(next) => {
+              setClip(undefined)
+              setIssue('')
+              setPending(true)
+              setBank(next)
+              setKey(defaultKey(next))
+            }}
+          />
+        )}
+        {ready &&
+          (key !== undefined ? (
             <Flex gap={12} align="center" wrap>
-              <Select
-                showSearch={{ optionFilterProp: 'label' }}
-                aria-label="对照曲目"
-                className="comparison-song"
-                value={entries.find((e) => e.song === song)?.id ?? song.title}
-                options={entries.map((e) => ({ value: e.id, label: e.song.title }))}
-                onChange={(key) => {
-                  const next = entries.find((e) => e.id === key)?.song
-                  if (next) update(next, scoreRange(next).initial)
-                }}
-              />
               <label>
-                起点{' '}
-                <InputNumber
-                  aria-label="起点秒数"
-                  suffix="秒"
-                  disabled={!limit}
-                  min={0}
-                  max={limit}
-                  precision={0}
-                  value={start}
-                  onChange={(n) => {
-                    if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
-                  }}
+                音高
+                <Select
+                  aria-label="试键音高"
+                  virtual={false}
+                  className="comparison-subject"
+                  value={key}
+                  options={
+                    local && bank
+                      ? [...bank.keys()].map((value) => ({ label: keyName(value), value }))
+                      : [
+                          { label: '低音 A2', value: 45 },
+                          { label: '中音 A3', value: 57 },
+                          { label: '中音 A4', value: 69 },
+                          { label: '高音 A5', value: 81 },
+                        ]
+                  }
+                  onChange={(value) => update(song, start, piano, value)}
                 />
               </label>
+              <p>
+                {local
+                  ? '同一琴键由轻到重，连续弹奏六次。'
+                  : '同一琴键长按 5 秒，留意后半段的变化。'}
+              </p>
             </Flex>
-            {limit > 0 && (
-              <div className="comparison-range">
-                <span>{stamp(0)}</span>
-                <Slider
-                  min={0}
-                  max={Math.max(1, limit)}
-                  disabled={!limit}
-                  value={start}
-                  ariaLabelForHandle="片段起点"
-                  tooltip={{ formatter: (n) => stamp(n ?? 0) }}
-                  onChange={(value) => update(song, value)}
+          ) : (
+            <>
+              <Flex gap={12} align="center" wrap>
+                <Select
+                  showSearch={{ optionFilterProp: 'label' }}
+                  aria-label="对照曲目"
+                  className="comparison-song"
+                  value={entries.find((e) => e.song === song)?.id ?? song.title}
+                  options={entries.map((e) => ({ value: e.id, label: e.song.title }))}
+                  onChange={(key) => {
+                    const next = entries.find((e) => e.id === key)?.song
+                    if (next) update(next, scoreRange(next).initial)
+                  }}
                 />
-                <span>{stamp(limit)}</span>
-              </div>
-            )}
-          </>
+                <label>
+                  起点{' '}
+                  <InputNumber
+                    aria-label="起点秒数"
+                    suffix="秒"
+                    disabled={!limit}
+                    min={0}
+                    max={limit}
+                    precision={0}
+                    value={start}
+                    onChange={(n) => {
+                      if (n !== null) update(song, Math.max(0, Math.min(limit, Math.round(n))))
+                    }}
+                  />
+                </label>
+              </Flex>
+              {limit > 0 && (
+                <div className="comparison-range">
+                  <span>{stamp(0)}</span>
+                  <Slider
+                    min={0}
+                    max={Math.max(1, limit)}
+                    disabled={!limit}
+                    value={start}
+                    ariaLabelForHandle="片段起点"
+                    tooltip={{ formatter: (n) => stamp(n ?? 0) }}
+                    onChange={(value) => update(song, value)}
+                  />
+                  <span>{stamp(limit)}</span>
+                </div>
+              )}
+            </>
+          ))}
+        {ready && local && (
+          <p>
+            {piano === 'layers'
+              ? '同一套录音，比较固定一档和随力度换档。'
+              : '比较内置钢琴和本机多力度录音。'}
+            {clip?.coverage &&
+              key === undefined &&
+              '实录覆盖 ' +
+                clip.coverage.covered +
+                ' / ' +
+                clip.coverage.total +
+                ' 音（含预滚），其余沿用内置钢琴。'}
+          </p>
         )}
-        {pending && (
+        {pending && ready && (
           <div className="comparison-loading" role="status">
             正在准备 {key === undefined ? duration : 6} 秒对照…
           </div>

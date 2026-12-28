@@ -38,16 +38,20 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
         child.kill()
         return
       }
-      const notes = input.notes.map(({ tone, midi, at, duration, offset, velocity }) => ({
-        tone,
-        midi,
-        at,
-        duration,
-        offset,
-        velocity,
-      }))
+      const notes = input.notes.map(
+        ({ tone, midi, at, duration, offset, velocity, recording }) => ({
+          tone,
+          midi,
+          at,
+          duration,
+          offset,
+          velocity,
+          recording,
+        }),
+      )
+      const recordings = input.recordings?.map(({ key, channels, pcm }) => ({ key, channels, pcm }))
       try {
-        child.postMessage({ frames, notes, piano: input.piano })
+        child.postMessage({ frames, notes, piano: input.piano, recordings })
       } catch {
         finish()
       }

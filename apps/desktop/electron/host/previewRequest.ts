@@ -1,17 +1,45 @@
 import type { Strike } from './bridge'
 import { isPiano, type Piano } from './piano'
 
-export type PreviewNote = Omit<Strike, 'id' | 'manual'>
-export type Preview = { frames: number; notes: PreviewNote[]; piano?: Piano }
+export type Recording = { key: number; channels: number; pcm: Uint8Array }
+export type PreviewNote = Omit<Strike, 'id' | 'manual'> & { recording?: number }
+export type Preview = {
+  frames: number
+  notes: PreviewNote[]
+  piano?: Piano
+  recordings?: Recording[]
+}
 const valid = (n: unknown, min: number, max: number) =>
   typeof n === 'number' && n >= min && n <= max
 const layers = new Set(['piano', 'gentle', 'normal', 'firm'])
+export const sampleLimit = 6 * 24000
+export const maxDistance = 2
+export const previewBytes = 64 * 1024 * 1024
+
+export function validRecording(data: Recording) {
+  if (
+    !data ||
+    !Number.isInteger(data.key) ||
+    !valid(data.key, 21, 108) ||
+    (data.channels !== 1 && data.channels !== 2) ||
+    !(data.pcm instanceof Uint8Array)
+  )
+    return false
+  const frames = data.pcm.length / (2 * data.channels)
+  return (
+    Number.isInteger(frames) &&
+    valid(frames, 2400, sampleLimit) &&
+    data.pcm.byteLength === data.pcm.buffer.byteLength
+  )
+}
 
 // 每次只离线渲染一个短片段，含预滚与余音。进程间不接受文件路径或任意演奏命令。
 export function isPreview(input: unknown): input is Preview {
   if (!input || typeof input !== 'object') return false
-  const { frames, notes, piano } = input as Preview
+  const { frames, notes, piano, recordings = [] } = input as Preview
   if (
+    !Array.isArray(recordings) ||
+    recordings.length > 256 ||
     (piano !== undefined && !isPiano(piano)) ||
     !Number.isInteger(frames) ||
     !valid(frames, 1, 16 * 48000) ||
@@ -20,6 +48,13 @@ export function isPreview(input: unknown): input is Preview {
     notes.length > 1024
   )
     return false
+  let bytes = 0
+  for (const data of recordings) {
+    if (!validRecording(data)) return false
+    bytes += data.pcm.byteLength
+    if (bytes > previewBytes) return false
+  }
+  const used = new Set<number>()
   let previous = 0
   for (const n of notes) {
     if (
@@ -34,7 +69,16 @@ export function isPreview(input: unknown): input is Preview {
       !valid(n.velocity, 0, 127)
     )
       return false
+    if (n.recording !== undefined) {
+      if (
+        !Number.isInteger(n.recording) ||
+        !valid(n.recording, 0, recordings.length - 1) ||
+        Math.abs(recordings[n.recording]!.key - n.midi) > maxDistance
+      )
+        return false
+      used.add(n.recording)
+    }
     previous = n.at
   }
-  return true
+  return used.size === recordings.length
 }

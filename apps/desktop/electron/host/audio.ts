@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import type { Command } from './bridge'
 import { isPiano, profile } from './piano'
+import type { Recording } from './previewRequest'
 
 type Status = {
   frames: number
@@ -29,7 +30,7 @@ type Addon = {
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
 
-export function openAudio(mode: 'live' | 'muted' | 'offline') {
+export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recording[]) {
   const addon = createRequire(__filename)('./audio.node') as Addon
   if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
   const zones = new Map<string, { key: number; index: number }[]>()
@@ -58,6 +59,18 @@ export function openAudio(mode: 'live' | 'muted' | 'offline') {
       )
     }
   }
+  if (mode === 'offline')
+    recordings?.forEach(({ key, pcm, channels }, i) => {
+      const index = addon.zone(
+        pcm,
+        pcm.length / (2 * channels),
+        channels,
+        0,
+        440 * 2 ** ((key - 69) / 12),
+      )
+      if (index < 0) throw new Error('单音采样无效')
+      zones.set('sample-' + i, [{ key, index }])
+    })
   // 合成伴奏中的三种打击乐使用短的预生成波形，音频线程只读采样。
   for (const name of ['kick', 'snare', 'hat']) {
     const data = new Int16Array(name === 'hat' ? 1536 : name === 'snare' ? 3960 : 5280)
