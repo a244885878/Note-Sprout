@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "inspect.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,27 @@
             std::exit(1);                                                                              \
         }                                                                                              \
     } while (0)
+
+static void boundaries() {
+    std::vector<int16_t> voice(22050);
+    int32_t fields[]{100, 440, 69, 70, 440, 860, 69, 72}, out[8]{};
+    auto inspect = [&]() {
+        return ns_inspect(NS_INSPECT_ABI, NS_BOUNDARY, voice.data(), voice.size(), fields, 2, out);
+    };
+    CHECK(inspect() && out[2] == 440 && out[7] == 440);
+    for (int i = 0; i < 22050; ++i)
+        voice[i] = std::lround(7000 * std::sin(6.283185307179586 * 440 * i / 22050));
+    CHECK(inspect());
+    CHECK(out[0] == 69 && out[1] == 70 && out[2] == 433 && out[3] == 100);
+    CHECK(out[4] == 69 && out[5] == 72 && out[6] == 860 && out[7] == 440);
+    CHECK(fields[1] == 440 && fields[4] == 440);
+    CHECK(!ns_inspect(NS_INSPECT_ABI, NS_BOUNDARY, nullptr, voice.size(), fields, 2, out));
+    CHECK(!ns_inspect(NS_INSPECT_ABI, -1, voice.data(), voice.size(), fields, 2, out));
+    CHECK(!ns_inspect(0, NS_BOUNDARY, voice.data(), voice.size(), fields, 2, out));
+    fields[4] = 439;
+    CHECK(!inspect());
+    std::puts("PASS: isolated boundaries, silence, repeat, immutable input, ABI and overlap");
+}
 
 static void banks() {
     auto *e = ns_create(NS_AUDIO_ABI, 48000);
@@ -228,6 +250,7 @@ static void resonance() {
 }
 
 int main() {
+    boundaries();
     resonance();
     halfPedal();
     keyUp();

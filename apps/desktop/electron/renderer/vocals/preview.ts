@@ -1,0 +1,55 @@
+import { studio } from '../audio'
+import { accompaniment, headroom, rate } from '../compare/levels'
+import { plan } from '../compare/plan'
+import type { Edge } from './changes'
+import { type Session, vocalRate } from './input'
+
+function soloVoice(voice: Int16Array, start: number, frames: number) {
+  const pcm = new Float32Array(frames * 2)
+  for (let i = 0; i < frames; i++) {
+    const source = (start + i / rate) * vocalRate
+    const k = Math.floor(source)
+    if (k >= voice.length) break
+    const first = voice[k]!,
+      next = voice[k + 1] ?? first
+    pcm[2 * i] = pcm[2 * i + 1] = ((first + (source - k) * (next - first)) * 0.65) / 32768
+  }
+  return pcm
+}
+
+// 固定同一架钢琴、力度、曲首和伴奏。仅移动当前交界的这一对松键和落键。
+export async function preview(session: Session, edge: Edge, signal: AbortSignal) {
+  const api = studio()
+  if (!api) throw new Error('请在桌面端复核。')
+  const { source, samples, voice, notes } = session
+  const start = Math.max(0, notes[edge.index]![0] / 1000 - 1.65)
+  const { events, indexes, frames, skip } = plan(source.song, start, 3.6)
+  const changes = events.map((event, i) => {
+    const index = indexes[i]!
+    if (index === edge.index - 1)
+      return { ...event, duration: event.duration + (edge.stop - notes[index]![1]) / 1000 }
+    if (index === edge.index) {
+      const delta = (edge.start - notes[index]![0]) / 1000
+      return { ...event, at: event.at + delta, duration: event.duration - delta }
+    }
+    return event
+  })
+  const cancel = () => api.cancelPreview()
+  signal.throwIfAborted()
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    const render = async (notes: typeof events) => {
+      signal.throwIfAborted()
+      const pcm = await api.preview({ frames, notes, piano: 'original' })
+      signal.throwIfAborted()
+      return pcm.subarray(skip * 2)
+    }
+    const reference = await render(events)
+    const candidate = await render(changes)
+    const band = samples && accompaniment(samples, start, frames - skip)
+    headroom(reference, candidate, band)
+    return { reference, candidate, band, voice: soloVoice(voice, start, frames - skip) }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}

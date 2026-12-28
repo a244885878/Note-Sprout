@@ -32,6 +32,29 @@ function compare(pcm, notes, name) {
     })
     assert.equal(differences, 0, name + ' 与网页复核结果不一致，模式 ' + mode)
   }
+  const edges = review(pcm, input, 3)
+  let moves = 0,
+    repeats = 0,
+    attack = 0,
+    release = 0
+  for (const [i, [on, off, key, velocity]] of notes.entries()) {
+    const [pitch, level, end, start] = edges.subarray(4 * i, 4 * i + 4)
+    assert.equal(pitch, key)
+    assert.equal(level, velocity)
+    attack = Math.max(attack, Math.abs(start - on))
+    release = Math.max(release, Math.abs(end - off))
+    assert.ok(end - start >= 30 && attack <= 20 && release <= 37)
+    if (i === 0) assert.equal(start, on)
+    else {
+      assert.ok(edges[4 * i - 2] <= start)
+      if (start !== on || edges[4 * i - 2] !== notes[i - 1][1]) {
+        moves++
+        if (key === notes[i - 1][2]) repeats++
+      }
+    }
+    if (i === notes.length - 1) assert.equal(end, off)
+  }
+  console.log('交界建议及最大变化（毫秒）', { moves, repeats, attack, release })
   assert.ok(pcm.every((value, i) => value === snapshot[i]))
   assert.ok(input.every((value, i) => value === notes[i >> 2][i % 4]))
   console.log('通过原生与网页逐项对照', name)

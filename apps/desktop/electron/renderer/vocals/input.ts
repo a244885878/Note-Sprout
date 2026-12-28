@@ -1,0 +1,95 @@
+import { originalFile } from '../../../src/collection/cache'
+import { readBacking } from '../../../src/band/recordingPcm'
+import { readPhrasing } from '../../../src/library/phrasing'
+import { recoverPcm } from '../../../src/transcribe/residual'
+import { inspect } from '../review'
+import { boundaries, type Source } from './changes'
+
+export const vocalRate = 22050
+export function canRecover(source: Source) {
+  return source.data.backing && !source.data.sheet.title
+}
+
+async function readVoice(input: File, signal: AbortSignal) {
+  const invalid = new Error('请选择 6 分钟以内、从曲首对齐的单声道或双声道 PCM16 WAV。')
+  if (input.size <= 44 || input.size > 64 * 1024 * 1024 || !/\.wav$/i.test(input.name))
+    throw invalid
+  const buffer = await input.arrayBuffer()
+  signal.throwIfAborted()
+  const header = new DataView(buffer)
+  const id = (at: number) => String.fromCharCode(...new Uint8Array(buffer, at, 4))
+  if (id(0) !== 'RIFF' || id(8) !== 'WAVE' || header.getUint32(4, true) + 8 !== buffer.byteLength)
+    throw invalid
+  let channels = 0,
+    rate = 0
+  for (let i = 12; i + 8 <= buffer.byteLength;) {
+    const size = header.getUint32(i + 4, true)
+    const start = i + 8
+    if (start + size > buffer.byteLength) throw invalid
+    if (id(i) === 'fmt ') {
+      if (
+        size < 16 ||
+        header.getUint16(start, true) !== 1 ||
+        header.getUint16(start + 14, true) !== 16
+      )
+        throw invalid
+      channels = header.getUint16(start + 2, true)
+      rate = header.getUint32(start + 4, true)
+    }
+    if (id(i) === 'data') {
+      if (
+        (channels !== 1 && channels !== 2) ||
+        rate < 8000 ||
+        rate > 192000 ||
+        size % (channels * 2) ||
+        !size ||
+        size > rate * 360 * channels * 2
+      )
+        throw invalid
+      if (channels === 1 && rate === vocalRate)
+        return new Int16Array(buffer.slice(start, start + size))
+      let audio
+      try {
+        audio = await new OfflineAudioContext(1, 1, vocalRate).decodeAudioData(buffer)
+      } catch {
+        throw invalid
+      }
+      signal.throwIfAborted()
+      if (audio.numberOfChannels !== channels || audio.duration > 360) throw invalid
+      const a = audio.getChannelData(0),
+        b = audio.getChannelData(channels - 1)
+      return Int16Array.from(a, (v, j) =>
+        Math.max(-32768, Math.min(32767, Math.round((v + b[j]!) * 16384))),
+      )
+    }
+    i = start + size + (size % 2)
+  }
+  throw invalid
+}
+
+export type Session = Awaited<ReturnType<typeof prepare>>
+export async function prepare(source: Source, file: File | undefined, signal: AbortSignal) {
+  const notes = readPhrasing(source.data.sheet.phrasing, 360)
+  if (!notes?.length) throw new Error('请选一份有逐音时间的谱。')
+  const backing = source.data.backing ? await originalFile('backing:' + source.id) : undefined
+  signal.throwIfAborted()
+  const samples = backing && (await readBacking(backing))
+  if (source.data.backing && !samples) throw new Error('曲库里的伴奏不完整，请重新导入。')
+  let voice: Int16Array
+  if (file) voice = await readVoice(file, signal)
+  else {
+    const original = canRecover(source) && backing ? await originalFile(source.id) : undefined
+    signal.throwIfAborted()
+    const recovered = original && backing && (await recoverPcm(original, backing, signal))
+    if (!recovered) throw new Error('无法从这首曲子恢复人声，请选择单独的人声 WAV。')
+    voice = new Int16Array(recovered)
+  }
+  signal.throwIfAborted()
+  if (
+    (samples && Math.abs(samples.byteLength / 4 - voice.length) > vocalRate * 0.05) ||
+    notes.at(-1)![1] > Math.ceil((voice.length * 1000) / vocalRate)
+  )
+    throw new Error('人声与曲谱或伴奏时长不符，请使用同一版本并保留开头的空白。')
+  const result = await inspect('boundary', voice, notes, signal)
+  return { source, backing, samples, voice, notes, edges: boundaries(notes, result) }
+}

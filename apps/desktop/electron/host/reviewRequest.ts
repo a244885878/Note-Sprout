@@ -1,4 +1,4 @@
-export const modes = { performance: 0, timing: 1, layers: 2 } as const
+export const modes = { performance: 0, timing: 1, layers: 2, boundary: 3 } as const
 export type ReviewTask = {
   id: number
   pcm: Int16Array

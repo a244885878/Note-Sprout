@@ -1,0 +1,113 @@
+import type { Entry } from '../../../src/collection/context'
+import type { Definition } from '../../../src/importer/definition'
+import { readExpression } from '../../../src/library/expression'
+import { readPhrasing, type Phrasing } from '../../../src/library/phrasing'
+
+export type Score = Extract<Definition, { format: 'JSON' }>
+export type Source = Entry & { data: Score }
+export function eligible(row: Entry): row is Source {
+  return (
+    row.data?.format === 'JSON' &&
+    !row.data.sheet.instrumental &&
+    Array.isArray(row.data.sheet.phrasing) &&
+    row.data.sheet.phrasing.length > 1 &&
+    !!row.song.solo.demo?.length
+  )
+}
+export type Edge = {
+  index: number
+  stop: number
+  start: number
+  repeated: boolean
+  amount: number
+}
+
+export function boundaries(notes: Phrasing, result: Int32Array) {
+  const invalid = () => new Error('时值复核结果与原谱不符，请重新分析。')
+  if (!notes.length || result.length !== notes.length * 4) throw invalid()
+  const edges: Edge[] = []
+  for (let i = 0; i < notes.length; i++) {
+    const [on, off, key, velocity] = notes[i]!
+    const p = i * 4
+    const start = result[p + 3]!,
+      end = result[p + 2]!
+    if (
+      result[p] !== key ||
+      result[p + 1] !== velocity ||
+      end - start < 30 ||
+      Math.abs(start - on) > 20 ||
+      Math.abs(end - off) > 37 ||
+      (!i && start !== on) ||
+      (i === notes.length - 1 && end !== off)
+    )
+      throw invalid()
+    if (!i) continue
+    const left = notes[i - 1]!
+    const stop = result[p - 2]!
+    // 两侧作为同一项处理。相邻交界可单独采用，各自仍须留下有效时长。
+    if (stop > start || stop < left[0] + 30 || start > off - 30) throw invalid()
+    const amount = Math.max(Math.abs(stop - left[1]), Math.abs(start - on))
+    if (amount) edges.push({ index: i, stop, start, amount, repeated: left[2] === key })
+  }
+  return edges
+}
+
+export function applyEdges(notes: Phrasing, edges: Edge[]) {
+  const next: Phrasing = notes.map((n) => [...n])
+  for (const edge of edges) {
+    next[edge.index - 1]![1] = edge.stop
+    next[edge.index]![0] = edge.start
+  }
+  return readPhrasing(next, 360)!
+}
+
+// 只在本音的表情曲线上取值。延长时沿用端点，不借相邻音的响度和音高。
+function moveCurve(raw: unknown, before: Phrasing[number], after: Phrasing[number]) {
+  if (before[0] === after[0] && before[1] === after[1]) return raw
+  const curve = readExpression(raw, before[1] - before[0])
+  if (!curve) return raw
+  const step = curve.step * 1000
+  const count = Math.ceil((after[1] - after[0]) / step)
+  const shift = Math.round((after[0] - before[0]) / step)
+  const move = (values: number[]) =>
+    Array.from(
+      { length: count },
+      (_, i) => values[Math.min(values.length - 1, Math.max(0, i + shift))]!,
+    )
+  return {
+    ...curve,
+    cents: move(curve.cents),
+    levels: move(curve.levels),
+    brightness: curve.brightness && move(curve.brightness),
+  }
+}
+
+export function revisedScore(
+  data: Score,
+  notes: Phrasing,
+  edges: Edge[],
+  title: string,
+  backing: boolean,
+): Score {
+  if (!edges.length) throw new Error('请先选择要保留的调整。')
+  const phrasing = applyEdges(notes, edges)
+  const curves = data.sheet.expression
+  const expression =
+    Array.isArray(curves) && curves.length === notes.length
+      ? curves.map((raw, i) => moveCurve(raw, notes[i]!, phrasing[i]!))
+      : curves
+  // 标题标明独立的手工修订，避免被当成待升级的旧自动谱。保留原谱网格和弹唱和弦。
+  const sheet = { ...data.sheet, title, phrasing, expression, nativeKey: undefined }
+  return { ...data, title, backing, sheet }
+}
+
+export function point(ms: number) {
+  const s = Math.floor(ms / 1000)
+  return (
+    Math.floor(s / 60) +
+    ':' +
+    String(s % 60).padStart(2, '0') +
+    '.' +
+    String(ms % 1000).padStart(3, '0')
+  )
+}
