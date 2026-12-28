@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { lyricClock } from '../lyrics/timeline'
 import type { ScoreData } from '../library/score'
 import { recordedBand } from '../band/recorded'
-import { createBand, createPracticeBand } from '../band/transport'
+import { createBand, createPracticeBand, type PlayBand } from '../band/transport'
 import type { BandTrack } from '../band/parts'
 import { createPlayback, type Speed } from './playback'
 import { idle, interrupt, playNote, scoreTarget, type Mode, type Session } from './session'
@@ -16,7 +16,7 @@ function isNative(audio: Engine): audio is NativeEngine {
 
 export function useSession(
   score: ScoreData,
-  track?: BandTrack,
+  track?: BandTrack | ((play: PlayBand) => ReturnType<typeof createBand> | undefined),
   backing?: { audio: HTMLAudioElement; samples?: DataView; melody: ScoreData['demo'] },
 ) {
   const { notes } = score
@@ -121,7 +121,11 @@ export function useSession(
               volume: audio.volume,
             },
           )
-      : track && createBand(track, audio.playBand, true)
+      : import.meta.env.MODE === 'desktop' && typeof track === 'function'
+        ? isNative(audio)
+          ? track(audio.playBand)
+          : undefined
+        : track && createBand(track as BandTrack, audio.playBand, true)
     if (mode === 'practice') {
       band?.setPitch(score.transposition ?? 0)
       // 翻页或选中跨小节的延音时，从同一个音的按键位置开始跟练。

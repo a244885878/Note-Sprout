@@ -1,4 +1,11 @@
 import { expect, it } from 'vitest'
+import {
+  mixTrack,
+  optionsFor,
+  clearMix,
+  setMix,
+  singingBand,
+} from '../electron/renderer/singing/live'
 import { isPreview } from '../electron/host/previewRequest'
 import { support, passage, sections, lanes } from '../electron/renderer/singing/arrange'
 import { makeScores, type Harmony } from '../src/library/arrangement'
@@ -74,4 +81,38 @@ it('伴奏试听不启用钢琴实验，不接受任意音色和外部样本', (
       recordings: [{ key: 60, channels: 1, pcm: new Uint8Array(4800) }],
     }),
   ).toBe(false)
+})
+
+it('只把辅助声部送去实时演奏，按振幅折算力度，对另一个版本隔离', () => {
+  const source = fixture(),
+    other = fixture()
+  const track = support(source)
+  const levels = { hand: 0, chord: 0, bass: 50, beat: 100 }
+  const next = mixTrack(track, levels)
+  expect(next.flat().some((t) => t.part === 'chord')).toBe(false)
+  const bass = (events: typeof track) => events.flat().find((hit) => hit.part === 'bass')!.level
+  expect((bass(next) / bass(track)) ** 1.3).toBeCloseTo(0.5, 10)
+  expect(next[3]!.find((h) => h.part === 'kick')).toEqual(track[3]!.find((h) => h.part === 'kick'))
+  expect(mixTrack(track, { ...levels, hand: 100 })).toEqual(next)
+  expect(() => setMix(source.vocal, track, { ...levels, beat: 0, bass: 0 })).toThrow()
+  expect(() => setMix(source.vocal, track, { ...levels, beat: NaN })).toThrow()
+  setMix(source.vocal, track, levels)
+  expect(optionsFor(source.vocal)?.track).toEqual(next)
+  expect(optionsFor(other.vocal)).toBeUndefined()
+  const scheduled: string[] = []
+  const stopped: string[] = []
+  const band = singingBand(source.vocal, (hit) => {
+    scheduled.push(hit.part)
+    return () => {
+      stopped.push(hit.part)
+    }
+  })!
+  // 取消面板设置只影响下一次启播。进行中的播放仍由已有时钟负责收尾。
+  clearMix(source.vocal)
+  expect(optionsFor(source.vocal)).toBeUndefined()
+  band.schedule(0, 3, 0.25)
+  expect(scheduled).toEqual(['kick', 'hat', 'bass'])
+  band.reset()
+  expect(stopped).toEqual(scheduled)
+  expect(singingBand(source.vocal, () => () => {})).toBeUndefined()
 })

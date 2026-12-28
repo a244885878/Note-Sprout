@@ -7,6 +7,7 @@ import { useBacking } from '../band/useBacking'
 import { useCollection } from '../collection/context'
 import { useSession } from './useSession'
 import { createNative, studio, type NativeEngine } from '../../electron/renderer/audio'
+import { singingBand } from '../../electron/renderer/singing/live'
 import type { Mode } from './session'
 import { guideNotes } from './fingering'
 import { useInstrument } from './useInstrument'
@@ -63,7 +64,9 @@ export function usePiano() {
   const { session, start, press, stop, browse, speed, changeSpeed, pause, resume, clock } =
     useSession(
       score,
-      track,
+      import.meta.env.MODE === 'desktop' && arrangement === 'vocal'
+        ? (play) => singingBand(raw, play)
+        : track,
       bandEnabled && backing.audio
         ? { audio: backing.audio, samples: backing.samples, melody: raw.demo }
         : undefined,

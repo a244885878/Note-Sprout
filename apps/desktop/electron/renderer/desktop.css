@@ -21,6 +21,14 @@
   font-size: 1.14rem;
   color: var(--accent);
 }
+.desktop-tools .ant-btn[aria-pressed='true'] {
+  color: #fdfdfa;
+  background: #40684e;
+  border-color: #365842;
+}
+.desktop-tools .ant-btn[aria-pressed='true'] .anticon {
+  color: inherit;
+}
 @media (max-width: 1040px) {
   .desktop-tools .ant-btn {
     width: 2.5rem;

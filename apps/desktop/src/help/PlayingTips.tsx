@@ -38,7 +38,9 @@ export function BandTip({ enabled, recorded, instrumental }: BandProps) {
                     ? '你弹主奏，原录音中其他乐器为你伴奏。'
                     : '你弹人声旋律，伴奏来自原曲分轨。'
                   : '你弹旋律，乐队负责节奏与和声。'
-                : '你边弹和弦边唱，乐队不再伴奏。'}
+                : import.meta.env.MODE === 'desktop'
+                  ? '你边弹和弦边唱。可在「弹唱编配」单独启用和弦、低音与节奏。'
+                  : '你边弹和弦边唱，乐队不再伴奏。'}
             </p>
           </div>
         ))}

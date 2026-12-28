@@ -3,6 +3,7 @@ import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
 import { recordedBand } from '../../src/band/recorded'
+import { accompanimentNote } from './singing/arrange'
 import { playedTail } from './pedalling'
 import { phrasedTouch, selectedShape, shapedVelocity } from './performance'
 import { timbres } from '../../src/piano/timbres'
@@ -291,18 +292,8 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       )
     },
     playBand(hit, at, seconds) {
-      const { part, delay, midi, level, slots } = hit
-      const sample = part === 'chord' ? 'epiano' : part
-      return voice(
-        midi || 69,
-        at + delay,
-        slots * seconds,
-        level * (part === 'chord' ? 32 : 60),
-        false,
-        0,
-        undefined,
-        sample,
-      )
+      const note = accompanimentNote(hit, at, seconds)
+      return voice(note.midi, note.at, note.duration, note.velocity, false, 0, undefined, note.tone)
     },
   }
 }

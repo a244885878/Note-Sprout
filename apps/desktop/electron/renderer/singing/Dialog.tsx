@@ -22,10 +22,11 @@ import {
   type Passage,
   type Source,
 } from './arrange'
+import { clearMix, setMix, optionsFor } from './live'
 import { makePlayer, prepare, type Prepared } from './player'
 import './singing.css'
 
-type Props = Source & { volume: number; close: () => void }
+type Props = Source & { volume: number; close: (apply: boolean) => void }
 
 function Grid({
   part,
@@ -260,11 +261,20 @@ function Mixer({
 export default function Dialog({ vocal, harmony, close, volume }: Props) {
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(true), [])
-  const [levels, setLevels] = useState(initial)
+  const current = optionsFor(vocal)
+  const [levels, setLevels] = useState(() => current?.levels ?? initial)
+  const apply = useRef(false)
+  const native = !!studio()?.native
   const [bar, setBar] = useState(0)
   const choices = useMemo(() => sections(harmony), [harmony])
   const track = useMemo(() => support({ vocal, harmony }), [vocal, harmony])
   const part = useMemo(() => passage({ vocal, harmony }, track, bar), [vocal, harmony, track, bar])
+  function install(on: boolean) {
+    if (on) setMix(vocal, track, levels)
+    else clearMix(vocal)
+    apply.current = true
+    setOpen(false)
+  }
   const section = choices.filter((o) => o.value <= bar).at(-1)
   return (
     <Modal
@@ -272,7 +282,7 @@ export default function Dialog({ vocal, harmony, close, volume }: Props) {
       centered
       open={open}
       onCancel={() => setOpen(false)}
-      afterClose={close}
+      afterClose={() => close(apply.current)}
       footer={null}
       width="min(38rem,94vw)"
       title={
@@ -325,8 +335,26 @@ export default function Dialog({ vocal, harmony, close, volume }: Props) {
           volume={volume}
         />
         <p>
-          弹唱谱用钢琴演示你要弹的音。和弦、低音与节奏按谱面编配，单听时保持原力度。这里的调整只用于本次试听。
+          弹唱谱音量只用于试听。启用后切到弹唱谱，示范、跟练和演奏会按设置加入和弦、低音与节奏。手弹时不会代弹。
         </p>
+        {native ? (
+          <Flex align="center" wrap gap={8} justify="space-between">
+            {current ? (
+              <Button onClick={() => install(false)}>关闭辅助声部</Button>
+            ) : (
+              <span>只在本次打开的曲谱中生效</span>
+            )}
+            <Button
+              type="primary"
+              onClick={() => install(true)}
+              disabled={!levels.chord && !levels.bass && !levels.beat}
+            >
+              {current ? '更新弹唱编配' : '在演奏室启用'}
+            </Button>
+          </Flex>
+        ) : (
+          <Alert type="info" title="原生音频不可用，暂时只能试听。" />
+        )}
       </div>
     </Modal>
   )
