@@ -82,12 +82,18 @@ function macBundle(target, app) {
   execFileSync('codesign', ['--verify', '--deep', '--strict', target])
 }
 
-async function windowsBundle(target, app) {
+export async function windowsBundle(
+  target,
+  app,
+  runtime = dirname(require('electron')),
+  arch = process.arch,
+) {
   const { Data, Resource, NtExecutable, NtExecutableResource } = await import('resedit')
-  copy(dirname(require('electron')), target)
+  if (!['x64', 'arm64'].includes(arch)) throw Error('仅支持 Windows x64 和 ARM64')
+  copy(runtime, target)
   const resources = join(target, 'resources')
   rmSync(join(resources, 'default_app.asar'), { force: true })
-  sealApp(app)
+  sealApp(app, { platform: 'win32', arch })
   renameSync(app, join(resources, 'app'))
   const binary = join(target, 'electron.exe')
   const exe = NtExecutable.from(readFileSync(binary), { ignoreCert: true })

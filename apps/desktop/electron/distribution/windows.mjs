@@ -107,10 +107,11 @@ export function compileSetup(source, tmp, output, arch) {
   return app
 }
 
-export function windowsPackage(source, tmp, output) {
-  const manifest = verifyApp(source)
-  const app = compileSetup(source, tmp, output, process.arch)
-  const info = verifyApp(app)
+export function windowsPackage(source, tmp, output, arch = process.arch) {
+  const target = { platform: 'win32', arch }
+  const manifest = verifyApp(source, true, target)
+  const app = compileSetup(source, tmp, output, arch)
+  const info = verifyApp(app, true, target)
   if (JSON.stringify(manifest) !== JSON.stringify(info)) throw Error('解包资源清单不一致')
   return { app, executable: join(app, '音芽.exe'), manifest: info }
 }

@@ -5,8 +5,8 @@ import { version } from '../version.mjs'
 import { approved, banks, desktop, sha256 } from './inputs.mjs'
 const require = createRequire(import.meta.url)
 const seal = 'desktop-manifest.json'
-export const appDir = (path) =>
-  join(path, process.platform === 'darwin' ? 'Contents/Resources/app' : 'resources/app')
+export const appDir = (path, target = process) =>
+  join(path, target.platform === 'darwin' ? 'Contents/Resources/app' : 'resources/app')
 
 export function filesIn(root) {
   if (!lstatSync(root).isDirectory()) throw Error('目录无效')
@@ -82,7 +82,7 @@ export function privateReference(name, bytes) {
     .includes('local-resources/')
 }
 
-export function inspect(root, strict = true) {
+export function inspect(root, strict = true, target = process) {
   const all = filesIn(root).filter((n) => n !== seal)
   const { expected, included } = fixed(all, strict)
   const items = []
@@ -121,20 +121,20 @@ export function inspect(root, strict = true) {
   return {
     format: 1,
     version,
-    platform: process.platform,
-    arch: process.arch,
+    platform: target.platform,
+    arch: target.arch,
     electron: require('electron/package.json').version,
     models: included,
     files: items,
   }
 }
-export function sealApp(root) {
-  const manifest = inspect(root, false)
+export function sealApp(root, target = process) {
+  const manifest = inspect(root, false, target)
   writeFileSync(join(root, seal), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
 }
-export function verifyApp(path, strict = true) {
-  const root = appDir(path)
-  const actual = inspect(root, strict)
+export function verifyApp(path, strict = true, target = process) {
+  const root = appDir(path, target)
+  const actual = inspect(root, strict, target)
   const record = readFileSync(join(root, seal), 'utf8')
   if (record !== JSON.stringify(actual, null, 2) + '\n') throw Error('桌面资源清单与实际文件不一致')
   return actual

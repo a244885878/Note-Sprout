@@ -16,6 +16,7 @@ const native = resolve(desktop, '../../native')
 const dist = join(desktop, 'electron/dist')
 const cache = join(native, 'dist')
 const [action, ...flags] = process.argv.slice(2)
+const base = process.cwd()
 const vocals = action === 'test' ? flags.map((path) => resolve(path)) : []
 if (process.env.LLVM_MINGW) process.env.LLVM_MINGW = resolve(process.env.LLVM_MINGW)
 process.chdir(desktop)
@@ -103,8 +104,14 @@ async function compile(out) {
   )
 }
 
-if (!['test', 'build', 'dev', 'start', 'windows-native'].includes(action))
+if (!['test', 'build', 'dev', 'start', 'windows-native', 'windows-cross'].includes(action))
   throw new Error('请指定桌面任务')
+if (action === 'windows-cross') {
+  if (!['x64', 'arm64'].includes(flags[0]) || flags.length !== 2)
+    throw Error('请指定架构和对应的 Electron Windows 压缩包路径')
+  const { cross } = await import('./test/windowsCross.mjs')
+  await cross(await buildInputs(), flags[0], resolve(base, flags[1]))
+}
 if (action === 'windows-native') {
   const { checkWindows } = await import('./test/windowsNative.mjs')
   checkWindows(await buildInputs())

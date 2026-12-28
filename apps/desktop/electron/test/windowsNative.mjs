@@ -16,6 +16,13 @@ function checkArch(headers, arch) {
   assert.ok(headers.includes('AddressSize: 64bit'))
 }
 
+export function checkHost(path, arch, symbols) {
+  const pe = tool('llvm-readobj', ['--file-headers', '--coff-exports', path])
+  checkArch(pe, arch)
+  const entries = new Set([...pe.matchAll(/^\s+Name: (\w+)$/gm)].map((m) => m[1]))
+  for (const name of symbols) assert.ok(entries.has(name), 'Electron 缺少 ' + name)
+}
+
 export function checkAddon(path, arch, napi) {
   const image = tool('llvm-readobj', ['--file-headers', '--coff-imports', '--coff-exports', path])
   checkArch(image, arch)
