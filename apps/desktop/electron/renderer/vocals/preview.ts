@@ -1,3 +1,4 @@
+import { demoTrack } from '../../../src/library/phrasing'
 import { selectSample, studio } from '../audio'
 import { accompaniment, headroom, rate } from '../compare/levels'
 import { plan } from '../compare/plan'
@@ -28,27 +29,35 @@ export async function preview(
   const api = studio()
   if (!api) throw new Error('请在桌面端复核。')
   const { source, samples, voice, notes } = session
-  const start = Math.max(0, notes[edge.index]![0] / 1000 - 1.65)
+  const trigger = edge.kind === 'syllables' ? edge.trigger : notes[edge.index]![0]
+  const start = Math.max(0, trigger / 1000 - 1.65)
   const { events, indexes, frames, skip } = plan(source.song, start, 3.6)
-  const changes = events.map((event, i) => {
-    const index = indexes[i]!
-    if (edge.kind !== 'boundary') {
-      if (index !== edge.index) return event
-      const note = source.song.solo.demo![index]!
-      return {
-        ...event,
-        ...selectSample('piano', edge.target, note.velocity, note.expression),
-        midi: edge.target,
+  const alternative = () => {
+    if (edge.kind === 'syllables') {
+      const demo = source.song.solo.demo!.slice()
+      demo.splice(edge.index, edge.span, ...demoTrack(edge.notes, edge.curves))
+      return plan({ ...source.song, solo: { ...source.song.solo, demo } }, start, 3.6).events
+    }
+    return events.map((event, i) => {
+      const index = indexes[i]!
+      if (edge.kind !== 'boundary') {
+        if (index !== edge.index) return event
+        const note = source.song.solo.demo![index]!
+        return {
+          ...event,
+          ...selectSample('piano', edge.target, note.velocity, note.expression),
+          midi: edge.target,
+        }
       }
-    }
-    if (index === edge.index - 1)
-      return { ...event, duration: event.duration + (edge.stop - notes[index]![1]) / 1000 }
-    if (index === edge.index) {
-      const delta = (edge.start - notes[index]![0]) / 1000
-      return { ...event, at: event.at + delta, duration: event.duration - delta }
-    }
-    return event
-  })
+      if (index === edge.index - 1)
+        return { ...event, duration: event.duration + (edge.stop - notes[index]![1]) / 1000 }
+      if (index === edge.index) {
+        const delta = (edge.start - notes[index]![0]) / 1000
+        return { ...event, at: event.at + delta, duration: event.duration - delta }
+      }
+      return event
+    })
+  }
   const cancel = () => api.cancelPreview()
   signal.throwIfAborted()
   signal.addEventListener('abort', cancel, { once: true })
@@ -60,7 +69,7 @@ export async function preview(
       return pcm.subarray(skip * 2)
     }
     const reference = await render(events)
-    const candidate = changeable(edge) ? await render(changes) : reference.slice()
+    const candidate = changeable(edge) ? await render(alternative()) : reference.slice()
     const band = samples && accompaniment(samples, start, frames - skip)
     headroom(reference, candidate, band)
     const other =

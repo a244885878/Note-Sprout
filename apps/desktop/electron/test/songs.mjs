@@ -104,8 +104,8 @@ async function verify(paths) {
     root: fileURLToPath(new URL('../../', import.meta.url)),
     mode: 'desktop',
     configFile: false,
-    envFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
+    envDir: false,
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     logLevel: 'silent',
   })

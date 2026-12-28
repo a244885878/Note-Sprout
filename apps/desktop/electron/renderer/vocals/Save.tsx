@@ -25,7 +25,11 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     ),
   )
   const [keep, setKeep] = useState(!!backing)
-  const pitched = session.mode !== 'boundary'
+  const pitched = session.mode === 'pitch' || session.mode === 'layers'
+  const count = selected.reduce(
+    (n, item) => (item.kind === 'syllables' ? n + item.notes.length - item.span : n),
+    notes.length,
+  )
   const [matching] = useState(() =>
     pitched ? pitchGrid(source.data.sheet, notes, applyEdits(notes, selected)).count : 0,
   )
@@ -68,9 +72,15 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     <Flex vertical gap={14} className="vocal-save">
       <strong>另存修订 · {selected.length} 处</strong>
       <p>
-        {pitched
-          ? '只调整选中的示范音高，保留原有时间、力度、和弦和歌词。'
-          : '只调整示范的逐音时间。保留原有谱面、和弦和歌词。'}
+        {session.mode === 'syllables'
+          ? '示范音将从 ' +
+            notes.length +
+            ' 个变为 ' +
+            count +
+            ' 个，按组保留新的时间、力度和表情。练习谱、和弦与歌词不变。'
+          : pitched
+            ? '只调整选中的示范音高，保留原有时间、力度、和弦和歌词。'
+            : '只调整示范的逐音时间。保留原有谱面、和弦和歌词。'}
         不复制原唱或人声文件。
       </p>
       <label>

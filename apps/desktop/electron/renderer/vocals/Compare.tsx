@@ -7,6 +7,7 @@ import { changeable, point, type Item } from './changes'
 import { pendingPitch } from './pitch'
 import { PitchPanel } from './PitchPanel'
 import { LayerPanel } from './LayerPanel'
+import { GroupPanel } from './GroupPanel'
 import { Listen } from './Listen'
 import { Wave } from './Wave'
 import { Save } from './Save'
@@ -23,15 +24,39 @@ type Props = {
 export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   const { items, notes } = session
   const layered = session.mode === 'layers'
-  const pitched = session.mode !== 'boundary'
-  const options = layered
-    ? ['全部', '建议换键', '八度', '只复听', '已选']
-    : pitched
-      ? ['全部', '建议换键', '八度', '待确认', '已选']
-      : ['全部', '同键连击', '至少 12 毫秒', '已选']
+  const grouped = session.mode === 'syllables'
+  const pitched = layered || session.mode === 'pitch'
+  const options = grouped
+    ? [
+        '全部',
+        '拆音',
+        '合音',
+        ...(items.some((item) => item.kind === 'syllables' && item.shape === '移位')
+          ? ['移位']
+          : []),
+        '同键连击',
+        '已选',
+      ]
+    : layered
+      ? ['全部', '建议换键', '八度', '只复听', '已选']
+      : pitched
+        ? ['全部', '建议换键', '八度', '待确认', '已选']
+        : ['全部', '同键连击', '至少 12 毫秒', '已选']
   function label(item: Item) {
     const i = item.index
     const prefix = (ids.has(i) ? '已选 · ' : '') + point(notes[i]![0]) + ' · '
+    if (item.kind === 'syllables')
+      return (
+        (ids.has(i) ? '已选 · ' : '') +
+        point(item.trigger) +
+        ' · ' +
+        item.shape +
+        ' · ' +
+        item.span +
+        ' 次 → ' +
+        item.notes.length +
+        ' 次'
+      )
     if (item.kind === 'layers')
       return (
         prefix +
@@ -67,6 +92,8 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   const list = items.filter((item) => {
     if (filter === '全部') return true
     if (filter === '已选') return ids.has(item.index)
+    if (item.kind === 'syllables')
+      return filter === '同键连击' ? item.repeated : item.shape === filter
     if (item.kind === 'boundary') return filter === '同键连击' ? item.repeated : item.amount >= 12
     if (filter === '建议换键') return changeable(item)
     if (filter === '八度') return Math.abs(item.key - item.target) === 12
@@ -93,7 +120,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       <Flex justify="space-between" gap={8} align="center" wrap>
         <strong className="vocal-title">
           {session.source.song.title}
-          {layered ? ' · 叠唱' : pitched ? ' · 音高' : ''}
+          {grouped ? ' · 拆音合音' : layered ? ' · 叠唱' : pitched ? ' · 音高' : ''}
         </strong>
         <Popconfirm
           disabled={!picked.length}
@@ -114,7 +141,9 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       </Flex>
       <Flex gap={10} align="center" wrap justify="space-between">
         <Segmented
-          aria-label={layered ? '筛选叠唱' : pitched ? '筛选音高' : '筛选交界'}
+          aria-label={
+            grouped ? '筛选拆合' : layered ? '筛选叠唱' : pitched ? '筛选音高' : '筛选交界'
+          }
           options={options}
           value={filter}
           onChange={(v) => {
@@ -157,7 +186,9 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
             <LayerPanel key={edge.index} session={session} item={edge} open={open} />
           ) : (
             <>
-              {edge.kind === 'boundary' ? (
+              {edge.kind === 'syllables' ? (
+                <GroupPanel item={edge} session={session} />
+              ) : edge.kind === 'boundary' ? (
                 <Wave session={session} edge={edge} />
               ) : (
                 <PitchPanel item={edge} note={notes[edge.index]!} />

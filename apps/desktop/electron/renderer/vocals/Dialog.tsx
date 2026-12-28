@@ -105,6 +105,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                   { label: '音符交界', value: 'boundary' },
                   { label: '音高', value: 'pitch' },
                   { label: '叠唱', value: 'layers' },
+                  { label: '拆音合音', value: 'syllables' },
                 ]}
                 onChange={(value: Item['kind']) => {
                   setMode(value)
@@ -113,11 +114,13 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               />
             </div>
             <p>
-              {mode === 'boundary'
-                ? '对照人声，逐处试听松键和落键。'
-                : mode === 'layers'
-                  ? '对齐相似乐句，复听主旋律是否被和声盖住。'
-                  : '逐音对照人声和琴键，固定原谱的时间和力度。'}
+              {mode === 'syllables'
+                ? '复听滑音多敲、同键漏击和换字。需有逐音表情。'
+                : mode === 'boundary'
+                  ? '对照人声，逐处试听松键和落键。'
+                  : mode === 'layers'
+                    ? '对齐相似乐句，复听主旋律是否被和声盖住。'
+                    : '逐音对照人声和琴键，固定原谱的时间和力度。'}
               选中的调整另存为副本。
             </p>
             <label className="vocal-row">
@@ -163,9 +166,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 showIcon
                 type="info"
                 title={
-                  mode === 'layers'
-                    ? '没有找到可对照的异音或声部建议，原谱保持不变。'
-                    : '未发现可调整的音符交界，原谱保持不变。'
+                  mode === 'syllables'
+                    ? '未找到有足够依据的拆合位置，原谱保持不变。'
+                    : mode === 'layers'
+                      ? '没有找到可对照的异音或声部建议，原谱保持不变。'
+                      : '未发现可调整的音符交界，原谱保持不变。'
                 }
               />
             )}

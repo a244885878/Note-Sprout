@@ -4,6 +4,7 @@ import { readExpression } from '../../../src/library/expression'
 import { readPhrasing, type Phrasing } from '../../../src/library/phrasing'
 import { pitchGrid, type Pitch } from './pitch'
 import type { Layer } from './layers'
+import { applyGroups, type Group } from './syllables'
 
 export type Score = Extract<Definition, { format: 'JSON' }>
 export type Source = Entry & { data: Score }
@@ -25,8 +26,9 @@ export type Edge = {
   amount: number
 }
 
-export type Item = Edge | Pitch | Layer
-export const changeable = (item: Item) => item.kind === 'boundary' || item.key !== item.target
+export type Item = Edge | Pitch | Layer | Group
+export const changeable = (item: Item) =>
+  item.kind === 'boundary' || item.kind === 'syllables' || item.key !== item.target
 
 export function boundaries(notes: Phrasing, result: Int32Array) {
   const invalid = () => new Error('时值复核结果与原谱不符，请重新分析。')
@@ -62,6 +64,7 @@ export function boundaries(notes: Phrasing, result: Int32Array) {
 export function applyEdits(notes: Phrasing, edits: Item[]) {
   const next: Phrasing = notes.map((n) => [...n])
   for (const item of edits) {
+    if (item.kind === 'syllables') throw new Error('拆合建议需要整组保存。')
     if (item.kind === 'boundary') {
       next[item.index - 1]![1] = item.stop
       next[item.index]![0] = item.start
@@ -113,8 +116,19 @@ export function revisedScore(
   sync = false,
 ): Score {
   if (!edits.length) throw new Error('请先选择要保留的调整。')
-  const phrasing = applyEdits(notes, edits)
   const curves = data.sheet.expression
+  if (edits.every((e): e is Group => e.kind === 'syllables') && Array.isArray(curves)) {
+    const edited = applyGroups({ notes, curves }, edits)
+    const sheet = {
+      ...data.sheet,
+      title,
+      nativeKey: undefined,
+      phrasing: edited.notes,
+      expression: edited.curves,
+    }
+    return { ...data, title, backing, sheet }
+  }
+  const phrasing = applyEdits(notes, edits)
   const expression =
     Array.isArray(curves) && curves.length === notes.length
       ? curves.map((raw, i) => moveCurve(raw, notes[i]!, phrasing[i]!))
