@@ -49,11 +49,16 @@ export function loudness(pcm: Float32Array) {
 
 // 保持主奏相对网页对照的响度。两种独奏与两种合奏统一预留相同的采样峰值余量。
 // 输入为本次试听私有的工作缓冲，避免同时保留四份混音。
-export function match(a: Float32Array, b: Float32Array, backing?: Float32Array) {
+export function match(
+  a: Float32Array,
+  b: Float32Array,
+  backing?: Float32Array,
+  silent = '片段中没有足够的琴声，请换一个起点。',
+) {
   const reference = loudness(a),
     candidate = loudness(b)
   const trimDb = reference - candidate
-  if (!Number.isFinite(trimDb)) throw new ClipError('片段中没有足够的琴声，请换一个起点。')
+  if (!Number.isFinite(trimDb)) throw new ClipError(silent)
   return { reference, candidate, trimDb, ...headroom(a, b, backing, 10 ** (trimDb / 20)) }
 }
 

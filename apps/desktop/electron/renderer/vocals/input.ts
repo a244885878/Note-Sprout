@@ -14,7 +14,7 @@ export function canRecover(source: Source) {
   return source.data.backing && !source.data.sheet.title
 }
 
-async function readVoice(input: File, signal: AbortSignal) {
+export async function readStem(input: File, signal: AbortSignal, stereo = false) {
   const invalid = new Error('请选择 6 分钟以内、从曲首对齐的单声道或双声道 PCM16 WAV。')
   if (input.size <= 44 || input.size > 64 * 1024 * 1024 || !/\.wav$/i.test(input.name))
     throw invalid
@@ -50,7 +50,7 @@ async function readVoice(input: File, signal: AbortSignal) {
         size > rate * 360 * channels * 2
       )
         throw invalid
-      if (channels === 1 && rate === vocalRate)
+      if (channels === (stereo ? 2 : 1) && rate === vocalRate)
         return new Int16Array(buffer.slice(start, start + size))
       let audio
       try {
@@ -62,9 +62,14 @@ async function readVoice(input: File, signal: AbortSignal) {
       if (audio.numberOfChannels !== channels || audio.duration > 360) throw invalid
       const a = audio.getChannelData(0),
         b = audio.getChannelData(channels - 1)
-      return Int16Array.from(a, (v, j) =>
-        Math.max(-32768, Math.min(32767, Math.round((v + b[j]!) * 16384))),
-      )
+      const sample = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v * 32768)))
+      if (!stereo) return Int16Array.from(a, (v, j) => sample((v + b[j]!) / 2))
+      const pcm = new Int16Array(a.length * 2)
+      for (let j = 0; j < a.length; j++) {
+        pcm[j * 2] = sample(a[j]!)
+        pcm[j * 2 + 1] = sample(b[j]!)
+      }
+      return pcm
     }
     i = start + size + (size % 2)
   }
@@ -78,6 +83,14 @@ export async function prepare(
   signal: AbortSignal,
   mode: Mode,
 ): Promise<Session> {
+  return analyze(await loadSource(source, file, signal), mode, signal)
+}
+
+export async function loadSource(
+  source: Source,
+  file: File | undefined,
+  signal: AbortSignal,
+): Promise<Draft> {
   const notes = readPhrasing(source.data.sheet.phrasing, 360)
   if (!notes?.length) throw new Error('请选一份有逐音时间的谱。')
   const backing = source.data.backing ? await originalFile('backing:' + source.id) : undefined
@@ -85,7 +98,7 @@ export async function prepare(
   const samples = backing && (await readBacking(backing))
   if (source.data.backing && !samples) throw new Error('曲库里的伴奏不完整，请重新导入。')
   let voice: Int16Array
-  if (file) voice = await readVoice(file, signal)
+  if (file) voice = await readStem(file, signal)
   else {
     const original = canRecover(source) && backing ? await originalFile(source.id) : undefined
     signal.throwIfAborted()
@@ -99,7 +112,7 @@ export async function prepare(
     notes.at(-1)![1] > Math.ceil((voice.length * 1000) / vocalRate)
   )
     throw new Error('人声与曲谱或伴奏时长不符，请使用同一版本并保留开头的空白。')
-  return analyze({ source, backing, samples, voice, notes, history: [] }, mode, signal)
+  return { source, backing, samples, voice, notes, history: [] }
 }
 
 export async function analyze(draft: Draft, mode: Mode, signal: AbortSignal): Promise<Session> {

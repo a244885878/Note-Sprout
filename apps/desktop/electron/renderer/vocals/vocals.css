@@ -120,3 +120,8 @@
   color: var(--ink);
   font-size: 0.9rem;
 }
+.vocal-file {
+  flex: 1;
+  min-width: 9rem;
+  overflow-wrap: anywhere;
+}

@@ -10,6 +10,7 @@ import { pitch } from './pitch.mjs'
 import { layers } from './layers.mjs'
 import { syllables } from './syllables.mjs'
 import { drafts } from './draft.mjs'
+import { stems } from './stems.mjs'
 import { trace } from './trace.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
@@ -379,6 +380,7 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--stems') await desktop((page) => stems(page, process.argv.slice(3)))
 else if (process.argv[2] === '--trace')
   await desktop((page, app) => trace(page, app, process.argv.slice(3)))
 else if (process.argv[2] === '--draft') await desktop(drafts)

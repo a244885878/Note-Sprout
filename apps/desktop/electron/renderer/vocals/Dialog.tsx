@@ -6,6 +6,7 @@ import { useCollection } from '../../../src/collection/context'
 import LocalUpload from '../../../src/importer/LocalUpload'
 import { eligible } from './changes'
 import { modes, subjects, summary, undo, type Mode, type Draft } from './draft'
+import { StemPanel } from './StemPanel'
 import { Save } from './Save'
 import { analyze, canRecover, prepare, type Session } from './input'
 import { Compare } from './Compare'
@@ -33,6 +34,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const source = sources.find((row) => row.id === id)
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(true), [])
+  const [stems, setStems] = useState(false)
   const [session, setSession] = useState<Session>()
   const [draft, setDraft] = useState<Draft>()
   const [saving, setSaving] = useState(false)
@@ -139,7 +141,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     >
       <div className="vocal-review-body">
         {holder}
-        {draft && saving ? (
+        {stems && source ? (
+          <StemPanel source={source} file={file} back={() => setStems(false)} open={open} />
+        ) : draft && saving ? (
           <Save
             draft={draft}
             busy={busy}
@@ -253,6 +257,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             {error && <Alert type="error" title={error} showIcon />}
             {empty && <Alert type="info" title={noChanges[mode]} showIcon />}
             <Flex justify="end" gap={8}>
+              {!draft && !pending && (
+                <Button disabled={!source} onClick={() => setStems(true)}>
+                  分轨对照
+                </Button>
+              )}
               {pending && <Button onClick={() => request.current?.abort()}>取消复核</Button>}
               {draft && !pending && (
                 <Button disabled={!validSource} onClick={() => setSaving(true)}>
