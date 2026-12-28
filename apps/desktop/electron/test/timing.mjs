@@ -20,8 +20,8 @@ export const lyric = {
   mimeType: 'text/plain',
   buffer: Buffer.from('[00:00.00]第一拍\n[00:02.00]第二拍'),
 }
-export function backing() {
-  const b = Buffer.alloc(44 + 22050 * 4 * 4)
+export function backing(seconds = 4) {
+  const b = Buffer.alloc(44 + 22050 * 4 * seconds)
   b.write('RIFF')
   b.writeUInt32LE(b.length - 8, 4)
   b.write('WAVEfmt ', 8)
