@@ -179,6 +179,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         duration: Math.max(0.001, length),
         offset,
         manual,
+        ...(preset ? { accompaniment: true } : {}),
         ...(tail ? { tail: playedTail(tail, dynamics!.speed) } : {}),
       }
       if (dynamics?.gain && tone === 'piano')

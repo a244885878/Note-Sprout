@@ -1,9 +1,10 @@
 #include <node_api.h>
-#include "audio.h"
+#include "capture.h"
 #include "device.h"
 #include <cmath>
 #include <stdexcept>
 
+napi_value capture_block(napi_env, ns_engine *);
 namespace {
 ns_engine *engine = nullptr;
 bool running = false;
@@ -56,7 +57,25 @@ napi_value number(napi_env env, double value) {
     return result;
 }
 
-enum Method { Init, Zone, Piano, Pluck, Start, Send, Pcm, Status, Stop, Render, Stage, Discard, Swap };
+enum Method {
+    Init,
+    Zone,
+    Piano,
+    Pluck,
+    Start,
+    Send,
+    Band,
+    BeginTake,
+    EndTake,
+    Pull,
+    Pcm,
+    Status,
+    Stop,
+    Render,
+    Stage,
+    Discard,
+    Swap
+};
 template <Method method> napi_value call(napi_env env, napi_callback_info info) {
     try {
         Args a(env, info);
@@ -111,7 +130,13 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
             running = open_device(engine, a.size && a.integer(0) != 0);
             return number(env, running);
         }
-        if (method == Send) {
+        if (method == BeginTake)
+            return number(env, ns_capture_begin(engine));
+        if (method == EndTake)
+            return number(env, ns_capture_end(engine));
+        if (method == Pull)
+            return capture_block(env, engine);
+        if (method == Send || method == Band) {
             const int op = a.integer(0);
             if (op > NS_PROFILE)
                 throw std::invalid_argument("不支持的演奏指令");
@@ -124,6 +149,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                                a.num(6),
                                a.num(7),
                                a.num(8)};
+            if (method == Band)
+                return number(env, a.size == 9 && ns_send_band(engine, c));
             return number(env,
                           a.size == 10 ? ns_send_with_tail(engine, c, a.num(9)) : ns_send(engine, c));
         }
@@ -200,6 +227,10 @@ NAPI_MODULE_INIT() {
     expose("swap", call<Swap>);
     expose("start", call<Start>);
     expose("send", call<Send>);
+    expose("band", call<Band>);
+    expose("beginCapture", call<BeginTake>);
+    expose("endCapture", call<EndTake>);
+    expose("pullCapture", call<Pull>);
     expose("pcm", call<Pcm>);
     expose("render", call<Render>);
     expose("review", review);

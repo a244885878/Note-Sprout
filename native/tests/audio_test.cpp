@@ -15,6 +15,8 @@
         }                                                                                              \
     } while (0)
 
+#include "capture_test.h"
+
 static void boundaries() {
     std::vector<int16_t> voice(22050);
     int32_t fields[]{100, 440, 69, 70, 440, 860, 69, 72}, out[8]{};
@@ -459,6 +461,7 @@ static void plucked() {
 }
 
 int main() {
+    captureTest();
     plucked();
     phrasing();
     articulationCheck();

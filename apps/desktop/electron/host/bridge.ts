@@ -15,6 +15,7 @@ export type Strike = {
   velocity: number
   touch?: number
   manual: boolean
+  accompaniment?: boolean
   tail?: number
 }
 export type Command =

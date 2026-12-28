@@ -1,4 +1,6 @@
 #include "audio.h"
+#include "tap.h"
+#include <memory>
 #include "../instruments/piano.h"
 #include "../instruments/pluck.h"
 #include "../instruments/strings.h"
@@ -56,6 +58,9 @@ struct Message {
     const Track *track = nullptr;
     const Bank *bank = nullptr;
     float tailDepth = -1;
+    bool band = false;
+    capture::Tap *start = nullptr;
+    bool stop = false;
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -76,6 +81,7 @@ struct Voice {
     piano::Damper damper;
     bool coupled = false;
     pluck::Voice pluck;
+    bool band = false;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -84,12 +90,15 @@ float limit(float value) {
 float interpolate(int16_t a, int16_t b, double t) {
     return static_cast<float>((a + (b - a) * t) / 32768.);
 }
-void mix(const Zone &z, double phase, float gain, float *out) {
+void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr) {
     const int k = static_cast<int>(phase);
     const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
     for (int ch = 0; ch < 2; ++ch) {
         const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
-        out[ch] += gain * interpolate(p[k], p[next], phase - k);
+        const auto sample = gain * interpolate(p[k], p[next], phase - k);
+        out[ch] += sample;
+        if (stem)
+            stem[ch] += sample;
     }
 }
 } // namespace
@@ -113,6 +122,8 @@ struct ns_engine {
     const Track *track = nullptr;
     uint64_t from = 0, until = 0;
     double offset = 0;
+    std::unique_ptr<capture::Tap> recorder; // 控制线程持有
+    capture::Tap *tap = nullptr;            // 回调线程独占，停止发布后不再引用
     std::array<Message, 2048> queue{};
     std::atomic<unsigned> head{0}, tail{0};
     std::atomic<bool> overflow{false};
@@ -191,7 +202,20 @@ struct ns_engine {
             if (v.id)
                 off(v, true);
     }
+    void finish(int reason) {
+        if (auto *current = std::exchange(tap, nullptr))
+            current->finish(reason);
+    }
     void handle(const Message &message) {
+        if (message.start) {
+            tap = message.start;
+            tap->begin(cursor);
+            return;
+        }
+        if (message.stop) {
+            finish(NS_TAKE_DONE);
+            return;
+        }
         const auto &c = message.command;
         if (message.bank) {
             bank = message.bank;
@@ -204,6 +228,8 @@ struct ns_engine {
             current.store(track->revision, std::memory_order_release);
             return;
         }
+        if (tap && !tap->record(cursor, c, message.band, message.tailDepth))
+            finish(NS_TAKE_FULL);
         switch (c.op) {
         case NS_NOTE: {
             auto v = std::find_if(voices.begin(), voices.end(), [](const Voice &a) { return !a.id; });
@@ -233,6 +259,7 @@ struct ns_engine {
                   {},
                   {z.isPiano ? (message.tailDepth >= 0 ? message.tailDepth : depth()) : 0.f},
                   z.isPiano && bool(profile & NS_STRINGS)};
+            v->band = message.band;
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -398,7 +425,7 @@ int ns_swap_bank(ns_engine *e, int profile) {
 uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
-static int sendNote(ns_engine *e, ns_command c, float tailDepth) {
+static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -420,7 +447,7 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth) {
     }
     if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
-    return e->push({c, nullptr, nullptr, tailDepth});
+    return e->push({c, nullptr, nullptr, tailDepth, band});
 }
 int ns_send(ns_engine *e, ns_command c) {
     return sendNote(e, c, -1);
@@ -430,6 +457,57 @@ int ns_send_with_tail(ns_engine *e, ns_command c, double tail) {
         return 0;
     // 与 Damper::release 的收音时长公式互逆，始终小于全踏。
     return sendNote(e, c, static_cast<float>((tail - .11) / (tail + .27)));
+}
+int ns_send_band(ns_engine *e, ns_command c) {
+    if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||
+        static_cast<size_t>(c.zone) >= e->zones.size() || e->zones[c.zone].isPiano)
+        return 0;
+    return sendNote(e, c, -1, true);
+}
+int ns_capture_begin(ns_engine *e) {
+    if (!e || e->recorder)
+        return 0;
+    try {
+        auto fresh = std::make_unique<capture::Tap>();
+        Message message{};
+        message.start = fresh.get();
+        if (!e->push(message))
+            return 0;
+        e->recorder = std::move(fresh);
+        return 1;
+    } catch (const std::bad_alloc &) {
+        return 0;
+    }
+}
+int ns_capture_end(ns_engine *e) {
+    if (!e || !e->recorder || e->recorder->stopping || e->recorder->state.load() >= NS_TAKE_DONE)
+        return 0;
+    Message message{};
+    message.stop = true;
+    if (!e->push(message))
+        return 0;
+    e->recorder->stopping = true;
+    return 1;
+}
+ns_take ns_capture_pending(ns_engine *e) {
+    return e && e->recorder ? e->recorder->pending() : ns_take{};
+}
+int ns_capture_pull(ns_engine *e, float *samples, unsigned frames, double *events, unsigned count) {
+    if (!e || !e->recorder || (!samples && frames) || (!events && count))
+        return 0;
+    const auto pending = ns_capture_pending(e);
+    if (frames > pending.frames || count > pending.events)
+        return 0;
+    e->recorder->audio.read(samples, frames);
+    e->recorder->actions.read(events, count);
+    return 1;
+}
+int ns_capture_clear(ns_engine *e) {
+    const auto pending = ns_capture_pending(e);
+    if (pending.state < NS_TAKE_DONE || pending.frames || pending.events)
+        return 0;
+    e->recorder.reset();
+    return 1;
 }
 int ns_pcm(ns_engine *e, const int16_t *p, int frames) {
     if (!e || frames < 0 || frames > 360 * 22050 || (frames && !p))
@@ -459,8 +537,13 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
         head = (head + 1) % e->queue.size();
     }
     e->head.store(head, std::memory_order_release);
-    if (e->overflow.exchange(false))
+    if (e->overflow.exchange(false)) {
         e->clear();
+        e->finish(NS_TAKE_FULL);
+    }
+    if (e->tap && !e->tap->prepare(frames))
+        e->finish(NS_TAKE_FULL);
+    auto *tap = e->tap;
     std::fill_n(out, 2 * frames, 0.f);
     unsigned count = 0;
     auto oldest = e->bank ? e->bank->revision : 0;
@@ -481,6 +564,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             }
             const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
             for (unsigned i = first; i < frames; ++i) {
+                // 共鸣琴音经琴弦网络后整体抄入主奏轨，其他声部分别累加。
+                auto *stem = tap && !coupled ? tap->channel(i, v.band) : nullptr;
                 if (e->cursor + i >= v.end && !v.fade) {
                     const float amount = v.hand ? (v.sustained ? e->pedal : 0) : v.damper.depth;
                     v.damper.release(amount, e->rate, v.fade);
@@ -490,7 +575,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     if (up.sample) {
                         if (!up.phase)
                             ++e->localStarts;
-                        mix(*up.sample, up.phase, up.level, out + 2 * i);
+                        mix(*up.sample, up.phase, up.level, out + 2 * i, stem);
                         up.phase += up.step;
                         up.level -= up.stop;
                         if (up.phase >= up.sample->frames || up.level <= 0)
@@ -521,8 +606,12 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         static_cast<float>(v.gain * v.level);
                     out[2 * i] += value;
                     out[2 * i + 1] += value;
+                    if (stem) {
+                        stem[0] += value;
+                        stem[1] += value;
+                    }
                 } else
-                    mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
+                    mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i, stem);
                 v.sustain.advance(v.phase, v.step, v.level);
                 if (v.level < 1e-7 && v.sustain.fade < 1) {
                     v.id = 0;
@@ -538,6 +627,9 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                                            [](const Voice &v) { return v.id && v.coupled; })) {
         voices(true);
         e->strings.apply(out, frames, e->pedal);
+        if (tap)
+            for (unsigned i = 0; i < frames; ++i)
+                std::copy_n(out + 2 * i, 2, tap->channel(i, false));
     }
     voices(false);
     e->oldest.store(oldest, std::memory_order_release);
@@ -551,8 +643,12 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             const size_t k = static_cast<size_t>(f);
             if (k < p.size() / 2) {
                 const size_t next = std::min(k + 1, p.size() / 2 - 1);
-                for (int ch = 0; ch < 2; ++ch)
-                    out[i * 2 + ch] += interpolate(p[2 * k + ch], p[2 * next + ch], f - k);
+                for (int ch = 0; ch < 2; ++ch) {
+                    const auto value = interpolate(p[2 * k + ch], p[2 * next + ch], f - k);
+                    out[i * 2 + ch] += value;
+                    if (tap)
+                        tap->channel(i, true)[ch] += value;
+                }
                 ++backing;
             }
         }
@@ -563,6 +659,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             peak = std::max(peak, std::abs(x));
         }
     }
+    if (tap)
+        tap->commit(frames);
     e->backingFrames += backing;
     e->peak = peak;
     e->active = count;

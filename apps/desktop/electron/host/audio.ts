@@ -15,6 +15,12 @@ type Status = {
   backingFrames: number
   interrupted: number
 }
+export type CaptureBlock = {
+  state: 0 | 1 | 2 | 3 | 4
+  origin: number
+  samples: Float32Array
+  events: Float64Array
+}
 type Addon = {
   phrasing(beatUs: number, line: Int32Array): Int32Array
   init(version: number): number
@@ -28,6 +34,10 @@ type Addon = {
   close(): void
   status(): Status
   send(...args: number[]): number
+  band(...args: number[]): number
+  beginCapture(): number
+  endCapture(): number
+  pullCapture(): CaptureBlock
   pcm(samples: Uint8Array, frames: number): number
   render(frames: number, target?: Float32Array): Float32Array
 }
@@ -152,6 +162,9 @@ export function openAudio(
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
             (n.manual || !['piano', 'gentle', 'normal', 'firm'].includes(n.tone))) ||
+          (n.accompaniment !== undefined &&
+            (typeof n.accompaniment !== 'boolean' ||
+              (n.accompaniment && (n.manual || n.tail !== undefined)))) ||
           typeof n.manual !== 'boolean'
         )
           return false
@@ -165,6 +178,8 @@ export function openAudio(
           local ??
           bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
             .index
+        if (n.accompaniment)
+          return !!addon.band(0, n.id, zone, n.midi, 0, n.at, n.duration, n.offset, n.velocity)
         return send(
           0,
           n.id,
@@ -215,6 +230,9 @@ export function openAudio(
   }
   return {
     command,
+    beginCapture: () => !!addon.beginCapture(),
+    endCapture: () => !!addon.endCapture(),
+    pullCapture: () => addon.pullCapture(),
     phrasing(beatUs: number, line: Int32Array) {
       if (
         !Number.isSafeInteger(beatUs) ||
