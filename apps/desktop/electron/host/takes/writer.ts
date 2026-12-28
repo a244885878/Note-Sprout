@@ -3,7 +3,7 @@ import { lstat, mkdir, open, rmdir, unlink, type FileHandle } from 'node:fs/prom
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { encode } from './codec'
-import { rate, type Mark, type Source, type Reason } from './model'
+import { rate, type MediaBlock, type Mark, type Source, type Reason } from './model'
 import type { CaptureBlock } from '../audio'
 
 export const logFile = 'events.jsonl'
@@ -92,10 +92,28 @@ class Writer {
       this.lastSync = this.frames
     }
   }
-  async finish(reason: Reason) {
+  // 变速后的媒体由独立时钟抵达。单独登记绝对位置，避免晚到的片段被挤到下一拍。
+  async appendMedia(origin: number, block: MediaBlock) {
+    const start = block.at - origin
+    const samples = start < 0 ? block.samples.subarray(-start * 2) : block.samples
+    if (!samples.length) return
+    const frames = samples.length / 2
+    let channels = 1
+    for (let i = 0; i < samples.length; i += 2)
+      if (samples[i] !== samples[i + 1]) {
+        channels = 2
+        break
+      }
+    const packed = channels === 2 ? samples : samples.filter((_, i) => i % 2 === 0)
+    await this.audio.writeFile(packed)
+    await this.log.writeFile(
+      line({ layer: 'media', start: Math.max(0, start), frames, channels, crc: crc32(packed) }),
+    )
+  }
+  async finish(reason: Reason, missingMedia?: boolean) {
     try {
       await this.audio.datasync()
-      await this.log.writeFile(line({ end: this.frames, reason }))
+      await this.log.writeFile(line({ end: this.frames, reason, missingMedia }))
       await this.log.datasync()
     } finally {
       await Promise.allSettled([this.log.close(), this.audio.close()])

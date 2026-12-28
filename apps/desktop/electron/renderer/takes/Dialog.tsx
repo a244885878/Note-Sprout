@@ -19,11 +19,10 @@ const messages = {
 type Props = {
   api: TakeAPI
   volume: number
-  recorded: boolean
   begin: () => Promise<boolean>
   close: () => void
 }
-export default function Dialog({ api, volume, recorded, begin, close }: Props) {
+export default function Dialog({ api, volume, begin, close }: Props) {
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(true), [])
   const startButton = useRef<HTMLButtonElement>(null)
@@ -117,13 +116,6 @@ export default function Dialog({ api, volume, recorded, begin, close }: Props) {
             开始录音
           </Button>
         </div>
-        {recorded && (
-          <Alert
-            type="info"
-            showIcon
-            title="原录音伴奏目前支持原速原调的标准音频。移调或变速时只保留原生乐器。"
-          />
-        )}
         {error && (
           <Alert
             type="error"
@@ -175,6 +167,13 @@ export default function Dialog({ api, volume, recorded, begin, close }: Props) {
               <span>暂停 {current.pauses}</span>
               <span>变速 {current.speeds}</span>
             </div>
+            {current.missingMedia && (
+              <Alert
+                showIcon
+                type="warning"
+                title="录音时部分伴奏未能写入。已保存的乐器和伴奏仍可试听。"
+              />
+            )}
             {!!messages[current.reason] && (
               <Alert showIcon type="warning" title={messages[current.reason]} />
             )}

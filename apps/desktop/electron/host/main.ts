@@ -67,6 +67,9 @@ function listen() {
       ? recorder.start(input)
       : false,
   )
+  ipcMain.on('take:media', (e, block) => {
+    if (trusted(e)) recorder?.receive(block)
+  })
   ipcMain.on('take:mark', (e, value) => {
     if (trusted(e)) recorder?.mark(value)
   })

@@ -1,3 +1,4 @@
+import { setMonitor } from '../../electron/renderer/media/route'
 import { needsVoiceReview, restoreScore, type Recovered } from '../transcribe/restore'
 import { useEffect, useMemo, useState } from 'react'
 import type { Song } from '../library/catalog'
@@ -7,6 +8,7 @@ import { readBacking } from './recordingPcm'
 import { releaseRecording } from './recordingPitch'
 
 function volumeOf(audio: HTMLAudioElement, volume: number) {
+  if (import.meta.env.MODE === 'desktop' && setMonitor(audio, volume / 100)) return
   audio.volume = volume / 100
 }
 export function useBacking(song: Song, volume: number) {

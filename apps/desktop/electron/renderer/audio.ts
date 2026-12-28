@@ -2,6 +2,8 @@ import type { Studio, Strike } from '../host/bridge'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
+import { pitchDelay } from '../../src/band/recordingPitch'
+import { prepareMedia, alignMedia, stopMedia } from './media/route'
 import { recordedBand } from '../../src/band/recorded'
 import { accompanimentNote } from './singing/arrange'
 import { playedTail } from './pedalling'
@@ -38,7 +40,9 @@ function band(
   samples: DataView | undefined,
   context: () => AudioContext,
 ): ReturnType<typeof recordedBand> {
-  const media = recordedBand(player, eighth, context())
+  const graph = context()
+  const media = recordedBand(player, eighth, graph)
+  let routed = false
   let pitch = 0,
     first = 0,
     playing = false,
@@ -46,6 +50,8 @@ function band(
   const cancel = () => {
     if (playing) api.send({ type: 'stopBacking' })
     playing = false
+    if (routed) stopMedia(player)
+    routed = false
     media.cancel()
   }
   return {
@@ -59,13 +65,16 @@ function band(
       if (slot < first) return
       if (!samples || pitch || Math.abs(eighth / seconds - 1) > 1e-6) {
         if (playing) cancel()
+        prepareMedia(player, graph, api)
+        if (!routed) alignMedia(player, now - api.time() - pitchDelay(player))
+        routed = true
         media.schedule(now, slot, seconds, until)
         return
       }
       const from = slot * eighth
       const limit = Math.min(samples.byteLength / 4 / 22050, (until ?? Infinity) * eighth)
       if (from >= limit || (playing && end === limit)) return
-      if (!playing) media.cancel()
+      if (!playing) cancel()
       api.send({ type: 'backing', at: now, from, until: limit })
       playing = true
       end = limit
@@ -73,6 +82,7 @@ function band(
     setPitch(value) {
       if (pitch !== value) cancel()
       pitch = value
+      if (value) prepareMedia(player, graph, api)
       media.setPitch(value)
     },
     setSpeed(speed) {
@@ -257,7 +267,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         player,
         eighth,
         samples,
-        () => (media ??= new AudioContext({ latencyHint: 'interactive' })),
+        () => (media ??= new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })),
       )
     },
     play(midi, at, length, velocity, held = length, pedal = 0) {

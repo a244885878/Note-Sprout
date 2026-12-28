@@ -162,6 +162,27 @@ try {
   assert.equal((await archive.read(partial.id, 0)).lead.length, 1000)
   await archive.remove(partial.id)
 
+  // 模拟迟到的媒体块。跨两秒读取边界，单声道和双声道都按设备帧归位。
+  const media = await createWriter(root, source)
+  const leadOnly = make(blockFrames, 1)
+  await media.append(leadOnly, [])
+  await media.append(leadOnly, [])
+  await media.appendMedia(701, {
+    at: 701 + blockFrames - 2,
+    samples: Float32Array.of(0.2, 0.2, 0.3, 0.3, 0.4, 0.4),
+  })
+  await media.appendMedia(701, { at: 701 + blockFrames + 1, samples: Float32Array.of(0.5, -0.5) })
+  await media.finish('saved', true)
+  const [mixed] = await archive.list()
+  assert.equal(mixed.frames, blockFrames * 2)
+  assert.ok(mixed.band && mixed.missingMedia)
+  const first = await archive.read(mixed.id, 0),
+    second = await archive.read(mixed.id, 1)
+  assert.deepEqual(first.band.subarray(-4), Float32Array.of(0.2, 0.2, 0.3, 0.3))
+  assert.deepEqual(second.band.subarray(0, 4), Float32Array.of(0.4, 0.4, 0.5, -0.5))
+  assert.equal(second.lead[2], leadOnly.samples[4])
+  await archive.remove(mixed.id)
+
   // 六分钟静音等待只占用时间索引。首尾各 250 毫秒的测试信号必须保持帧对齐。
   const long = await createWriter(root, source)
   const signal = make(rate / 4, 8)

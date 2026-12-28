@@ -8,6 +8,7 @@ import {
   type Source,
   type Outcome,
   type Mark,
+  type MediaBlock,
   type Reason,
 } from './model'
 import { createWriter, type TakeWriter } from './writer'
@@ -21,6 +22,8 @@ type Session = {
   reason?: Reason
   stopped?: number
   marks: Mark[]
+  media: MediaBlock[]
+  missingMedia?: boolean
   end?: Promise<Outcome>
   wake?: () => void
 }
@@ -72,10 +75,30 @@ export class Recorder {
       }
     }
     if (!ready) return false
-    const active: Session = { writer, marks: [] }
+    const active: Session = { writer, marks: [], media: [] }
     this.active = active
     active.end = this.run(active)
     return true
+  }
+  receive(input: MediaBlock | null) {
+    const live = this.active
+    if (!live || live.reason) return
+    const data = input?.samples
+    if (
+      !input ||
+      !(data instanceof Float32Array) ||
+      !data.length ||
+      data.length > 4096 ||
+      data.length % 2 ||
+      !Number.isSafeInteger(input.at) ||
+      Math.abs(input.at - this.audio.poll().frames) > 240000 ||
+      live.media.length >= 160 ||
+      !data.every((x) => Number.isFinite(x) && Math.abs(x) < 64)
+    ) {
+      live.missingMedia = true
+      return
+    }
+    live.media.push({ at: input.at, samples: data })
   }
   mark(value: Snapshot) {
     const live = this.active
@@ -110,7 +133,9 @@ export class Recorder {
             .splice(0)
             .map((m) => ({ ...m, frame: Math.max(0, m.frame - block.origin) }))
           try {
+            const media = live.media.splice(0)
             await writer.append(block, marks)
+            for (const packet of media) await writer.appendMedia(block.origin, packet)
           } catch {
             failed = true
             if (!live.reason) void this.stop('storage')
@@ -144,7 +169,7 @@ export class Recorder {
     }
     if (failed) reason = 'storage'
     try {
-      await writer.finish(reason)
+      await writer.finish(reason, live.missingMedia)
     } catch {
       reason = 'storage'
     }

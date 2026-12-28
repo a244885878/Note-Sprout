@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Button, Tooltip, message } from 'antd'
 import type { Piano } from '../DesktopTools'
+import { beginMedia, endMedia } from '../media/tap'
 import { studio } from '../audio'
 import type { Snapshot, Source } from '../../host/takes/model'
 import { elapsed } from './time'
@@ -63,6 +64,7 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
   useEffect(
     () =>
       api?.onEnd((info) => {
+        void endMedia()
         setStart(undefined)
         setBusy(false)
         if (info.reason === 'saved' && info.frames) void notice.success('已保存到「录音与作品」')
@@ -84,13 +86,17 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
   async function begin() {
     if (!api) return false
     const result = await api.start(await source(piano, settings(piano, guitar)))
-    if (result) setStart(performance.now())
+    if (result) {
+      setStart(performance.now())
+      beginMedia()
+    }
     return result
   }
   async function stop() {
     if (busy || !api) return
     setBusy(true)
     try {
+      await endMedia()
       await api.stop()
       setStart(undefined)
     } catch {
@@ -143,13 +149,7 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
         {holder}
         {api && open && (
           <Suspense fallback={null}>
-            <Dialog
-              api={api}
-              volume={piano.volume / 100}
-              recorded={!!piano.selection.song.backing && piano.selection.bandEnabled}
-              begin={begin}
-              close={() => show(false)}
-            />
+            <Dialog api={api} volume={piano.volume / 100} begin={begin} close={() => show(false)} />
           </Suspense>
         )}
       </>

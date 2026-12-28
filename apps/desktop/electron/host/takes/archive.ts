@@ -5,7 +5,10 @@ import { decode } from './codec'
 import { blockFrames, rate, snapshot, source, type Work, type TrackBlock } from './model'
 import { dataFile, erase, folder, logFile, validId, type Entry } from './writer'
 
-type Part = Pick<Entry, 'start' | 'frames' | 'lead' | 'band' | 'crc'> & { offset: number }
+type Part = Pick<Entry, 'start' | 'frames' | 'lead' | 'band' | 'crc'> & {
+  offset: number
+  media?: boolean
+}
 type Index = { work: Work; parts: Part[] }
 const channel = (n: number) => n === 0 || n === 1 || n === 2
 const stops = ['saved', 'interrupted', 'overflow', 'storage']
@@ -38,6 +41,7 @@ async function scan(root: string, id: string): Promise<Index> {
     reason: 'recovered',
   }
   const parts: Part[] = []
+  const extra: Part[] = []
   let offset = 0,
     last = input.settings
   for (const line of lines) {
@@ -46,7 +50,27 @@ async function scan(root: string, id: string): Promise<Index> {
       if ('end' in row) {
         if (row.end === work.frames && offset === data.size && stops.includes(row.reason))
           work.reason = row.reason
+        if (row.missingMedia === true) work.missingMedia = true
         break
+      }
+      if (row.layer === 'media') {
+        const { start, frames, channels, crc } = row
+        if (
+          !Number.isSafeInteger(start) ||
+          start < 0 ||
+          start > work.frames + 5 * rate ||
+          !Number.isSafeInteger(frames) ||
+          frames < 1 ||
+          frames > 2048 ||
+          (channels !== 1 && channels !== 2) ||
+          !Number.isInteger(crc)
+        )
+          break
+        const length = frames * channels * 4
+        if (offset + length > data.size) break
+        extra.push({ start, frames, offset, crc, lead: 0, band: channels, media: true })
+        offset += length
+        continue
       }
       const { start, frames, lead, band, crc, actions, marks } = row as Entry
       if (
@@ -84,6 +108,11 @@ async function scan(root: string, id: string): Promise<Index> {
       break
     }
   }
+  for (const p of extra)
+    if (p.start < work.frames) {
+      work.band = true
+      parts.push(p)
+    }
   return { work, parts }
 }
 
@@ -144,7 +173,7 @@ export class Archive {
     }
     try {
       for (const part of parts) {
-        if (part.start >= end) break
+        if (part.start >= end) continue
         const next = part.start + part.frames
         const stride = part.lead + part.band
         if (next <= start || !stride) continue
@@ -167,7 +196,13 @@ export class Archive {
           (begin - part.start) * stride,
           (Math.min(end, next) - part.start) * stride,
         )
-        decode(data, part.lead, part.band, out, begin - start)
+        if (part.media) {
+          let j = (begin - start) * 2
+          for (let i = 0; i < data.length; i += stride, j += 2) {
+            out.band[j] = out.band[j]! + data[i]!
+            out.band[j + 1] = out.band[j + 1]! + data[i + stride - 1]!
+          }
+        } else decode(data, part.lead, part.band, out, begin - start)
       }
       return out
     } finally {

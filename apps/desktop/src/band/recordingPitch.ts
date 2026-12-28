@@ -1,9 +1,13 @@
+import { destination, mediaSource, releaseMedia } from '../../electron/renderer/media/route'
 import type createStretch from 'signalsmith-stretch'
 
 // 一个媒体元素只能创建一次音源节点。复用到切歌，原调直接输出，移调才加载处理器。
 const routes = new WeakMap<HTMLAudioElement, ReturnType<typeof createRoute>>()
 function createRoute(player: HTMLAudioElement, context: AudioContext) {
-  const source = context.createMediaElementSource(player)
+  const source =
+    import.meta.env.MODE === 'desktop'
+      ? mediaSource(player, context)
+      : context.createMediaElementSource(player)
   let node: Awaited<ReturnType<typeof createStretch>> | undefined
   let steps = 0
   let latency = 0
@@ -18,10 +22,17 @@ function createRoute(player: HTMLAudioElement, context: AudioContext) {
   function connect() {
     source.disconnect()
     node?.disconnect()
-    if (!steps) source.connect(context.destination)
+    if (!steps)
+      source.connect(
+        import.meta.env.MODE === 'desktop' ? destination(player, context) : context.destination,
+      )
     else if (node && !failed) {
       void node.schedule({ active: true, semitones: steps })
-      source.connect(node).connect(context.destination)
+      source
+        .connect(node)
+        .connect(
+          import.meta.env.MODE === 'desktop' ? destination(player, context) : context.destination,
+        )
     }
   }
   void import('signalsmith-stretch')
@@ -66,7 +77,12 @@ export function setRecordingPitch(player: HTMLAudioElement, context: AudioContex
   return route
 }
 
+// 桌面调度在起播时扣除处理器本身已经引入的延迟。
+export function pitchDelay(player: HTMLAudioElement) {
+  return routes.get(player)?.delay() ?? 0
+}
 export function releaseRecording(player: HTMLAudioElement) {
   routes.get(player)?.dispose()
   routes.delete(player)
+  if (import.meta.env.MODE === 'desktop') releaseMedia(player)
 }

@@ -30,11 +30,14 @@ export type Work = {
   speeds: number
   lead: boolean
   band: boolean
+  missingMedia?: boolean
   reason: Reason
 }
 export type TrackBlock = { lead: Float32Array; band: Float32Array }
 export type Outcome = { id?: string; reason: Reason; frames: number }
+export type MediaBlock = { at: number; samples: Float32Array }
 export type TakeAPI = {
+  media(block: MediaBlock | null): void
   start(input: Source): Promise<boolean>
   mark(value: Snapshot): void
   stop(): Promise<Outcome | null>
