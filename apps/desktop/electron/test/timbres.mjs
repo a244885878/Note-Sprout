@@ -7,7 +7,9 @@ export async function timbres(page, app) {
   const pick = async (from, to) => {
     await current(from).click()
     await page.locator('.tone-menu:visible').evaluate(async (el) => {
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      await new Promise((resolve) =>
+        globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)),
+      )
       await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
     })
     await page.locator('.instrument-choice:visible').getByText(to, { exact: true }).click()
@@ -40,7 +42,7 @@ export async function timbres(page, app) {
     .locator('.notation')
     .first()
     .click({ position: { x: 12, y: 12 } })
-  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BODY')
+  assert.equal(await page.evaluate(() => globalThis.document.activeElement?.tagName), 'BODY')
   await page.keyboard.down('q')
   await state(1)
   await page.keyboard.down('Space')
