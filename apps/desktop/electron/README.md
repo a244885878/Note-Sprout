@@ -11,6 +11,7 @@
 | `pnpm dev:desktop`                                | 编译主进程、preload 和原生模块，以独立的本机 Vite 服务启动开发窗口 |
 | `pnpm build:desktop`                              | 按当前系统和架构生成应用，成功后再替换上一次的本地成品             |
 | `pnpm verify:desktop`                             | 核对桌面文件、公开资源和许可清单，检查测试用私人标记的隔离         |
+| `pnpm test:upgrade`                               | 以现有桌面包作对照，验证升级、重开与回退，通过后更新本地应用       |
 | `pnpm start:desktop`                              | 启动上一次生成的应用                                               |
 | `pnpm start:desktop --web-audio`                  | 用相同的桌面界面对照 Web Audio                                     |
 | `pnpm test:native`                                | 编译并离线测试 C++ 音频核心                                        |

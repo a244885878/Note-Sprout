@@ -117,7 +117,7 @@ async function windowsBundle(target, app) {
 }
 
 // 新版本在独立目录完整生成，失败不覆盖上一次可运行的本地版本。
-export async function bundle(compile, build) {
+export async function bundle(compile, build, checkUpgrade) {
   if (!mac && process.platform !== 'win32') throw new Error('桌面客户端支持 macOS 和 Windows')
   const cache = mkdtempSync(join(tmpdir(), 'notesprout-runtime-'))
   const stage = mkdtempSync(join(folder, '.build-'))
@@ -132,6 +132,10 @@ export async function bundle(compile, build) {
     else await windowsBundle(target, app)
     const verified = verifyApp(target, false)
     console.log('已检查桌面应用文件', verified.files.length, verified.models)
+    if (checkUpgrade) {
+      if (!existsSync(appPath)) throw Error('缺少用于升级对照的本地应用，请先生成上一版本')
+      await checkUpgrade(appPath, target)
+    }
     const old = join(stage, 'previous')
     if (existsSync(appPath)) renameSync(appPath, old)
     try {

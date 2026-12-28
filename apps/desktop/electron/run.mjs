@@ -103,7 +103,10 @@ if (!['test', 'build', 'dev', 'start'].includes(action)) throw new Error('请指
 if (action === 'test') await compile()
 if (action === 'build') {
   mkdirSync(dist, { recursive: true })
-  await bundle(compile, build)
+  const check = flags.includes('--check-upgrade')
+    ? (await import('./test/upgrade.mjs')).upgrade
+    : undefined
+  await bundle(compile, build, check)
 }
 if (action === 'dev' || action === 'start') {
   const dev = join(cache, 'dev-shell')

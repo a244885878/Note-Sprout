@@ -5,8 +5,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { version } from '../version.mjs'
-export async function desktop(check, options = {}) {
+export async function withProfile(test) {
   const profile = mkdtempSync(join(tmpdir(), 'notesprout-check-'))
+  try {
+    return await test((check, options = {}) => launch(profile, check, options), profile)
+  } finally {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 4 })
+  }
+}
+
+export async function desktop(check, options = {}) {
+  return withProfile((run) => run(check, options))
+}
+
+async function launch(profile, check, options) {
   let app
   try {
     app = await electron.launch({
@@ -21,7 +33,11 @@ export async function desktop(check, options = {}) {
         return [win.isVisible(), win.isFocused(), win.webContents.isAudioMuted()]
       })
     assert.deepEqual(await state(), [false, false, true])
-    assert.equal(await app.evaluate(({ app }) => app.getVersion()), version, '请重建本机应用')
+    assert.equal(
+      await app.evaluate(({ app }) => app.getVersion()),
+      options.version ?? version,
+      '请重建本机应用',
+    )
     assert.equal(
       realpathSync(await app.evaluate(({ app }) => app.getPath('userData'))),
       realpathSync(profile),
@@ -31,10 +47,6 @@ export async function desktop(check, options = {}) {
     await check(page, app)
     assert.deepEqual(await state(), [false, false, true])
   } finally {
-    try {
-      await app?.close()
-    } finally {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 4 })
-    }
+    await app?.close()
   }
 }
