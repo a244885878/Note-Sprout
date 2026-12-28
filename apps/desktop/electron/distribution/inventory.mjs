@@ -2,10 +2,9 @@ import { createRequire } from 'node:module'
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { version } from '../version.mjs'
-import { approved, desktop, sha256 } from './inputs.mjs'
+import { approved, banks, desktop, sha256 } from './inputs.mjs'
 const require = createRequire(import.meta.url)
 const seal = 'desktop-manifest.json'
-const bankNames = ['FluidR3.bin', 'Folk.bin', 'Grand.bin']
 export const appDir = (path) =>
   join(path, process.platform === 'darwin' ? 'Contents/Resources/app' : 'resources/app')
 
@@ -42,7 +41,7 @@ function fixed(files, strict) {
   for (const name of filesIn(join(desktop, 'electron/host')))
     if (name.endsWith('.ts') && !name.endsWith('.d.ts'))
       expected.set(name.slice(0, -3) + '.js', null)
-  for (const name of bankNames) expected.set(name, approved.assets[name])
+  for (const name of banks) expected.set('renderer/banks/' + name, approved.assets[name])
   for (const [name, hash] of Object.entries(approved.public)) expected.set('renderer/' + name, hash)
   const included = {}
   for (const group of ['voice', 'lyrics']) {
@@ -55,7 +54,7 @@ function fixed(files, strict) {
   }
   // Vite 在素材文件名中添加内容摘要，匹配后仍要核对文件字节。
   for (const [src, hash] of Object.entries(approved.assets)) {
-    if (src === 'FluidR3.bin' || src === 'Folk.bin') continue
+    if (banks.includes(src)) continue
     const ext = extname(src)
     const prefix = 'renderer/assets/' + basename(src, ext) + '-'
     const matches = files.filter(

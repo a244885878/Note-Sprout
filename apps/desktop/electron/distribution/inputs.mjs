@@ -8,6 +8,7 @@ export const approved = JSON.parse(
   readFileSync(new URL('./resources.json', import.meta.url), 'utf8'),
 )
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex')
+export const banks = ['FluidR3.bin', 'Folk.bin', 'Grand.bin']
 
 // 不扫描 public。每级目录和最后的文件都禁止软链接，不能以相同文件名引入未登记内容。
 function checked(root, name, expected) {
@@ -39,6 +40,30 @@ export function copyGroup(root, out, group) {
 export function checkAssets() {
   for (const [name, hash] of Object.entries(approved.assets))
     checked(join(desktop, 'src/assets'), name, hash)
+}
+
+export function copyBanks(renderer) {
+  const group = Object.fromEntries(banks.map((name) => [name, approved.assets[name]]))
+  copyGroup(join(desktop, 'src/assets'), join(renderer, 'banks'), group)
+}
+
+// 仅在桌面打包时替换 Vite 内联导入。网页对照仍按原有方式读取 Base64 分区，
+// 三套 PCM 在离线包里各存一份，原生引擎和对照页读取同一个文件。
+function bankModule(id) {
+  const [src, query] = id.split('?')
+  if (!query || !src.endsWith('.bin')) return
+  const name = relative(join(desktop, 'src/assets'), src)
+  if (!banks.includes(name)) return
+  const url = 'new URL(' + JSON.stringify('/banks/' + name) + ', globalThis.location.href).href'
+  if (name === 'Grand.bin' && query === 'url') return 'export default ' + url
+  if (query !== 'url&inline') throw Error('不支持的音色导入 ' + name)
+  return `async function read() {
+    const response = await fetch(${url})
+    if (!response.ok) throw Error('未找到桌面音色 ${name}')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    return 'data:application/octet-stream;base64,' + bytes.toBase64()
+  }
+  export default await read()`
 }
 
 function optional(root, out, key) {
@@ -76,6 +101,7 @@ export function desktopBuild(outDir) {
   const resources = {
     name: 'desktop-public',
     enforce: 'pre',
+    load: bankModule,
     buildStart: checkAssets,
     generateBundle(_options, bundle) {
       for (const chunk of Object.values(bundle)) {
@@ -97,6 +123,7 @@ export function desktopBuild(outDir) {
       sequential: true,
       handler({ dir }) {
         if (!dir || dir !== outDir) throw Error('桌面构建输出目录无效')
+        copyBanks(dir)
         publicResources(join(desktop, 'public'), dir)
       },
     },

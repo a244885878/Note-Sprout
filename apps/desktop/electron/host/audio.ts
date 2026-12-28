@@ -54,7 +54,7 @@ export function openAudio(
   if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
   const zones = new Map<string, { key: number; index: number }[]>()
   for (const bank of mode === 'offline' ? ['FluidR3', 'Grand'] : ['FluidR3', 'Grand', 'Folk']) {
-    const file = readFileSync(join(__dirname, bank + '.bin'))
+    const file = readFileSync(join(__dirname, 'renderer/banks', bank + '.bin'))
     const offset = 6 + Number(file.subarray(0, 6))
     type Zone = [number, number, number, number, number, [number, number][], number?]
     const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>

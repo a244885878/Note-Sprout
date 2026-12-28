@@ -12,7 +12,14 @@ import {
 } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
-import { approved, copyGroup, publicModule, sha256, desktop } from '../distribution/inputs.mjs'
+import {
+  approved,
+  banks,
+  copyGroup,
+  publicModule,
+  sha256,
+  desktop,
+} from '../distribution/inputs.mjs'
 import { verifyApp, privateReference, filesIn, appDir } from '../distribution/inventory.mjs'
 import { appPath, executable } from '../package.mjs'
 
@@ -20,6 +27,18 @@ const manifest = verifyApp(appPath)
 assert.ok(existsSync(executable))
 assert.deepEqual(manifest.models, { voice: true, lyrics: true })
 const file = appDir(appPath)
+// 每套音色只允许一份完整 PCM，渲染脚本不应重新内联音色。
+const headers = banks.map((name) => {
+  const match = manifest.files.filter((row) => row[2] === approved.assets[name])
+  assert.equal(match.length, 1)
+  assert.equal(match[0][0], 'renderer/banks/' + name)
+  return readFileSync(join(file, match[0][0])).subarray(0, 192).toString('base64')
+})
+for (const [name] of manifest.files) {
+  if (!name.startsWith('renderer/assets/') || !name.endsWith('.js')) continue
+  const script = readFileSync(join(file, name))
+  for (const prefix of headers) assert.ok(!script.includes(prefix), '桌面脚本重复内联音色')
+}
 const notices = readFileSync(join(file, 'renderer/THIRD-PARTY.md'), 'utf8')
 assert.ok(notices.includes('music-metadata') && notices.includes('signalsmith-stretch'))
 assert.match(readFileSync(join(file, 'miniaudio-LICENSE.txt'), 'utf8'), /MIT No Attribution/)

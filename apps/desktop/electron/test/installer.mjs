@@ -34,6 +34,9 @@ await packageDesktop(async ({ app: bundle, executable }) => {
           'pitch/swift-f0-0.3.0.onnx',
           'engine/voice-0.bin',
           'engine/mandarin-tokens.txt',
+          'banks/FluidR3.bin',
+          'banks/Grand.bin',
+          'banks/Folk.bin',
           'downloads/NoteSprout-Converter.html',
         ]
         const out = []
@@ -46,7 +49,8 @@ await packageDesktop(async ({ app: bundle, executable }) => {
         }
         return out
       })
-      assert.deepEqual(assets, [true, true, true, true])
+      assert.equal(assets.length, 7)
+      assert.ok(assets.every(Boolean))
       await waveExport(page, app)
       assert.equal(requests, 0)
       console.log('通过临时解包后的离线开曲、演奏、三轨录制与 WAV 导出。未执行系统安装。')

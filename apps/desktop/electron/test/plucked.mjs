@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 export function verifyPlucked(load) {
-  const bin = readFileSync(load.resolve('./FluidR3.bin'))
+  const bin = readFileSync(load.resolve('./renderer/banks/FluidR3.bin'))
   const data = JSON.parse(bin.toString('utf8', 6, 6 + Number(bin.subarray(0, 6))))
   const { openAudio } = load('./audio.js')
   const audio = openAudio('offline', undefined, new Set(['acoustic', 'box']))

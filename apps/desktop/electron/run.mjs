@@ -1,4 +1,4 @@
-import { checkAssets } from './distribution/inputs.mjs'
+import { checkAssets, copyBanks } from './distribution/inputs.mjs'
 import { version as desktopVersion } from './version.mjs'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -64,10 +64,8 @@ async function compile(out) {
   checkAssets()
   mkdirSync(out, { recursive: true })
   copyFileSync(join(dir, 'out', 'audio.node'), join(out, 'audio.node'))
-  // 主进程只接收固定音色库，不扫描本机用户目录。
-  for (const bank of ['FluidR3', 'Folk', 'Grand']) {
-    copyFileSync(join(desktop, 'src/assets', bank + '.bin'), join(out, bank + '.bin'))
-  }
+  // 开发模式没有执行桌面打包插件，单独为原生引擎准备相同文件。
+  if (action === 'dev') copyBanks(join(out, 'renderer'))
   run(
     process.execPath,
     join(desktop, 'node_modules/typescript/bin/tsc'),
