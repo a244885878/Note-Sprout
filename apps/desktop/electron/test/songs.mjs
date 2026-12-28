@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
+import { verifySinging } from './accompaniment.mjs'
 import { continuous } from './continuous.mjs'
 import { version } from '../version.mjs'
 import { file as timing, backing as silentTrack } from './timing.mjs'
@@ -280,6 +281,7 @@ async function verify(paths) {
           }
         }
       }
+      await verifySinging(song, modules, load)
       console.table(results)
     }
     console.log(

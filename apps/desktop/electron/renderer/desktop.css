@@ -1,0 +1,32 @@
+.desktop-tools {
+  position: absolute;
+  z-index: 4;
+  right: var(--edge);
+  top: 0;
+  height: var(--head);
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.desktop-tools .ant-btn {
+  border: 1px solid #34583c40;
+  background: #fffefbed;
+  box-shadow: 0 1px 3px #36584220;
+  color: var(--ink);
+  font-size: 0.98rem;
+  height: 2.35rem;
+  font-weight: 600;
+}
+.desktop-tools .ant-btn .anticon {
+  font-size: 1.14rem;
+  color: var(--accent);
+}
+@media (max-width: 1040px) {
+  .desktop-tools .ant-btn {
+    width: 2.5rem;
+    padding: 0;
+  }
+  .desktop-tools .ant-btn > span:not(.ant-btn-icon) {
+    display: none;
+  }
+}

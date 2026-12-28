@@ -3,7 +3,11 @@ import type { Preview } from './previewRequest'
 
 // 单次任务完成后由主进程关闭。按时间分块投递，不让长片段挤占固定声部。
 export function render({ frames, notes, piano = 'original', recordings, keyUp }: Preview) {
-  const audio = openAudio('offline', keyUp ? undefined : recordings)
+  const audio = openAudio(
+    'offline',
+    keyUp ? undefined : recordings,
+    new Set(notes.map((n) => n.tone)),
+  )
   try {
     if (!audio.setPiano(piano)) throw new Error('钢琴版本无效')
     if (keyUp && recordings) {

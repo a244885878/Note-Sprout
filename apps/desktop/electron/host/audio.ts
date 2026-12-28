@@ -34,7 +34,11 @@ type Addon = {
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
 
-export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recording[]) {
+export function openAudio(
+  mode: 'live' | 'muted' | 'offline',
+  recordings?: Recording[],
+  instruments?: ReadonlySet<string>,
+) {
   const addon = createRequire(__filename)('./audio.node') as Addon
   if (addon.init(1) !== 1) throw new Error('音频核心版本不匹配')
   const zones = new Map<string, { key: number; index: number }[]>()
@@ -44,7 +48,8 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
     type Zone = [number, number, number, number, number, [number, number][], number?]
     const rows = JSON.parse(file.toString('utf8', 6, offset)) as Record<string, Zone[]>
     for (const [name, items] of Object.entries(rows)) {
-      if (mode === 'offline' && bank === 'FluidR3' && name !== 'piano') continue
+      if (mode === 'offline' && bank === 'FluidR3' && name !== 'piano' && !instruments?.has(name))
+        continue
       zones.set(
         name,
         items.map(([key, hz, start, frames, loop, tuning, channels = 1]) => {

@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore, lazy, Suspense } from 'react'
 import { Alert, Flex, Switch, Button, Popover, Tooltip } from 'antd'
 import Octaves from '@/piano/Octaves'
 import TonePicker from '@/piano/TonePicker'
@@ -11,6 +11,10 @@ import { usePiano } from '@/piano/usePiano'
 import MusicStand from '@/score/MusicStand'
 import { useImmersion } from '@/score/useImmersion'
 import { PreviewSettings } from './collection/context'
+const DesktopTools =
+  import.meta.env.MODE === 'desktop'
+    ? lazy(() => import('../electron/renderer/DesktopTools'))
+    : undefined
 
 const compactScreen = window.matchMedia('(max-width: 1100px)')
 const narrowScore = window.matchMedia(
@@ -42,19 +46,29 @@ export default function App() {
   const { automaticRange, recommendation } = piano
   return (
     <>
-      <Header
-        hiddenForPlaying={immersion.active}
-        pressedKeys={
-          piano.session.mode === 'demo'
-            ? []
-            : piano.mapping
-                .filter(({ midi }) => piano.active.includes(midi))
-                .map(({ label }) => label)
-        }
-        volume={piano.volume}
-        updateVolume={piano.updateVolume}
-        openLibrary={() => openLibrary('list')}
-      />
+      {DesktopTools ? (
+        <Suspense fallback={null}>
+          <DesktopTools
+            piano={piano}
+            hidden={immersion.active}
+            openLibrary={() => openLibrary('list')}
+          />
+        </Suspense>
+      ) : (
+        <Header
+          hiddenForPlaying={immersion.active}
+          pressedKeys={
+            piano.session.mode === 'demo'
+              ? []
+              : piano.mapping
+                  .filter(({ midi }) => piano.active.includes(midi))
+                  .map(({ label }) => label)
+          }
+          volume={piano.volume}
+          updateVolume={piano.updateVolume}
+          openLibrary={() => openLibrary('list')}
+        />
+      )}
       <main className="workspace" data-immersive={immersion.active}>
         <PreviewSettings.Provider value={{ volume: piano.volume / 100, tone: piano.tone }}>
           <MusicStand

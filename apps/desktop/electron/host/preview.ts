@@ -14,7 +14,7 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
   cancelPreview()
   // 分析和实时输出不能共用 native 模块的全局设备状态。
   const child = utilityProcess.fork(join(__dirname, 'render.js'), [], {
-    serviceName: '音芽钢琴对照',
+    serviceName: '音芽片段试听',
     stdio: 'ignore',
   })
   return new Promise((resolve, reject) => {
@@ -26,7 +26,7 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
       cancel = undefined
       if (child.pid) child.kill()
       if (message instanceof Float32Array && message.length === frames * 2) resolve(message)
-      else reject(new Error('钢琴对照已取消或渲染失败'))
+      else reject(new Error('片段试听已取消或渲染失败'))
     }
     cancel = () => finish()
     const timeout = setTimeout(() => finish(), 20000)

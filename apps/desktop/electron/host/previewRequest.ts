@@ -13,6 +13,7 @@ export type Preview = {
 const valid = (n: unknown, min: number, max: number) =>
   typeof n === 'number' && n >= min && n <= max
 const layers = new Set(['piano', 'gentle', 'normal', 'firm'])
+const backingTones = new Set(['epiano', 'bass', 'kick', 'snare', 'hat'])
 export const sampleLimit = 6 * 24000
 export const maxDistance = 2
 export const previewBytes = 64 * 1024 * 1024
@@ -65,7 +66,13 @@ export function isPreview(input: unknown): input is Preview {
   for (const n of notes) {
     if (
       !n ||
-      !layers.has(n.tone) ||
+      (!layers.has(n.tone) &&
+        !(
+          backingTones.has(n.tone) &&
+          !recordings.length &&
+          piano === undefined &&
+          n.tail === undefined
+        )) ||
       !Number.isInteger(n.midi) ||
       !valid(n.midi, 21, 108) ||
       !valid(n.at, previous, frames / 48000) ||
