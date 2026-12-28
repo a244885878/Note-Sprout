@@ -1,3 +1,4 @@
+import type { TakeAPI } from './takes/model'
 import type { WholeRequest, Scans, Chunk } from './wholeRequest'
 import type { Preview } from './previewRequest'
 import type { Piano } from './piano'
@@ -29,6 +30,7 @@ export type Command =
 
 export type Studio = {
   native: boolean
+  takes: TakeAPI
   send: (event: Command) => void
   load: (samples: Uint8Array) => void
   time: () => number

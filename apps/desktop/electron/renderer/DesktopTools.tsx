@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Button, Tooltip } from 'antd'
 import { SlidersOutlined } from '@ant-design/icons'
+import { useTake } from './takes/Control'
 import { optionsFor } from './singing/live'
 import Header from '../../src/Header'
 import './desktop.css'
@@ -41,6 +42,7 @@ export default function DesktopTools({
 }) {
   const [open, setOpen] = useState(false)
   const [guitar, setGuitar] = useState(false)
+  const take = useTake(piano, guitar, hidden)
   const { song, restored } = piano.selection
   const harmony = restored?.harmony ?? song.harmony
   const vocal = restored?.vocal ?? song.vocal
@@ -69,42 +71,47 @@ export default function DesktopTools({
         updateVolume={piano.updateVolume}
         openLibrary={openLibrary}
       />
-      {!hidden && (
-        <div className="desktop-tools">
-          <Tooltip title="木吉他 · 扫弦与指弹">
-            <Button
-              aria-label="木吉他"
-              type="text"
-              icon={<GuitarMark />}
-              onClick={() => {
-                piano.controls.openLibrary()
-                setGuitar(true)
-              }}
-            >
-              木吉他
-            </Button>
-          </Tooltip>
-          {!!available && (
-            <Tooltip title="弹唱编配 · 分轨试听与辅助声部">
+      {take.dialog}
+      <div className="desktop-tools">
+        {take.button}
+        {!hidden && (
+          <>
+            <Tooltip title="木吉他 · 扫弦与指弹">
               <Button
+                aria-label="木吉他"
                 type="text"
-                aria-label="弹唱编配"
-                aria-pressed={!!enabled}
-                icon={<SlidersOutlined aria-hidden />}
+                icon={<GuitarMark />}
                 onClick={() => {
                   piano.controls.openLibrary()
-                  setOpen(true)
+                  setGuitar(true)
                 }}
               >
-                {enabled ? '编配已启用' : '弹唱编配'}
+                木吉他
               </Button>
             </Tooltip>
-          )}
-        </div>
-      )}
+            {!!available && (
+              <Tooltip title="弹唱编配 · 分轨试听与辅助声部">
+                <Button
+                  type="text"
+                  aria-label="弹唱编配"
+                  aria-pressed={!!enabled}
+                  icon={<SlidersOutlined aria-hidden />}
+                  onClick={() => {
+                    piano.controls.openLibrary()
+                    setOpen(true)
+                  }}
+                >
+                  {enabled ? '编配已启用' : '弹唱编配'}
+                </Button>
+              </Tooltip>
+            )}
+          </>
+        )}
+      </div>
       {guitar && (
         <Suspense fallback={null}>
           <Guitar
+            stopRecording={take.stopButton}
             recorded={!!song.backing && piano.selection.bandEnabled}
             harmony={harmony}
             volume={piano.volume / 100}

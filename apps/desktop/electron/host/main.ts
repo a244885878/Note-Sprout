@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, net, protocol, session, powerMonitor, shel
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
+import { Recorder } from './takes/recorder'
 import { configureDesktop } from './menu'
 import { cancelWhole, readWhole, startWhole } from './whole'
 import { cancelPreview, requestPreview } from './preview'
@@ -26,6 +27,7 @@ let win: BrowserWindow | undefined
 let audio: ReturnType<typeof openAudio> | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let failed = false
+let recorder: Recorder | undefined
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -49,6 +51,7 @@ function trusted(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
   )
 }
 function interrupt(error = false) {
+  void recorder?.stop('interrupted')
   audio?.command({ type: 'silence' })
   win?.webContents.send('studio:interrupt', error)
 }
@@ -59,6 +62,32 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('take:start', (e, input) =>
+    trusted(e) && !failed && !!recorder && (background || win?.isVisible())
+      ? recorder.start(input)
+      : false,
+  )
+  ipcMain.on('take:mark', (e, value) => {
+    if (trusted(e)) recorder?.mark(value)
+  })
+  ipcMain.handle('take:stop', (e) => (trusted(e) && recorder ? recorder.stop() : null))
+  ipcMain.handle('take:list', (e) =>
+    trusted(e) && recorder ? recorder.archive.list(recorder.current).catch(() => null) : null,
+  )
+  ipcMain.handle('take:read', (e, id, index) =>
+    trusted(e) && recorder && !recorder.busy
+      ? recorder.archive.read(id, index).catch(() => null)
+      : null,
+  )
+  ipcMain.handle('take:remove', async (e, id) => {
+    if (!trusted(e) || !recorder || recorder.busy) return false
+    try {
+      await recorder.archive.remove(id)
+      return true
+    } catch {
+      return false
+    }
+  })
   ipcMain.handle('studio:review', (e, request) => {
     if (!trusted(e)) throw new Error('无效的复核页面')
     return requestReview(request)
@@ -142,6 +171,11 @@ function createWindow() {
     },
   })
   win = window
+  if (audio)
+    recorder = new Recorder(join(app.getPath('userData'), 'Performances'), audio, (info) => {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed())
+        window.webContents.send('take:ended', info)
+    })
   if (background) window.webContents.setAudioMuted(true)
   window.on('page-title-updated', (e) => e.preventDefault())
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -167,6 +201,7 @@ function createWindow() {
   window.webContents.on('will-redirect', (e) => e.preventDefault())
   window.webContents.on('will-attach-webview', (e) => e.preventDefault())
   function reset() {
+    void recorder?.stop('interrupted')
     cancelPreview()
     cancelWhole()
     cancelReview()
@@ -179,7 +214,19 @@ function createWindow() {
   window.on('hide', () => interrupt())
   window.on('minimize', () => interrupt())
   if (!background) window.once('ready-to-show', () => window.show())
+  let closing = false
+  window.on('close', (event) => {
+    if (!recorder?.busy) return
+    event.preventDefault()
+    if (closing) return
+    closing = true
+    void recorder.stop('interrupted').finally(() => {
+      closing = false
+      if (!window.isDestroyed()) window.close()
+    })
+  })
   window.on('closed', () => {
+    recorder = undefined
     cancelPreview()
     cancelWhole()
     cancelReview()

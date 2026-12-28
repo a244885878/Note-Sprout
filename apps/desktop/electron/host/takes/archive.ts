@@ -1,0 +1,177 @@
+import { lstat, open, readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
+import { decode } from './codec'
+import { blockFrames, rate, snapshot, source, type Work, type TrackBlock } from './model'
+import { dataFile, erase, folder, logFile, validId, type Entry } from './writer'
+
+type Part = Pick<Entry, 'start' | 'frames' | 'lead' | 'band' | 'crc'> & { offset: number }
+type Index = { work: Work; parts: Part[] }
+const channel = (n: number) => n === 0 || n === 1 || n === 2
+const stops = ['saved', 'interrupted', 'overflow', 'storage']
+
+async function scan(root: string, id: string): Promise<Index> {
+  const dir = await folder(root, id)
+  const path = join(dir, logFile)
+  const [ledger, data] = await Promise.all([lstat(path), lstat(join(dir, dataFile))])
+  if (!ledger.isFile() || !data.isFile() || ledger.size > 32 * 1024 * 1024)
+    throw Error('作品索引无效')
+  const lines = (await readFile(path, 'utf8')).split('\n')
+  // 末行未换行说明提交中断。
+  lines.pop()
+  const header = JSON.parse(lines.shift() ?? '')
+  const input = source(header?.source)
+  if (header?.version !== 1 || header.rate !== rate || !input || !Number.isFinite(header.date))
+    throw Error('作品头无效')
+  const work: Work = {
+    id,
+    name: input.name,
+    date: header.date,
+    frames: 0,
+    bytes: ledger.size + data.size,
+    keys: 0,
+    pedals: 0,
+    pauses: 0,
+    speeds: 0,
+    lead: false,
+    band: false,
+    reason: 'recovered',
+  }
+  const parts: Part[] = []
+  let offset = 0,
+    last = input.settings
+  for (const line of lines) {
+    try {
+      const row = JSON.parse(line)
+      if ('end' in row) {
+        if (row.end === work.frames && offset === data.size && stops.includes(row.reason))
+          work.reason = row.reason
+        break
+      }
+      const { start, frames, lead, band, crc, actions, marks } = row as Entry
+      if (
+        start !== work.frames ||
+        !Number.isSafeInteger(frames) ||
+        frames < 0 ||
+        frames > 262144 ||
+        !channel(lead) ||
+        !channel(band) ||
+        !Number.isInteger(crc) ||
+        !Array.isArray(actions) ||
+        actions.length % 12 ||
+        !Array.isArray(marks)
+      )
+        break
+      const bytes = frames * (lead + band) * 4
+      if (offset + bytes > data.size) break
+      if (frames) parts.push({ start, frames, lead, band, crc, offset })
+      offset += bytes
+      work.frames += frames
+      if (lead) work.lead = true
+      if (band) work.band = true
+      for (let i = 0; i < actions.length; i += 12) {
+        if (actions[i + 1] === 0 && actions[i + 5] === 1) work.keys++
+        if (actions[i + 1] === 3 && actions[i + 5] === 1) work.pedals++
+      }
+      for (const mark of marks) {
+        const next = snapshot(mark?.settings)
+        if (!next) continue
+        if (next.paused && !last.paused) work.pauses++
+        if (last.speed !== next.speed) work.speeds++
+        last = next
+      }
+    } catch {
+      break
+    }
+  }
+  return { work, parts }
+}
+
+export class Archive {
+  private cache?: Index
+  constructor(readonly root: string) {}
+  async list(exclude?: string) {
+    let dirs
+    try {
+      dirs = await readdir(this.root, { withFileTypes: true })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw e
+    }
+    const works: Work[] = []
+    for (const d of dirs) {
+      const id = d.name
+      if (!validId(id) || id === exclude || !d.isDirectory()) continue
+      try {
+        works.push((await scan(this.root, id)).work)
+      } catch {
+        works.push({
+          id,
+          name: '无法读取的录音',
+          date: 0,
+          frames: 0,
+          bytes: 0,
+          keys: 0,
+          pedals: 0,
+          pauses: 0,
+          speeds: 0,
+          lead: false,
+          band: false,
+          reason: 'damaged',
+        })
+      }
+    }
+    return works.sort((a, b) => b.date - a.date)
+  }
+  async remove(id: string) {
+    if (this.cache?.work.id === id) this.cache = undefined
+    await erase(this.root, id)
+  }
+  async read(id: string, index: number): Promise<TrackBlock> {
+    if (!validId(id) || !Number.isSafeInteger(index) || index < 0) throw Error('无效片段')
+    const { parts, work } =
+      this.cache?.work.id === id ? this.cache : (this.cache = await scan(this.root, id))
+    const start = index * blockFrames,
+      end = Math.min(start + blockFrames, work.frames)
+    if (end <= start) throw Error('片段超出范围')
+    const dir = await folder(this.root, id)
+    const path = join(dir, dataFile)
+    if (!(await lstat(path)).isFile()) throw Error('音频文件无效')
+    const file = await open(path, 'r')
+    const out: TrackBlock = {
+      lead: new Float32Array((end - start) * 2),
+      band: new Float32Array((end - start) * 2),
+    }
+    try {
+      for (const part of parts) {
+        if (part.start >= end) break
+        const next = part.start + part.frames
+        const stride = part.lead + part.band
+        if (next <= start || !stride) continue
+        const packed = new Float32Array(stride * part.frames)
+        const target = Buffer.from(packed.buffer)
+        let at = 0
+        while (at < target.byteLength) {
+          const { bytesRead } = await file.read(
+            target,
+            at,
+            target.byteLength - at,
+            part.offset + at,
+          )
+          if (!bytesRead) throw Error('音频片段不完整')
+          at += bytesRead
+        }
+        if (crc32(packed) !== part.crc) throw Error('录音校验失败')
+        const begin = Math.max(start, part.start)
+        const data = packed.subarray(
+          (begin - part.start) * stride,
+          (Math.min(end, next) - part.start) * stride,
+        )
+        decode(data, part.lead, part.band, out, begin - start)
+      }
+      return out
+    } finally {
+      await file.close()
+    }
+  }
+}

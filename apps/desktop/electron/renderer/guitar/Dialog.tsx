@@ -18,10 +18,16 @@ import {
 } from './strings'
 import './guitar.css'
 
-type Props = { harmony?: Harmony[]; volume: number; recorded: boolean; close: () => void }
+type Props = {
+  stopRecording?: React.ReactNode
+  harmony?: Harmony[]
+  volume: number
+  recorded: boolean
+  close: () => void
+}
 const codeKeys = Array.from(keys, (k) => 'Key' + k)
 
-export default function Guitar({ harmony, volume, recorded, close }: Props) {
+export default function Guitar({ harmony, volume, recorded, close, stopRecording }: Props) {
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(true), [])
   const choices = useMemo(() => written(harmony), [harmony])
@@ -157,6 +163,7 @@ export default function Guitar({ harmony, volume, recorded, close }: Props) {
       <div className="guitar-body">
         <Flex align="center" justify="space-between" wrap gap={10}>
           <Flex align="center" gap={10}>
+            {stopRecording}
             <strong>和弦</strong>
             <Select<Grip>
               aria-label="吉他和弦"

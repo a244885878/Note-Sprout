@@ -20,6 +20,22 @@ ipcRenderer.on('studio:interrupt', (_, failed: boolean) => {
 })
 const studio: Studio = {
   native,
+  takes: {
+    start: (input) => ipcRenderer.invoke('take:start', input),
+    mark: (data) => ipcRenderer.send('take:mark', data),
+    stop: () => ipcRenderer.invoke('take:stop'),
+    list: () => ipcRenderer.invoke('take:list'),
+    read: (id, index) => ipcRenderer.invoke('take:read', id, index),
+    remove: (id) => ipcRenderer.invoke('take:remove', id),
+    onEnd(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) =>
+        callback(data)
+      ipcRenderer.on('take:ended', listener)
+      return () => {
+        ipcRenderer.removeListener('take:ended', listener)
+      }
+    },
+  },
   send: (event) => ipcRenderer.send('studio:command', event),
   load: (pcm) => ipcRenderer.send('studio:pcm', pcm),
   startWhole: (request) => ipcRenderer.invoke('studio:whole-start', request),

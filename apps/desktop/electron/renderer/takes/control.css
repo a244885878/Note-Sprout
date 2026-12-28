@@ -1,0 +1,35 @@
+.take-dot,
+.take-square {
+  display: block;
+  background: #b64535;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+}
+.take-square {
+  border-radius: 0.12rem;
+}
+.desktop-tools .ant-btn.take-stop,
+.guitar-body .ant-btn.take-stop {
+  font-variant-numeric: tabular-nums;
+  background: #fff7f2;
+  border-color: #bc4d3b;
+  color: #922d23;
+  padding-inline: 0.68rem;
+  width: auto;
+}
+.desktop-tools .take-stop.ant-btn > span:not(.ant-btn-icon) {
+  display: inline;
+}
+.desktop-tools:empty {
+  display: none;
+}
+@media (max-width: 1280px) {
+  .desktop-tools .ant-btn:not(.take-stop) {
+    width: 2.5rem;
+    padding: 0;
+  }
+  .desktop-tools .ant-btn:not(.take-stop) > span:not(.ant-btn-icon) {
+    display: none;
+  }
+}

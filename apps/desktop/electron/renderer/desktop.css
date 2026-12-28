@@ -29,12 +29,3 @@
 .desktop-tools .ant-btn[aria-pressed='true'] .anticon {
   color: inherit;
 }
-@media (max-width: 1160px) {
-  .desktop-tools .ant-btn {
-    width: 2.5rem;
-    padding: 0;
-  }
-  .desktop-tools .ant-btn > span:not(.ant-btn-icon) {
-    display: none;
-  }
-}
