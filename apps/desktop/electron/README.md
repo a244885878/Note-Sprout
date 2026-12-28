@@ -25,6 +25,8 @@ macOS 产物为 `apps/desktop/electron/dist/音芽.app`，仅做本机临时签�
 
 macOS 上用 `pnpm test:installer` 制作并展开临时安装包，在隔离的临时曲库断网启动、静音验收后自动清理。需要保留内部测试包时，运行 `pnpm package:desktop` 生成带版本号和架构的目录，包含 `.pkg` 与 SHA-256 文件。两个命令都要求当前版本已经构建成功，不会执行系统安装。此包没有开发者签名和公证。
 
+Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以用 `MAKENSIS` 和 `SEVENZIP` 指向各自可执行文件。运行 `pnpm test:windows --compile` 验证 x64 和 ARM64 安装脚本，运行 `pnpm test:installer` 验收本机架构的完整包。运行 `pnpm package:desktop` 保留 `.exe` 安装程序和 SHA-256。安装目标在当前用户目录，桌面快捷方式可选，安装完成后手动打开客户端。
+
 自动验收窗口始终隐藏。测试进程在启动和恢复设备时都将自身的原生输出流静音，同时关闭测试页面的媒体声音。混音峰值与声部计数采集于静音之前。测试不会更改系统音量或正常使用的音芽曲库。
 
 准备完整离线包前，在仓库根目录执行 `pnpm prepare:voice` 和 `pnpm prepare:lyrics`。已有完整资源时不需要重复下载。桌面打包只复制[公开资源清单](distribution/resources.json)中的静态文件。缺少整组模型时允许开发构建，完整性检查会标明缺项。详见[桌面发行与验收](../../../docs/交付/Electron桌面发行.md)。

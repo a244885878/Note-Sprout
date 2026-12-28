@@ -27,6 +27,7 @@
     "package:desktop": "node apps/desktop/electron/distribution/package.mjs",
     "test:installer": "node apps/desktop/electron/test/installer.mjs",
     "test:upgrade": "node apps/desktop/electron/run.mjs build --check-upgrade",
+    "test:windows": "node apps/desktop/electron/test/windows.mjs",
     "start:desktop": "node apps/desktop/electron/run.mjs start",
     "test:native": "node apps/desktop/electron/run.mjs test",
     "test:piano": "node apps/desktop/electron/test/songs.mjs",
