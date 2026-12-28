@@ -16,7 +16,19 @@ export default defineConfig(({ command, mode }) => ({
   ],
   // 保留相对资源路径，桌面壳可以直接复用 dist。
   base: './',
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // 只在桌面构建接入本机人声复核。网页和单文件工具沿用原来的 Worker。
+      ...(mode === 'desktop'
+        ? {
+            './runEnhancement': fileURLToPath(
+              new URL('./electron/renderer/review.ts', import.meta.url),
+            ),
+          }
+        : {}),
+    },
+  },
   build: {
     // 个人包在应用目录之外，不清空用户资源目录。
     emptyOutDir: mode === 'personal' ? false : undefined,

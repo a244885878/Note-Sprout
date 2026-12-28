@@ -15,6 +15,7 @@ const native = resolve(desktop, '../../native')
 const dist = join(desktop, 'electron/dist')
 const cache = join(native, 'dist')
 const [action, ...flags] = process.argv.slice(2)
+const vocals = action === 'test' ? flags.map((path) => resolve(path)) : []
 process.chdir(desktop)
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: 'inherit' })
 
@@ -50,6 +51,7 @@ async function compile(out) {
   if (action === 'test') {
     run(join(dir, 'out', process.platform === 'win32' ? 'audio_test.exe' : 'audio_test'))
     run(process.execPath, 'electron/test/sampler.mjs', join(dir, 'out', 'audio.node'))
+    run(process.execPath, 'electron/test/reviewCore.mjs', join(dir, 'out', 'audio.node'), ...vocals)
     return
   }
   mkdirSync(out, { recursive: true })

@@ -176,6 +176,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
 }
 } // namespace
 
+napi_value review(napi_env, napi_callback_info);
+
 NAPI_MODULE_INIT() {
     auto expose = [&](const char *name, napi_callback fn) {
         napi_value value;
@@ -192,6 +194,7 @@ NAPI_MODULE_INIT() {
     expose("send", call<Send>);
     expose("pcm", call<Pcm>);
     expose("render", call<Render>);
+    expose("review", review);
     expose("status", call<Status>);
     expose("close", call<Stop>);
     napi_add_env_cleanup_hook(env, close, nullptr);

@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
 import { configureDesktop } from './menu'
 import { cancelPreview, requestPreview } from './preview'
+import { cancelReview, requestReview } from './review'
 
 const port = process.argv.find((arg) => /^--studio-port=\d{1,5}$/.test(arg))?.split('=')[1]
 const dev = !!port && !app.isPackaged
@@ -57,6 +58,13 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('studio:review', (e, request) => {
+    if (!trusted(e)) throw new Error('无效的复核页面')
+    return requestReview(request)
+  })
+  ipcMain.on('studio:cancel-review', (e, id) => {
+    if (trusted(e) && Number.isSafeInteger(id) && id > 0) cancelReview(id)
+  })
   ipcMain.handle('studio:preview', (e, request) => {
     if (!trusted(e)) throw new Error('无效的试听页面')
     return requestPreview(request)
@@ -151,6 +159,7 @@ function createWindow() {
   window.webContents.on('will-attach-webview', (e) => e.preventDefault())
   function reset() {
     cancelPreview()
+    cancelReview()
     audio?.command({ type: 'silence' })
     audio?.setPiano('original')
   }
@@ -162,6 +171,7 @@ function createWindow() {
   if (!background) window.once('ready-to-show', () => window.show())
   window.on('closed', () => {
     cancelPreview()
+    cancelReview()
     clearInterval(timer)
     win = undefined
     audio?.close()

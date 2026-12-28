@@ -3,6 +3,8 @@ import { desktop } from './hidden.mjs'
 import { compare } from './compare.mjs'
 import { trial } from './samples.mjs'
 import { pedal } from './pedal.mjs'
+import { analysis } from './analysis.mjs'
+import { separate } from './separate.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { preview } from 'vite'
@@ -370,6 +372,9 @@ async function web() {
   }
 }
 if (process.argv.includes('--web')) await web()
+else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--separate')
+  await desktop((page, app) => separate(page, app, process.argv.slice(3)))
 else if (process.argv[2] === '--pedal') await desktop(pedal)
 else if (['--samples', '--rotate', '--key-up'].includes(process.argv[2]))
   await desktop((page, app) => trial(page, app, process.argv.slice(3), process.argv[2]))

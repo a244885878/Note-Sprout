@@ -26,6 +26,8 @@ const studio: Studio = {
   setPiano: (name) => ipcRenderer.invoke('studio:piano', name),
   updateBank: (event) => ipcRenderer.invoke('studio:samples', event),
   cancelPreview: () => ipcRenderer.send('studio:cancel-preview'),
+  review: (input) => ipcRenderer.invoke('studio:review', input),
+  cancelReview: (id) => ipcRenderer.send('studio:cancel-review', id),
   time: () => (last = Math.max(last, base + Math.min(0.1, (performance.now() - anchor) / 1000))),
   onInterrupt(callback) {
     listeners.add(callback)

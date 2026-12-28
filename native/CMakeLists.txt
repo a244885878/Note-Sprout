@@ -9,8 +9,9 @@ add_library(sprout_core STATIC core/audio.cpp instruments/piano.cpp instruments/
 target_include_directories(sprout_core PUBLIC core)
 add_executable(audio_test tests/audio_test.cpp)
 target_link_libraries(audio_test PRIVATE sprout_core)
-add_library(audio MODULE bindings/node/audio.cpp audio/device.cpp)
-target_include_directories(audio PRIVATE "${NAPI_DIR}/include" "${AUDIO_DIR}" audio)
+add_library(audio MODULE bindings/node/audio.cpp bindings/node/review.cpp audio/device.cpp
+  src/wasm.cpp src/pitch.cpp src/phrase.cpp)
+target_include_directories(audio PRIVATE "${NAPI_DIR}/include" "${AUDIO_DIR}" audio src)
 target_compile_definitions(audio PRIVATE NAPI_VERSION=8 BUILDING_NODE_EXTENSION)
 set_target_properties(audio PROPERTIES PREFIX "" SUFFIX ".node")
 target_link_libraries(audio PRIVATE sprout_core)

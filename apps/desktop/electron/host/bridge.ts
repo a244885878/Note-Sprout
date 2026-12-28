@@ -1,6 +1,7 @@
 import type { Preview } from './previewRequest'
 import type { Piano } from './piano'
 import type { BankUpdate } from './samples'
+import type { ReviewTask } from './reviewRequest'
 
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 export type Strike = {
@@ -32,5 +33,7 @@ export type Studio = {
   setPiano: (name: Piano) => Promise<boolean>
   updateBank: (event: BankUpdate) => Promise<boolean>
   cancelPreview: () => void
+  review: (input: ReviewTask) => Promise<Int32Array | null>
+  cancelReview: (id: number) => void
   onInterrupt: (callback: (failed: boolean) => void) => () => void
 }
