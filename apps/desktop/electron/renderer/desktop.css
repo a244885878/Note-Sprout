@@ -42,7 +42,15 @@
   font-size: 1.14rem;
   color: var(--accent);
 }
-.desktop-tools .ant-btn[aria-pressed='true'] {
+.desktop-tools .ant-btn.ant-btn-text:not(:disabled):is(:hover, :active) {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.desktop-tools .ant-btn.ant-btn-text:not(:disabled):active {
+  background: #dcebdc;
+}
+.desktop-tools .ant-btn[aria-pressed='true'],
+.desktop-tools .ant-btn[aria-pressed='true']:not(:disabled):is(:hover, :active) {
   color: #fdfdfa;
   background: #40684e;
   border-color: #365842;

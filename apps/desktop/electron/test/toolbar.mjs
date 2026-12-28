@@ -4,6 +4,20 @@ import { addSinging } from './singing.mjs'
 import { fakeInput } from './microphone.mjs'
 
 const widths = [760, 840, 900, 901, 960, 1024, 1051, 1100, 1101, 1180, 1280, 1351, 1440]
+
+async function checkHover(page) {
+  const tools = page.getByRole('group', { name: '演奏工具' })
+  for (const name of ['录音与作品', '木吉他', '弹唱编配']) {
+    const button = tools.getByRole('button', { name, exact: true })
+    await button.hover()
+    const background = await button.evaluate(async (el) => {
+      await Promise.allSettled(el.getAnimations().map((animation) => animation.finished))
+      return el.matches(':hover') && globalThis.getComputedStyle(el).backgroundColor
+    })
+    assert.match(background, /^rgb\(/, name + '悬停时应保留不透明底色')
+  }
+}
+
 async function checkLayout(page, app, immersive, active) {
   for (const width of widths) {
     await app.evaluate(({ BrowserWindow }, w) => {
@@ -94,6 +108,7 @@ export async function toolbar(page, app) {
     globalThis.simulation.mode = 'live'
   })
   await checkLayout(page, app, false, false)
+  await checkHover(page)
   await click('录音与作品')
   await dialog.getByRole('checkbox', { name: '同时录人声' }).check()
   await click('开始录音')
