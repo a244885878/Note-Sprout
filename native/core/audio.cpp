@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "../instruments/piano.h"
+#include "../instruments/pluck.h"
 #include "../instruments/strings.h"
 #include <algorithm>
 #include <array>
@@ -16,6 +17,8 @@ struct Zone {
     double hz;
     piano::Sample piano;
     bool isPiano = false;
+    int pluck = 0;
+    double strength = 0;
 };
 struct Track {
     std::vector<int16_t> data;
@@ -72,6 +75,7 @@ struct Voice {
     KeyUp release;
     piano::Damper damper;
     bool coupled = false;
+    pluck::Voice pluck;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -235,7 +239,15 @@ struct ns_engine {
                 v->release = {&up, 0, 24000. / rate * pitch / up.hz,
                               static_cast<float>(0.075 * v->level), 0};
             }
-            v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
+            if (z.pluck) {
+                v->pluck.begin(z.pluck, rate, pitch, c.velocity, c.offset, z.strength, v->level,
+                               v->sustain.fade);
+                // 簧片拨动后自由衰减。重排的未来事件和停止命令仍可立即取消。
+                const auto box = z.pluck == NS_MUSIC_BOX;
+                v->pluck.limit = at + frame(std::max(0., (box ? 2.35 : 6.0) - c.offset));
+                v->end = box ? v->pluck.limit : std::min(v->end, v->pluck.limit);
+            } else
+                v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
             break;
         }
         case NS_RETIME:
@@ -243,12 +255,17 @@ struct ns_engine {
             bool cancel = false;
             for (auto &v : voices)
                 if (v.id == c.id) {
+                    if (v.pluck.kind == NS_MUSIC_BOX &&
+                        ((v.hand && v.start <= cursor) || c.op == NS_RETIME))
+                        continue;
                     if (c.op == NS_RETIME) {
                         v.end = frame(c.at);
+                        if (v.pluck.kind == NS_GUITAR)
+                            v.end = std::min(v.end, v.pluck.limit);
                         if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
                             zones[v.zone].isPiano)
                             v.damper.depth = message.tailDepth;
-                    } else if (v.hand && pedal)
+                    } else if (v.hand && pedal && !v.pluck.kind)
                         sustain(v);
                     else if (v.hand && v.start == cursor)
                         v.end = cursor + rate / 100;
@@ -310,9 +327,23 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
         return 0;
     auto &z = e->zones[zone];
-    if (!z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
+    if (z.pluck || !z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
         return 0;
     z.isPiano = true;
+    return 1;
+}
+int ns_pluck(ns_engine *e, int zone, int kind) {
+    if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size() ||
+        (kind != NS_GUITAR && kind != NS_MUSIC_BOX))
+        return 0;
+    auto &z = e->zones[zone];
+    if (z.channels != 1 || z.isPiano || z.pluck)
+        return 0;
+    z.pluck = kind;
+    int peak = 0;
+    for (int i = 0; i < std::min(4800, z.frames); ++i)
+        peak = std::max(peak, std::abs(int(z.samples[i])));
+    z.strength = peak / 32768.;
     return 1;
 }
 int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double hz) {
@@ -482,7 +513,16 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     }
                     v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
                 }
-                mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
+                if (v.pluck.kind) {
+                    const auto k = static_cast<int>(v.phase);
+                    const auto next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
+                    const auto value =
+                        v.pluck.sound(interpolate(z.samples[k], z.samples[next], v.phase - k)) *
+                        static_cast<float>(v.gain * v.level);
+                    out[2 * i] += value;
+                    out[2 * i + 1] += value;
+                } else
+                    mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
                 v.sustain.advance(v.phase, v.step, v.level);
                 if (v.level < 1e-7 && v.sustain.fade < 1) {
                     v.id = 0;

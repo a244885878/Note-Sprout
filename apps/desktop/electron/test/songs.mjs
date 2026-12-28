@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
+import { verifyPlucked } from './plucked.mjs'
 import { verifySinging } from './accompaniment.mjs'
 import { continuous } from './continuous.mjs'
 import { version } from '../version.mjs'
@@ -100,6 +101,7 @@ function read(path, limit) {
 async function verify(paths) {
   assert.ok(paths.length % 2 === 0, '请成对传入本机 JSON 曲谱和去人声 WAV')
   assert.equal(load('./package.json').version, version, '请先重新构建应用')
+  verifyPlucked(load)
   const { openAudio } = load('./audio.js')
   // 复用曲库和对照界面的 TypeScript 读谱逻辑，无监听端口、开发页面或文件监听。
   const modules = await createServer({

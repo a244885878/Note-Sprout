@@ -11,6 +11,7 @@ import { layers } from './layers.mjs'
 import { syllables } from './syllables.mjs'
 import { drafts } from './draft.mjs'
 import { singingLive } from './singingLive.mjs'
+import { timbres } from './timbres.mjs'
 import { guitar } from './guitar.mjs'
 import { singing } from './singing.mjs'
 import { whole } from './whole.mjs'
@@ -385,6 +386,7 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--timbres') await desktop(timbres)
 else if (process.argv[2] === '--guitar') await desktop(guitar)
 else if (process.argv[2] === '--singing-live')
   await desktop((page, app) => singingLive(page, app, process.argv.slice(3)))

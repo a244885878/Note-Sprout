@@ -20,6 +20,7 @@ type Addon = {
   init(version: number): number
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
   piano(index: number, points: Float64Array): number
+  pluck(index: number, kind: number): number
   stage(samples: Uint8Array, frames: number, channels: number, hz: number): number
   discard(): void
   swap(profile: number): number
@@ -64,6 +65,11 @@ export function openAudio(
             !addon.piano(index, new Float64Array(tuning.flat()))
           )
             throw new Error('钢琴采样校正数据损坏')
+          if (
+            (name === 'acoustic' || name === 'box') &&
+            !addon.pluck(index, name === 'acoustic' ? 1 : 2)
+          )
+            throw new Error('拨弦采样配置无效')
           return { key, index }
         }),
       )

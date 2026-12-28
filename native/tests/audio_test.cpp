@@ -382,7 +382,84 @@ static void phrasing() {
     std::puts("PASS: bounded phrase shaping, dynamics, 8000 events");
 }
 
+static void plucked() {
+    constexpr int testRate = 24000;
+    std::vector<int16_t> wave(testRate / 5);
+    for (int i = 0; i < testRate / 5; ++i)
+        wave[i] = static_cast<int16_t>(14000 * std::sin(6.283185307179586 * 440 * i / testRate));
+    for (unsigned rate : {8000u, 44100u, 48000u, 96000u, 192000u}) {
+        auto *e = ns_create(NS_AUDIO_ABI, rate);
+        CHECK(e);
+        for (int i = 0; i < 3; ++i)
+            CHECK(ns_zone(e, wave.data(), wave.size(), 1, testRate / 10, 440) == i);
+        CHECK(!ns_pluck(e, -1, NS_GUITAR) && !ns_pluck(e, 0, 3));
+        CHECK(ns_pluck(e, 0, NS_GUITAR) && ns_pluck(e, 1, NS_MUSIC_BOX));
+        CHECK(!ns_pluck(e, 0, NS_MUSIC_BOX) && !ns_piano(e, 0, nullptr, 0));
+        CHECK(ns_piano(e, 2, nullptr, 0) && !ns_pluck(e, 2, NS_MUSIC_BOX));
+        std::vector<float> out(rate / 5 * 2);
+        const auto tenth = [&]() {
+            ns_render(e, out.data(), rate / 10);
+            double energy = 0;
+            for (unsigned i = 0; i < rate / 10; ++i) {
+                const auto x = out[i * 2];
+                CHECK(std::isfinite(x) && std::abs(x) < 1 && x == out[i * 2 + 1]);
+                energy += x * x;
+            }
+            return energy / rate * 10;
+        };
+        // 快速轻点也应保留簧片余音，后续踩踏及变速不延长金属声。
+        CHECK(ns_send(e, {NS_NOTE, 1, 1, 69, 1, 0, .015, 0, 90}));
+        CHECK(ns_send(e, {NS_RELEASE, 1}));
+        const auto attack = tenth();
+        CHECK(attack > .002 && ns_read(e).voices == 1);
+        CHECK(!ns_pluck(e, 0, NS_GUITAR));
+        CHECK(ns_send(e, {NS_RETIME, 1, 0, 0, 0, 90}));
+        CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+        double late = 0;
+        for (int i = 0; i < 10; ++i)
+            late = tenth();
+        CHECK(late > 0 && late < attack * .05);
+        for (int i = 0; i < 15; ++i)
+            tenth();
+        CHECK(!ns_read(e).voices);
+        // 木吉他的切音不会被钢琴延音踏板拦住。
+        CHECK(ns_send(e, {NS_NOTE, 2, 0, 69, 1, 0, 45, 0, 90}));
+        const auto guitar = tenth();
+        for (int i = 0; i < 15; ++i)
+            late = tenth();
+        CHECK(late > 0 && late < guitar * .1);
+        CHECK(ns_send(e, {NS_RELEASE, 2}));
+        tenth();
+        tenth();
+        CHECK(!ns_read(e).voices);
+        // 取消未来的簧片、快速重拨及切音都不留旧声部。
+        const auto future = ns_read(e).frames / double(rate) + .05;
+        CHECK(ns_send(e, {NS_NOTE, 3, 1, 69, 0, future, 2, 0, 95}));
+        CHECK(ns_send(e, {NS_RELEASE, 3}));
+        CHECK(ns_send(e, {NS_NOTE, 4, 1, 69, 1, future, 2, 0, 95}));
+        CHECK(ns_send(e, {NS_RELEASE, 4}));
+        CHECK(tenth() == 0);
+        CHECK(ns_send(e, {NS_NOTE, 5, 0, 69, 0, 0, 1, 5.85, 95}));
+        CHECK(ns_send(e, {NS_RETIME, 5, 0, 0, 0, 99}));
+        CHECK(tenth() > 0);
+        for (int i = 0; i < 3; ++i)
+            tenth();
+        CHECK(!ns_read(e).voices);
+        for (int i = 0; i < 88; ++i)
+            CHECK(
+                ns_send(e, {NS_NOTE, static_cast<uint32_t>(10 + i), i % 2, i + 21, 1, 0, 3, .06, 40}));
+        CHECK(tenth() > 0);
+        CHECK(ns_read(e).voices == 88 && ns_read(e).dropped == 0);
+        CHECK(ns_send(e, {NS_SILENCE}));
+        tenth();
+        CHECK(tenth() == 0 && !ns_read(e).voices);
+        ns_destroy(e);
+    }
+    std::puts("PASS: music box strike, guitar response, bounded decay and panic, 88 voices x5 rates");
+}
+
 int main() {
+    plucked();
     phrasing();
     articulationCheck();
     boundaries();

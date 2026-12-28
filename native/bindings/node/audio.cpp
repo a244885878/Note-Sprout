@@ -56,7 +56,7 @@ napi_value number(napi_env env, double value) {
     return result;
 }
 
-enum Method { Init, Zone, Piano, Start, Send, Pcm, Status, Stop, Render, Stage, Discard, Swap };
+enum Method { Init, Zone, Piano, Pluck, Start, Send, Pcm, Status, Stop, Render, Stage, Discard, Swap };
 template <Method method> napi_value call(napi_env env, napi_callback_info info) {
     try {
         Args a(env, info);
@@ -88,6 +88,11 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
             int frames = a.integer(1), channels = a.integer(2);
             auto p = a.pcm(static_cast<size_t>(frames) * channels * 2);
             return number(env, ns_zone(engine, p, frames, channels, a.integer(3), a.num(4)));
+        }
+        if (method == Pluck) {
+            if (running)
+                throw std::runtime_error("播放期间不能更换采样库");
+            return number(env, ns_pluck(engine, a.integer(0), a.integer(1)));
         }
         if (method == Piano) {
             size_t length;
@@ -189,6 +194,7 @@ NAPI_MODULE_INIT() {
     expose("init", call<Init>);
     expose("zone", call<Zone>);
     expose("piano", call<Piano>);
+    expose("pluck", call<Pluck>);
     expose("stage", call<Stage>);
     expose("discard", call<Discard>);
     expose("swap", call<Swap>);
