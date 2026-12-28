@@ -41,7 +41,7 @@ export function bounded(data: ArrayBuffer) {
 
 // 两轨使用共同起点和增益。按内置三档钢琴的前 250 ms 均方根校准，
 // 真实触键力度仍由原生核心施加，强峰值单音优先保留峰值余量。
-export function prepare(channels: Float32Array[]) {
+export function prepare(channels: Float32Array[], keyUp = false) {
   const length = channels[0]?.length ?? 0
   let peak = 0
   for (const data of channels) {
@@ -52,7 +52,7 @@ export function prepare(channels: Float32Array[]) {
   let start = 0
   while (start < length && channels.every((data) => Math.abs(data[start]!) < peak * 0.035)) start++
   start = Math.max(0, start - 60)
-  const frames = Math.min(sampleLimit, length - start)
+  const frames = Math.min(keyUp ? 8400 : sampleLimit, length - start)
   if (frames < 2400) return
   const width = Math.min(frames, 6000)
   let energy = 0

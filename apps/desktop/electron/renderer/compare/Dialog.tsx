@@ -272,12 +272,15 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [revision, retry] = useState(0)
   const [pending, setPending] = useState(true)
   const [piano, setPiano] = useState<Subject>('original')
-  const [bank, setBank] = useState<Bank>()
+  const [notes, setNotes] = useState<Bank>()
+  const [releases, setReleases] = useState<Bank>()
   const local = withSamples(piano)
   const rotate = piano === 'rotate'
-  const keys = bank && local ? trialKeys(bank, rotate) : []
+  const keyUp = piano === 'keyUp'
+  const bank = keyUp ? releases : notes
+  const keys = bank && local ? trialKeys(bank, rotate, keyUp) : []
   const ready = !local || keys.length > 0
-  const testLabel = rotate ? '同键连击' : local ? '力度试键' : '长按试键'
+  const testLabel = keyUp ? '松键试音' : rotate ? '同键连击' : local ? '力度试键' : '长按试键'
   const [key, setKey] = useState<number>()
   const [touch, setTouch] = useState<number>()
   const options = rotate && bank && key !== undefined ? repeatOptions(bank, key) : []
@@ -302,7 +305,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setFailed(false)
     try {
       const ok = withSamples(name)
-        ? bank && (await install(api, bank, task.signal, name === 'rotate'))
+        ? bank && (await install(api, bank, task.signal, name))
         : await api.setPiano(name)
       if (!ok) throw new Error()
       installed.current = withSamples(name) ? bank : undefined
@@ -373,15 +376,18 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             对照项目
             <Select
               aria-label="对照项目"
+              virtual={false}
               className="comparison-subject"
               value={piano}
               options={Object.entries(experiments).map(([value, label]) => ({ value, label }))}
               onChange={(value: Subject) => {
                 const keepScore = withSamples(value) && local && key === undefined
+                const selected =
+                  value === 'keyUp' ? releases : withSamples(value) ? notes : undefined
                 const held =
                   value === 'original' || keepScore
                     ? null
-                    : defaultKey(withSamples(value) ? bank : undefined, value === 'rotate')
+                    : defaultKey(selected, value === 'rotate', value === 'keyUp')
                 update(song, start, value, held)
               }}
             />
@@ -399,7 +405,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                     song,
                     start,
                     piano,
-                    v === testLabel ? defaultKey(local ? bank : undefined, rotate) : null,
+                    v === testLabel ? defaultKey(local ? bank : undefined, rotate, keyUp) : null,
                   )
                 }
               />
@@ -408,20 +414,23 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
         </Flex>
         {local && (
           <ImportSamples
+            key={keyUp ? 'up' : 'down'}
             open={open}
+            keyUp={keyUp}
             rotate={rotate}
             bank={bank}
             disabled={busy}
             onChange={(next) => {
               if (!next && installed.current === bank && withSamples(currentPiano))
                 void change('original')
-              installed.current = undefined
+              if (installed.current === bank) installed.current = undefined
               setClip(undefined)
               setIssue('')
               setPending(true)
-              setBank(next)
+              if (keyUp) setReleases(next)
+              else setNotes(next)
               setTouch(undefined)
-              setKey(defaultKey(next, rotate))
+              setKey(defaultKey(next, rotate, keyUp))
             }}
           />
         )}
@@ -477,9 +486,11 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 </label>
               ) : (
                 <p>
-                  {local
-                    ? '同一琴键由轻到重，连续弹奏六次。'
-                    : '同一琴键长按 5 秒，留意后半段的变化。'}
+                  {keyUp
+                    ? '依次短按、轻停和长按，留意松开时的余响。'
+                    : local
+                      ? '同一琴键由轻到重，连续弹奏六次。'
+                      : '同一琴键长按 5 秒，留意后半段的变化。'}
                 </p>
               )}
             </Flex>

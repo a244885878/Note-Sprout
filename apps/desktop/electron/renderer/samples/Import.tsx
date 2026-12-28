@@ -12,12 +12,14 @@ export function ImportSamples({
   open,
   disabled,
   rotate,
+  keyUp,
 }: {
   bank?: Bank
   onChange: (bank?: Bank) => void
   open: boolean
   disabled: boolean
   rotate: boolean
+  keyUp: boolean
 }) {
   const [state, setState] = useState<{ done: number; total: number }>()
   const [error, setError] = useState('')
@@ -34,7 +36,7 @@ export function ImportSamples({
     const progress = (done: number) => setState({ done, total: files.length })
     progress(0)
     try {
-      const next = await readSamples(files, task.signal, progress)
+      const next = await readSamples(files, task.signal, progress, keyUp)
       if (!task.signal.aborted) onChange(next)
     } catch (e) {
       if (!task.signal.aborted)
@@ -60,12 +62,12 @@ export function ImportSamples({
         <Flex align="center" gap={12} wrap>
           <LocalUpload accept=".wav,.flac" multiple onFiles={read} disabled={disabled}>
             <Button icon={<UploadOutlined aria-hidden />} disabled={disabled}>
-              {bank ? '更换单音' : '选择钢琴单音'}
+              {keyUp ? (bank ? '更换松键声' : '选择松键录音') : bank ? '更换单音' : '选择钢琴单音'}
             </Button>
           </LocalUpload>
           {bank && (
             <>
-              <span>{describe(bank)}</span>
+              <span>{keyUp ? bank.size + ' 份松键录音' : describe(bank)}</span>
               <Button
                 disabled={disabled}
                 type="link"
@@ -82,9 +84,11 @@ export function ImportSamples({
       )}
       {!bank && !state && (
         <p>
-          {rotate
-            ? '选同一琴键、同一力度的多次录音，例如 C4v5r1.wav、C4v5r2.wav。每档最多 8 次。'
-            : '选同一琴键由轻到重的多份录音，例如 C4v5.wav、C4v11.wav。档号从 1 到 16。'}
+          {keyUp
+            ? '选择独立的松键录音，如 C4up.wav、F#3up.flac。每个音高一份，截取起音后最多 0.35 秒。'
+            : rotate
+              ? '选同一琴键、同一力度的多次录音，例如 C4v5r1.wav、C4v5r2.wav。每档最多 8 次。'
+              : '选同一琴键由轻到重的多份录音，例如 C4v5.wav、C4v11.wav。档号从 1 到 16。'}
           支持 WAV 和 FLAC。只在本机使用，试用时保留至恢复原声或退出。
         </p>
       )}

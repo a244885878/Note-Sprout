@@ -58,6 +58,16 @@ export async function samples(dialog, button, select) {
   await ready.waitFor({ timeout: 12000 })
   await select('连击力度', '第 12 档 · 2 次')
   assert.equal(await dialog.locator('.comparison-strip rect').count(), 8)
+  await select('对照项目', '独立松键声', false)
+  await input.setInputFiles(signal(4))
+  await dialog.getByText(/松键录音请用/).waitFor()
+  await input.setInputFiles({ ...signal(4), name: 'C4up.wav' })
+  await ready.waitFor({ timeout: 12000 })
+  assert.equal(await dialog.locator('.comparison-strip rect').count(), 3)
+  await button('清除采样').click()
+  await button('选择松键录音').waitFor()
+  await select('对照项目', '同键轮换')
+  assert.equal(await dialog.locator('.comparison-strip rect').count(), 8)
   await button('清除采样').click()
   await button('选择钢琴单音').waitFor()
   assert.equal(await ready.count(), 0)
@@ -65,8 +75,10 @@ export async function samples(dialog, button, select) {
   console.log('通过：2 档与 16 档试键、重复、损坏后保留、替换与清除采样')
 }
 
-export async function trial(page, app, files, rotate = false) {
-  const experiment = rotate ? '同键轮换' : '多力度实录'
+export async function trial(page, app, files, mode) {
+  const rotate = mode === '--rotate',
+    keyUp = mode === '--key-up'
+  const experiment = keyUp ? '独立松键声' : rotate ? '同键轮换' : '多力度实录'
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const click = (name) => button(name).click()
   const stats = () =>
@@ -90,10 +102,12 @@ export async function trial(page, app, files, rotate = false) {
   // 默认使用测试信号。明确提供单音路径时用本机的 C4 音域验收。
   const wave = files.length
     ? files
-    : [signal(3), signal(13)].map((file, i) => ({
-        ...file,
-        name: rotate ? 'C4v8r' + (i + 1) + '.wav' : file.name.replace('A4', 'C4'),
-      }))
+    : keyUp
+      ? [{ ...signal(5), name: 'C4up.wav' }]
+      : [signal(3), signal(13)].map((file, i) => ({
+          ...file,
+          name: rotate ? 'C4v8r' + (i + 1) + '.wav' : file.name.replace('A4', 'C4'),
+        }))
   await dialog.locator('input[type=file]').setInputFiles(wave)
   await button('播放对照').waitFor({ timeout: 30000 })
   await click('播放对照')
@@ -117,7 +131,7 @@ export async function trial(page, app, files, rotate = false) {
   let count = before.sampleStarts
   const counts = []
   async function verify() {
-    await pause(220)
+    await pause(keyUp ? 460 : 220)
     const state = await stats()
     assert.equal(state.muted, 1)
     assert.equal(state.dropped, before.dropped)

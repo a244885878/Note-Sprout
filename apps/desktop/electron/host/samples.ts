@@ -4,9 +4,10 @@ import { isPiano, profile } from './piano'
 export type Slot = { key: number; layer: number; take?: number }
 export type SampleEntry = Recording & Slot
 export type Layout<T> = Map<number, T[][]>
+export type BankMode = 'layers' | 'rotate' | 'keyUp'
 export type BankUpdate =
   | { type: 'begin' | 'cancel'; token: number }
-  | { type: 'apply'; token: number; rotate?: boolean }
+  | { type: 'apply'; token: number; mode?: BankMode }
   | { type: 'sample'; token: number; value: SampleEntry }
 
 type NativeBank = {
@@ -59,6 +60,7 @@ export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boo
   let installed: Layout<Loaded> | undefined
   let pending: Layout<Loaded> | undefined
   let turns: Map<number, number> | undefined
+  let releaseOnly = false
   let token = 0
   function discard() {
     addon.discard()
@@ -80,12 +82,21 @@ export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boo
       return true
     }
     if (event.type === 'apply') {
-      if (event.rotate !== undefined && typeof event.rotate !== 'boolean') return discard()
-      const ok = [...pending.values()].some((row) =>
-        event.rotate ? row.some((takes) => takes.length > 1) : row.length > 1,
-      )
-      if (!ok || !addon.swap(0)) return discard()
-      turns = event.rotate ? new Map() : undefined
+      const { mode = 'layers' } = event
+      if (!['layers', 'rotate', 'keyUp'].includes(mode)) return discard()
+      const rows = [...pending.values()]
+      const ok =
+        mode === 'keyUp'
+          ? rows.length &&
+            rows.every(
+              (row) => row.length === 1 && row[0]!.length === 1 && row[0]![0]!.frames <= 8400,
+            )
+          : rows.some((row) =>
+              mode === 'rotate' ? row.some((takes) => takes.length > 1) : row.length > 1,
+            )
+      if (!ok || !addon.swap(mode === 'keyUp' ? 4 : 0)) return discard()
+      releaseOnly = mode === 'keyUp'
+      turns = mode === 'rotate' ? new Map() : undefined
       installed = pending
       pending = undefined
       token = 0
@@ -116,7 +127,7 @@ export function liveSamples(addon: NativeBank, setProfile: (bits: number) => boo
       turns?.clear()
     },
     lookup(midi: number, touch: number, offset: number) {
-      if (!installed) return
+      if (!installed || releaseOnly) return
       const sample = pick(installed, midi, touch, turns)
       if (sample && available(offset, midi, sample.key, sample.frames)) return sample.index
     },

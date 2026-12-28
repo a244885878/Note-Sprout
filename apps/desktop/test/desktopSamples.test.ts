@@ -189,7 +189,7 @@ describe('同键轮换', () => {
     const start = () => live.update({ type: 'begin', token: 1 })
     const add = (n: number, l?: number) =>
       live.update({ type: 'sample', token: 1, value: take(n, l) })
-    const apply = () => live.update({ type: 'apply', token: 1, rotate: true })
+    const apply = () => live.update({ type: 'apply', token: 1, mode: 'rotate' })
     expect(start() && add(2) && add(1) && apply()).toBe(true)
     expect([live.lookup(60, 50, 0), live.lookup(60, 50, 0), live.lookup(60, 50, 0)]).toEqual([
       2, 1, 2,
@@ -199,5 +199,42 @@ describe('同键轮换', () => {
     expect(start() && add(1) && add(9)).toBe(false)
     expect(start() && add(1, 1) && add(1, 2) && apply()).toBe(false)
     expect(live.lookup(60, 50, 0)).toBe(1)
+  })
+})
+
+describe('独立松键声', () => {
+  it('每键只允许一份，限制长度并在续播时保留松键录音', () => {
+    expect(identify('C4up.wav', true)).toEqual({ key: 60, layer: 1 })
+    expect(identify('G#3UP.FLAC', true)).toEqual({ key: 56, layer: 1 })
+    expect(() => identify('C4v1.wav', true)).toThrow(/up/)
+    expect(() => group([sample(1), sample(1)], true)).toThrow(/松键录音重复/)
+    const pcm = prepare([new Float32Array(20000).fill(0.2)], true)!
+    expect(pcm.length).toBe(2 * 8400)
+    const bank = group([{ ...sample(1), pcm }], true)
+    const { events, touches, frames } = velocityKeys(60)
+    events[0]!.offset = 2
+    const layeredNotes = layered(bank, events, touches, false, false, true)
+    expect(layeredNotes.covered).toBe(events.length)
+    const request = { ...layeredNotes, frames, keyUp: true }
+    expect(isPreview(request)).toBe(true)
+    expect(isPreview({ ...request, piano: 'decay' })).toBe(false)
+    expect(
+      isPreview({ ...request, recordings: [{ ...sample(1), pcm: new Uint8Array(20000) }] }),
+    ).toBe(false)
+    expect(isPreview({ ...request, keyUp: 1 })).toBe(false)
+    expect(isPreview({ frames, notes: events, keyUp: true })).toBe(false)
+  })
+  it('选择松键录音时不替换内置钢琴的按键分区', () => {
+    const calls: number[] = []
+    const live = liveSamples(
+      { stage: () => 1, swap: (bits) => calls.push(bits), discard: () => {} },
+      () => true,
+    )
+    expect(live.update({ type: 'begin', token: 1 })).toBe(true)
+    expect(live.update({ type: 'sample', token: 1, value: sample(1) })).toBe(true)
+    expect(live.update({ type: 'apply', token: 1, mode: 'keyUp' })).toBe(true)
+    expect(live.lookup(60, 70, 0)).toBeUndefined()
+    expect(live.select('original')).toBe(true)
+    expect(calls).toEqual([4, 0])
   })
 })

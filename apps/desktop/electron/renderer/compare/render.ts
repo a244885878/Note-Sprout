@@ -90,6 +90,17 @@ export function velocityKeys(midi: number, repeat?: number): ReturnType<typeof p
   return { frames: 6 * rate, skip: 0, events, indexes: [], touches }
 }
 
+export function releaseKeys(midi: number): ReturnType<typeof plan> {
+  const events = [0.18, 0.6, 1.9].map((duration, i) => ({
+    ...selectSample('piano', midi, 70, undefined, undefined, true),
+    midi,
+    at: [0.25, 1.4, 3.1][i]!,
+    duration,
+    offset: 0,
+  }))
+  return { frames: 6 * rate, skip: 0, events, indexes: [], touches: [70, 70, 70] }
+}
+
 async function webReference(
   song: Song,
   interval: ReturnType<typeof plan>,
@@ -146,11 +157,12 @@ export async function prepareClip(
   const api = studio()
   if (!api) throw new ClipError('请在桌面客户端中试听。')
   const testKey = piano !== 'original' && key !== undefined
-  const interval = testKey
-    ? withSamples(piano)
-      ? velocityKeys(key, piano === 'rotate' ? repeat : undefined)
-      : heldKey(key)
-    : plan(song, start)
+  const keyUp = piano === 'keyUp'
+  let interval: ReturnType<typeof plan>
+  if (!testKey) interval = plan(song, start)
+  else if (keyUp) interval = releaseKeys(key)
+  else if (withSamples(piano)) interval = velocityKeys(key, piano === 'rotate' ? repeat : undefined)
+  else interval = heldKey(key)
   const { frames, skip, events, touches } = interval
   const samples = testKey ? undefined : await loadBacking(song, signal)
   signal.throwIfAborted()
@@ -159,7 +171,7 @@ export async function prepareClip(
   try {
     const local =
       bank && withSamples(piano)
-        ? layered(bank, events, touches, false, piano === 'rotate')
+        ? layered(bank, events, touches, false, piano === 'rotate', keyUp)
         : undefined
     if (!local && withSamples(piano)) throw new ClipError('请先选择钢琴单音。')
     const native = async (version: Piano, selection?: ReturnType<typeof layered>) => {
@@ -169,6 +181,7 @@ export async function prepareClip(
         notes: selection?.notes ?? events,
         piano: version,
         recordings: selection?.recordings,
+        keyUp: keyUp && !!selection,
       })
       return raw.subarray(skip * 2)
     }
@@ -185,13 +198,15 @@ export async function prepareClip(
     signal.throwIfAborted()
     if (piano !== 'original' && !candidate.some((n, i) => Math.abs(n - reference[i]!) > 1e-7))
       throw new ClipError(
-        piano === 'rotate'
-          ? '两版录音没有差异，请核对同一档的录音或更换片段。'
-          : withSamples(piano)
-            ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
-            : testKey
-              ? '这个琴键没有可对照的差异，请换个音高。'
-              : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
+        keyUp
+          ? '这段没有可对照的松键声，请选「松键试音」或换个起点。'
+          : piano === 'rotate'
+            ? '两版录音没有差异，请核对同一档的录音或更换片段。'
+            : withSamples(piano)
+              ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
+              : testKey
+                ? '这个琴键没有可对照的差异，请换个音高。'
+                : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
       )
     const band = samples && accompaniment(samples, start, frames - skip)
     const values = match(reference, candidate, band)

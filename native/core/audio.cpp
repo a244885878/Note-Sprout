@@ -14,6 +14,7 @@ struct Zone {
     int frames, channels, loop;
     double hz;
     piano::Sample piano;
+    bool isPiano = false;
 };
 struct Track {
     std::vector<int16_t> data;
@@ -24,11 +25,37 @@ constexpr uint64_t maxBytes = 128ull * 1024 * 1024;
 struct Bank {
     std::vector<Zone> entries;
     uint64_t bytes = 0, revision = 0;
+    bool keyUp = false;
+    std::array<int, 128> releaseIndex{};
+    bool prepareReleases() {
+        releaseIndex.fill(-1);
+        std::array<int, 128> distance{};
+        distance.fill(3);
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto &z = entries[i];
+            const int key = static_cast<int>(std::round(69 + 12 * std::log2(z.hz / 440)));
+            if (key < 21 || key > 108 || z.frames > 8400 || !distance[key])
+                return false;
+            for (int midi = key - 2; midi <= key + 2; ++midi) {
+                const int d = std::abs(midi - key);
+                if (d < distance[midi] || (d == distance[midi] && midi > key)) {
+                    releaseIndex[midi] = static_cast<int>(i);
+                    distance[midi] = d;
+                }
+            }
+        }
+        return !entries.empty();
+    }
 };
 struct Message {
     ns_command command;
     const Track *track = nullptr;
     const Bank *bank = nullptr;
+};
+struct KeyUp {
+    const Zone *sample = nullptr;
+    double phase = 0, step = 0;
+    float level = 0, stop = 0;
 };
 struct Voice {
     uint32_t id = 0;
@@ -40,6 +67,7 @@ struct Voice {
     float gain, fade;
     piano::Sustain sustain;
     const Bank *bank = nullptr;
+    KeyUp release;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -47,6 +75,14 @@ float limit(float value) {
 }
 float interpolate(int16_t a, int16_t b, double t) {
     return static_cast<float>((a + (b - a) * t) / 32768.);
+}
+void mix(const Zone &z, double phase, float gain, float *out) {
+    const int k = static_cast<int>(phase);
+    const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
+    for (int ch = 0; ch < 2; ++ch) {
+        const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
+        out[ch] += gain * interpolate(p[k], p[next], phase - k);
+    }
 }
 } // namespace
 
@@ -103,6 +139,13 @@ struct ns_engine {
         }
         v.sustained = false;
         v.fade = std::max(v.fade, 1.f / (rate * (fast ? 0.006f : 0.11f)));
+        if (fast) {
+            // 暂停、取消预排或失焦不产生松键声。已开始的噪声快速淡出。
+            if (!v.release.phase)
+                v.release.sample = nullptr;
+            else
+                v.release.stop = std::max(v.release.stop, v.release.level / (rate * 0.006f));
+        }
     }
     void clear() {
         pedal = false;
@@ -149,7 +192,14 @@ struct ns_engine {
                   0,
                   0,
                   {},
-                  source};
+                  source,
+                  {}};
+            if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
+                const auto &up = bank->entries[bank->releaseIndex[c.midi]];
+                v->bank = bank;
+                v->release = {&up, 0, 24000. / rate * pitch / up.hz,
+                              static_cast<float>(0.075 * v->level), 0};
+            }
             v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
             break;
         }
@@ -214,7 +264,10 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
         return 0;
     auto &z = e->zones[zone];
-    return z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop);
+    if (!z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
+        return 0;
+    z.isPiano = true;
+    return 1;
 }
 int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double hz) {
     if (!e || !data || frames < 2400 || frames > 144000 || (channels != 1 && channels != 2) ||
@@ -245,10 +298,13 @@ uint64_t ns_collect(ns_engine *e) {
     return e->bytes + e->staging.bytes;
 }
 int ns_swap_bank(ns_engine *e, int profile) {
-    if (!e || (profile & ~(NS_TUNE | NS_DECAY)))
+    if (!e || (profile != NS_KEY_UP && (profile & ~(NS_TUNE | NS_DECAY))))
         return 0;
     ns_collect(e);
     if (e->banks.size() >= 8 && (e->staging.bytes || !e->banks.back().bytes))
+        return 0;
+    e->staging.keyUp = profile == NS_KEY_UP;
+    if (e->staging.keyUp && !e->staging.prepareReleases())
         return 0;
     e->banks.push_back(std::move(e->staging));
     e->staging = {};
@@ -276,7 +332,7 @@ int ns_send(ns_engine *e, ns_command c) {
         if (c.zone < 0 || c.midi < 0 || c.midi > 127 || !c.id || !c.length)
             return 0;
         if (c.zone >= local) {
-            if (e->banks.empty() ||
+            if (e->banks.empty() || e->banks.back().keyUp ||
                 static_cast<size_t>(c.zone - local) >= e->banks.back().entries.size())
                 return 0;
         } else if (static_cast<size_t>(c.zone) >= e->zones.size()) {
@@ -326,10 +382,10 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             oldest = std::min(oldest, v.bank->revision);
         if (v.start >= e->cursor + frames)
             continue;
-        const auto &z = v.bank ? v.bank->entries[v.zone - local] : e->zones[v.zone];
+        const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
         if (v.start >= e->cursor) {
             ++e->started;
-            if (v.bank)
+            if (v.zone >= local)
                 ++e->localStarts;
         }
         const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
@@ -337,8 +393,20 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             if (e->cursor + i >= v.end && !v.fade)
                 v.fade = 1.f / (e->rate * 0.11f);
             if (v.fade) {
+                auto &up = v.release;
+                if (up.sample) {
+                    if (!up.phase)
+                        ++e->localStarts;
+                    mix(*up.sample, up.phase, up.level, out + 2 * i);
+                    up.phase += up.step;
+                    up.level -= up.stop;
+                    if (up.phase >= up.sample->frames || up.level <= 0)
+                        up.sample = nullptr;
+                }
                 v.gain -= v.fade;
-                if (v.gain <= 0 || !v.id) {
+                if (v.gain <= 0) {
+                    if (up.sample)
+                        continue;
                     v.id = 0;
                     break;
                 }
@@ -352,13 +420,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 }
                 v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
             }
-            const int k = static_cast<int>(v.phase);
-            const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
-            const float gain = v.gain * v.level;
-            for (int ch = 0; ch < 2; ++ch) {
-                const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
-                out[i * 2 + ch] += gain * interpolate(p[k], p[next], v.phase - k);
-            }
+            mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
             v.sustain.advance(v.phase, v.step, v.level);
             if (v.level < 1e-7 && v.sustain.fade < 1) {
                 v.id = 0;

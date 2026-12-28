@@ -51,7 +51,7 @@ export function requestPreview(input: unknown): Promise<Float32Array> {
       )
       const recordings = input.recordings?.map(({ key, channels, pcm }) => ({ key, channels, pcm }))
       try {
-        child.postMessage({ frames, notes, piano: input.piano, recordings })
+        child.postMessage({ frames, notes, piano: input.piano, recordings, keyUp: input.keyUp })
       } catch {
         finish()
       }

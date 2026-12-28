@@ -14,7 +14,12 @@ export type Bank = Layout<Sample>
 const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 export const keyName = (key: number) => pitches[key % 12]! + (Math.floor(key / 12) - 1)
 
-export function identify(name: string) {
+export function identify(name: string, keyUp = false): Slot {
+  if (keyUp) {
+    const up = /^([A-G]#?[0-8])up\.(wav|flac)$/i.exec(name)
+    if (!up) throw new ClipError('松键录音请用音名加 up 命名，如 C4up.wav。')
+    return identify(up[1] + 'v1.' + up[2])
+  }
   const parts = /^([A-G]#?)([0-8])v([1-9]|1[0-6])(?:r([1-8]))?\.(?:wav|flac)$/i.exec(name)
   if (parts) {
     const pitch = pitches.indexOf(parts[1]!.toUpperCase())
@@ -25,9 +30,10 @@ export function identify(name: string) {
   throw new ClipError('请用音名和力度档命名，如 C4v5.wav。同档多次录音可加 r1 至 r8。')
 }
 
-export function group<T extends Slot>(samples: T[]) {
+export function group<T extends Slot>(samples: T[], keyUp = false) {
   const bank: Layout<T> = new Map()
   for (const item of [...samples].sort((a, b) => a.key - b.key)) {
+    if (keyUp && bank.has(item.key)) throw new ClipError(keyName(item.key) + ' 的松键录音重复了。')
     if (!insert(bank, item))
       throw new ClipError(
         keyName(item.key) +
@@ -36,24 +42,28 @@ export function group<T extends Slot>(samples: T[]) {
           ' 档录音重复了。同档不同录音请加 r1、r2 等序号。',
       )
   }
-  if (![...bank.values()].some((row) => row.length > 1 || row.some((takes) => takes.length > 1)))
+  if (
+    !keyUp &&
+    ![...bank.values()].some((row) => row.length > 1 || row.some((takes) => takes.length > 1))
+  )
     throw new ClipError('请为同一个琴键选择不同力度或同一力度的多次录音。')
   return bank
 }
 
-export function trialKeys(bank: Bank, rotate = false) {
+export function trialKeys(bank: Bank, rotate = false, keyUp = false) {
+  if (keyUp) return [...bank.keys()]
   return [...bank.keys()].filter((key) => {
     const row = bank.get(key)!
     return rotate ? row.some((takes) => takes.length > 1) : row.length > 1
   })
 }
 // 优先试听录音最齐全、靠近中央 C 的琴键。
-export function defaultKey(samples?: Bank, rotate = false) {
+export function defaultKey(samples?: Bank, rotate = false, keyUp = false) {
   if (!samples) return 69
   const count = (key: number) =>
     rotate ? Math.max(...samples.get(key)!.map((t) => t.length)) : samples.get(key)!.length
   return (
-    trialKeys(samples, rotate).sort(
+    trialKeys(samples, rotate, keyUp).sort(
       (a, b) => count(b) - count(a) || Math.abs(a - 60) - Math.abs(b - 60),
     )[0] ?? 69
   )
@@ -79,6 +89,7 @@ export function layered(
   touches: number[],
   fixed = false,
   rotate = false,
+  keyUp = false,
 ) {
   const recordings: Recording[] = []
   const indexes = new Map<Sample, number>()
@@ -91,7 +102,8 @@ export function layered(
     const sample = pick(bank, note.midi, touch, turns)
     if (
       !sample ||
-      !available(note.offset, note.midi, sample.key, sample.pcm.length / (sample.channels * 2))
+      (!keyUp &&
+        !available(note.offset, note.midi, sample.key, sample.pcm.length / (sample.channels * 2)))
     )
       return note
     covered++

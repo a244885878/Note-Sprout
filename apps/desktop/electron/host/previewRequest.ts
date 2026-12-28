@@ -8,6 +8,7 @@ export type Preview = {
   notes: PreviewNote[]
   piano?: Piano
   recordings?: Recording[]
+  keyUp?: boolean
 }
 const valid = (n: unknown, min: number, max: number) =>
   typeof n === 'number' && n >= min && n <= max
@@ -36,8 +37,10 @@ export function validRecording(data: Recording) {
 // 每次只离线渲染一个短片段，含预滚与余音。进程间不接受文件路径或任意演奏命令。
 export function isPreview(input: unknown): input is Preview {
   if (!input || typeof input !== 'object') return false
-  const { frames, notes, piano, recordings = [] } = input as Preview
+  const { frames, notes, piano, recordings = [], keyUp = false } = input as Preview
   if (
+    typeof keyUp !== 'boolean' ||
+    (keyUp && (!recordings?.length || (piano !== undefined && piano !== 'original'))) ||
     !Array.isArray(recordings) ||
     recordings.length > 256 ||
     (piano !== undefined && !isPiano(piano)) ||
@@ -49,8 +52,11 @@ export function isPreview(input: unknown): input is Preview {
   )
     return false
   let bytes = 0
+  const keys = new Set<number>()
   for (const data of recordings) {
     if (!validRecording(data)) return false
+    if (keyUp && (keys.has(data.key) || data.pcm.length > 2 * data.channels * 8400)) return false
+    keys.add(data.key)
     bytes += data.pcm.byteLength
     if (bytes > previewBytes) return false
   }

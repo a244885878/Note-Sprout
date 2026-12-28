@@ -45,7 +45,62 @@ static void banks() {
     std::puts("PASS: live bank swap, queued notes, abort, restore and reclamation");
 }
 
+static void keyUp() {
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    std::vector<int16_t> silent(2400), noise(6000, 16000);
+    CHECK(ns_zone(e, silent.data(), 2400, 1, 1200, 440) == 0);
+    CHECK(ns_piano(e, 0, nullptr, 0));
+    CHECK(ns_zone(e, silent.data(), 2400, 1, 1200, 440) == 1);
+    auto tick = [&](int n) {
+        std::vector<float> block(n * 2);
+        ns_render(e, block.data(), n);
+        return block;
+    };
+    CHECK(!ns_swap_bank(e, NS_KEY_UP));
+    const auto index = ns_stage(e, noise.data(), 6000, 1, 440);
+    CHECK(index >= 0 && ns_swap_bank(e, NS_KEY_UP));
+    CHECK(!ns_send(e, {NS_NOTE, 1, index, 69, 0, 0, 0.01, 0, 100}));
+    CHECK(ns_send(e, {NS_NOTE, 1, 0, 69, 0, 0, 0.01, 0, 100}));
+    tick(127);
+    auto block = tick(12500);
+    CHECK(block[2 * (480 - 127) - 2] == 0 && block[2 * (480 - 127)] > 0);
+    CHECK(block[2 * (480 - 127 + 12000) - 2] > 0 && block[2 * (480 - 127 + 12000)] == 0);
+    CHECK(ns_local_starts(e) == 1 && !ns_read(e).voices);
+    CHECK(ns_send(e, {NS_NOTE, 2, 1, 69, 1, 0, 0.01, 0, 100}));
+    CHECK(ns_send(e, {NS_NOTE, 3, 0, 72, 1, 0, 0.01, 0, 100}));
+    tick(20000);
+    CHECK(ns_local_starts(e) == 1);
+    CHECK(ns_send(e, {NS_NOTE, 4, 0, 69, 1, 0, 1, 0, 100}));
+    tick(180);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+    CHECK(ns_send(e, {NS_RELEASE, 4}));
+    tick(6000);
+    CHECK(ns_local_starts(e) == 1);
+    CHECK(ns_send(e, {NS_PEDAL}));
+    CHECK(tick(300)[0] > 0 && ns_local_starts(e) == 2);
+    CHECK(ns_send(e, {NS_SILENCE}));
+    tick(600);
+    CHECK(!ns_read(e).voices);
+    CHECK(ns_send(e, {NS_NOTE, 5, 0, 69, 1, 0, 1, 0, 100}));
+    tick(200);
+    CHECK(ns_send(e, {NS_SILENCE}));
+    tick(600);
+    CHECK(!ns_read(e).voices && ns_local_starts(e) == 2);
+    CHECK(ns_send(e, {NS_NOTE, 6, 0, 69, 1, 0, 1, 0, 100}));
+    tick(180);
+    CHECK(ns_swap_bank(e, 0));
+    CHECK(ns_send(e, {NS_RELEASE, 6}));
+    tick(6000);
+    CHECK(ns_collect(e) > 0 && ns_local_starts(e) == 3);
+    tick(7000);
+    tick(1);
+    CHECK(ns_collect(e) == 0);
+    ns_destroy(e);
+    std::puts("PASS: independent key-up timing, pedal, cutoff, other instruments, bank lifetime");
+}
+
 int main() {
+    keyUp();
     banks();
     CHECK(!ns_create(0, 48000));
     auto *e = ns_create(NS_AUDIO_ABI, 48000);
