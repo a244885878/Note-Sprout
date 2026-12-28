@@ -113,9 +113,10 @@ export function selectSample(
   return { tone: sample, velocity: Math.min(127, scaled) }
 }
 
+// 演奏室与独立六弦面板共享一个输出设备，声部编号在同一页面内唯一。
+let seq = 0
 export function createNative(api: Studio, tone: Tone): NativeEngine {
-  let seq = 0,
-    level = 0.65
+  let level = 0.65
   let media: AudioContext | undefined
   let cached: DataView | undefined
   const scheduled = new Map<number, { start: number; replace: () => void }>()

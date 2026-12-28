@@ -1,0 +1,159 @@
+.guitar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.1rem 1.65rem 1.3rem;
+  color: var(--ink);
+  max-height: calc(94dvh - 5.2rem);
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+.guitar-body .ant-select {
+  width: 8rem;
+}
+.guitar-guide,
+.guitar-body p {
+  font-size: 0.93rem;
+  color: var(--muted);
+}
+.guitar-grips {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.guitar-grips .ant-btn {
+  height: 3.65rem;
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.55;
+}
+.guitar-grips strong {
+  font-size: 1.04rem;
+}
+.guitar-body kbd {
+  font: inherit;
+  font-size: 0.8rem;
+  opacity: 0.82;
+}
+.guitar-board {
+  display: grid;
+  grid-template-rows: repeat(6, 1fr);
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  background:
+    radial-gradient(
+      circle at 68% 50%,
+      #33271dc9 0 13%,
+      #603918a6 13.5% 14%,
+      #ffffee5e 14.5% 15.5%,
+      transparent 16%
+    ),
+    repeating-linear-gradient(95deg, #9657310d 0 2px, transparent 2px 6px),
+    linear-gradient(90deg, #f0dfbd, #e5c89b 33%, #efdbaf 65%, #e8c996);
+  border: 1px solid #c6a16f;
+  box-shadow: inset 0 1px 6px #7749242b;
+  border-radius: 0.94rem;
+  overflow: hidden;
+}
+.guitar .guitar-string.ant-btn {
+  display: grid;
+  grid-template-columns: 1.6rem 2.2rem 2.75rem minmax(0, 1fr) 2.6rem;
+  text-align: center;
+  align-items: center;
+  gap: 0.42rem;
+  height: clamp(2.05rem, 5.2vh, 2.75rem);
+  padding: 0 0.9rem;
+  border: 0;
+  border-radius: 0;
+  font-size: 0.93rem;
+  font-weight: 500;
+  color: #47321c;
+  background: transparent;
+  transition: background 0.08s;
+}
+.guitar-string.ant-btn kbd,
+.guitar-actions .ant-btn kbd {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 1px solid #81614080;
+  border-radius: 0.32rem;
+  opacity: 1;
+  background: #fff7e7bf;
+}
+.guitar-string i {
+  justify-self: stretch;
+  background: linear-gradient(#fff9e8, #ac8151);
+  min-height: 1px;
+  border-radius: 1.5px;
+  box-shadow:
+    0 1px 0 #533415ac,
+    0 2px 2px #5334155c;
+  transform-origin: center;
+}
+.guitar .guitar-string.ant-btn[disabled] {
+  color: #70563c;
+  cursor: default;
+}
+.guitar .guitar-string[disabled] i {
+  opacity: 0.32;
+}
+.guitar .guitar-string.ant-btn:not(:disabled):hover {
+  background: #fff9e434;
+  color: #46290c;
+}
+.guitar .guitar-string.ant-btn[data-sounding='true']:not(:disabled) {
+  background: #fffae984;
+  color: #552f10;
+}
+.guitar .guitar-string[data-sounding='true'] i {
+  background: #fff6da;
+  box-shadow:
+    0 0 0 1px #ad5c2b99,
+    0 1px 6px #b8561f;
+  animation: pluck 0.24s ease-out;
+}
+@keyframes pluck {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  15% {
+    transform: translateY(3px);
+  }
+  31% {
+    transform: translateY(-2px);
+  }
+  47% {
+    transform: translateY(1.5px);
+  }
+  63% {
+    transform: translateY(-1px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guitar .guitar-string[data-sounding='true'] i {
+    animation: none;
+  }
+}
+.guitar-actions .ant-btn {
+  flex: 1;
+  height: 2.6rem;
+  font-weight: 600;
+}
+.guitar-actions .ant-btn kbd {
+  background: transparent;
+  border-color: currentColor;
+  opacity: 0.8;
+}
+.guitar-spacing {
+  display: grid;
+  grid-template-columns: max-content 1fr 4.2rem;
+  gap: 1rem;
+  align-items: center;
+}
+.guitar-spacing > span {
+  text-align: right;
+}
