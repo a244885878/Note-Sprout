@@ -28,7 +28,7 @@ export async function pedal(page, app) {
     assert.equal(await dialog.locator('.comparison-strip rect').count(), 3)
   }
   await click('播放对照')
-  await button('暂停对照').waitFor()
+  await dialog.getByText('请再听版本 B 的琴声。').waitFor()
   await dialog.getByText('版本 B', { exact: true }).click()
   await click('听不出区别')
   await click('在演奏室试用半踏板')

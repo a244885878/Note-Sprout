@@ -82,3 +82,29 @@
   color: var(--muted);
   font-size: 0.87rem;
 }
+.comparison-scores {
+  width: 100%;
+  margin-block: -0.25rem;
+}
+.comparison-scores .ant-select {
+  min-width: 8rem;
+}
+.comparison-history {
+  line-height: 1.6;
+  font-size: 0.88rem;
+}
+.comparison-history-log {
+  font-variant-numeric: tabular-nums;
+  border-block: 1px solid var(--line);
+  padding-block: 0.55rem;
+}
+.comparison-history-log > div {
+  display: flex;
+  gap: 0.25rem 1rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 0.2rem;
+}
+.comparison-history-log strong {
+  color: #365644;
+}

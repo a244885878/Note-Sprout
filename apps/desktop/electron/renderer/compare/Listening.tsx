@@ -11,10 +11,9 @@ import type { Clip } from './render'
 import { versionsFor, experiments, withSamples, type Playing } from './subjects'
 import { rate } from './levels'
 import { createAudition } from './player'
-export function stamp(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds))
-  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
-}
+import { Ratings } from './Journal'
+import { stamp } from './plan'
+import { hasPiano, validMarks, type Ballot, type Marks } from './results'
 
 function Strip({ clip, cursor }: { clip: Clip; cursor: number }) {
   const scale = 600 / clip.duration
@@ -76,16 +75,22 @@ export function Listening({
   volume,
   open,
   trial,
+  record,
 }: {
   clip: Clip
   volume: number
   open: boolean
   trial: Trial
+  record: (ballot: Ballot) => void
 }) {
   const [reversed, setReversed] = useState(() => Math.random() < 0.5)
   const [choice, setChoice] = useState(0)
   const [ensemble, setEnsemble] = useState(false)
   const [heard, setHeard] = useState(0)
+  const [scores, setScores] = useState<{ solo: Marks; band: Marks }>({ solo: {}, band: {} })
+  const mode = ensemble ? 'band' : 'solo'
+  const marks = scores[mode]
+  const pair = (heard >> (ensemble ? 2 : 0)) & 3
   const [vote, setVote] = useState<number>()
   const [playing, setPlaying] = useState(false)
   const [cursor, setCursor] = useState(0)
@@ -109,13 +114,26 @@ export function Listening({
   useEffect(() => {
     if (!playing) return
     let frame = 0
+    const track = choice === Number(reversed) ? clip.reference : clip.candidate
+    // 排除切换时的交叉淡入和空白。独奏与合奏分开计数。
+    let from = (control.current?.position() ?? 0) + 0.02
+    let marked = false
     const tick = () => {
-      setCursor(Math.min(clip.duration, control.current?.position() ?? 0))
+      const now = Math.min(clip.duration, control.current?.position() ?? 0)
+      setCursor(now)
+      if (now + 0.03 < from) from = now + 0.02
+      if (!marked && now - from >= 0.05) {
+        if (hasPiano(track, from, now)) {
+          marked = true
+          setHeard((previous) => previous | (1 << (choice + (ensemble ? 2 : 0))))
+        }
+        from = now
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [playing, clip.duration])
+  }, [playing, clip, choice, ensemble, reversed])
   async function play() {
     setError(false)
     try {
@@ -126,7 +144,6 @@ export function Listening({
       await player.play(choice, ensemble)
       if (control.current !== player) return
       setPlaying(true)
-      setHeard((prev) => prev | (1 << choice))
     } catch {
       setError(true)
     }
@@ -138,6 +155,7 @@ export function Listening({
     setChoice(0)
     setReversed(Math.random() < 0.5)
     setHeard(0)
+    setScores({ solo: {}, band: {} })
     setVote(undefined)
     setCursor(0)
   }
@@ -179,7 +197,6 @@ export function Listening({
           onChange={(value) => {
             setChoice(value)
             control.current?.mix(value, ensemble)
-            if (playing) setHeard((prev) => prev | (1 << value))
           }}
         />
         {clip.band ? (
@@ -205,11 +222,25 @@ export function Listening({
           <>
             <strong>哪一版更自然？</strong>
             <span>
-              {heard === 3 ? '选好后揭晓版本。' : '播放时可随时切换 A、B。两版都听过后再选。'}
+              {pair === 3
+                ? '两版都已播放，选好后揭晓。'
+                : pair
+                  ? '请再听版本 ' + (pair === 1 ? 'B' : 'A') + ' 的琴声。'
+                  : clip.band
+                    ? '播放时可切换 A、B。请在相同伴奏设置下听过两版再选。'
+                    : '播放时可切换 A、B。两版都听过后再选。'}
             </span>
+            <Ratings marks={marks} change={(next) => setScores({ ...scores, [mode]: next })} />
             <Flex gap={8} wrap>
               {['更喜欢 A', '更喜欢 B', '听不出区别'].map((label, i) => (
-                <Button key={label} disabled={heard !== 3 || !volume} onClick={() => setVote(i)}>
+                <Button
+                  key={label}
+                  disabled={pair !== 3 || !volume || !validMarks(marks)}
+                  onClick={() => {
+                    record({ pick: i, reversed, ensemble, marks })
+                    setVote(i)
+                  }}
+                >
                   {label}
                 </Button>
               ))}
@@ -220,7 +251,7 @@ export function Listening({
             <strong>{vote === 2 ? '这次听不出区别' : '这次更喜欢' + labels[vote]}</strong>
             <span>
               版本 A 是{labels[0]}，版本 B 是{labels[1]}。{versions[1]}已调整{' '}
-              {clip.values.trimDb.toFixed(1)} dB。结果仅本次可见。
+              {clip.values.trimDb.toFixed(1)} dB。
             </span>
             <Flex gap={8} wrap>
               {live !== 'original' &&

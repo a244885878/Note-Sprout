@@ -5,7 +5,7 @@ import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { studio } from '../audio'
 import { prepareClip, type Clip } from './render'
-import { scoreRange } from './plan'
+import { scoreRange, stamp } from './plan'
 import {
   experiments,
   withSamples,
@@ -22,7 +22,9 @@ import { defaultKey, keyName, repeatOptions, trialKeys, type Bank } from '../sam
 import { ImportSamples } from '../samples/Import'
 import { install } from '../samples/trial'
 import { ClipError } from './levels'
-import { Listening, stamp } from './Listening'
+import { Listening } from './Listening'
+import { Results, type Entry } from './Journal'
+import { numberSources, result } from './results'
 import './compare.css'
 
 let session: Playing = 'original'
@@ -30,6 +32,9 @@ let session: Playing = 'original'
 export default function Dialog({ current, close }: { current: Song; close: () => void }) {
   const { entries } = useCollection()
   const { volume } = useContext(PreviewSettings)
+  const [songNumber] = useState(numberSources)
+  const [bankNumber] = useState(numberSources)
+  const [rows, setRows] = useState<Entry[]>([])
   // 懒加载的首次渲染可能被 React 放弃。挂载后再打开，避免未提交的
   // Portal 在键盘弹窗栈中占位，导致返回曲库后 Esc 无响应。
   const [open, setOpen] = useState(false)
@@ -355,9 +360,20 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             clip={clip}
             volume={volume}
             open={open}
+            record={(ballot) => {
+              const row = result(ballot, clip, {
+                song: key === undefined ? songNumber(song) : undefined,
+                key,
+                layer: rotate && key !== undefined ? repeat : undefined,
+                bank: local && bank ? bankNumber(bank) : undefined,
+              })
+              const title = row.song === undefined ? undefined : song.title
+              setRows((prev) => [...prev, { row, title }])
+            }}
             trial={{ current: currentPiano, busy, change, changed: installed.current !== bank }}
           />
         )}
+        <Results rows={rows} clear={() => setRows([])} />
         {failed && <Alert type="error" title="未能切换钢琴，请稍后重试。" />}
         {busy && (
           <Alert

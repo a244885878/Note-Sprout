@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { samples } from './samples.mjs'
+import { checkResults } from './results.mjs'
 
 export async function compare(page, app, paired = false) {
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
@@ -30,6 +31,7 @@ export async function compare(page, app, paired = false) {
     ),
   )
   const dialog = page.getByRole('dialog', { name: '钢琴对照' })
+  const heardA = () => dialog.getByText('请再听版本 B 的琴声。').waitFor()
   await click('钢琴对照')
   await dialog.waitFor({ timeout: 8000 })
   const play = button('播放对照')
@@ -40,11 +42,27 @@ export async function compare(page, app, paired = false) {
   assert.equal(await accompaniment.count(), paired ? 1 : 0)
   await click('播放对照')
   await button('暂停对照').waitFor()
-  if (paired) await accompaniment.click()
+  await heardA()
+  if (paired) {
+    await click('暂停对照')
+    await accompaniment.click()
+    assert.ok(await button('更喜欢 A').isDisabled())
+    await click('从头试听')
+    await heardA()
+  }
   await page.getByText('版本 B', { exact: true }).click()
   await click('暂停对照')
   await click('从头试听')
   await button('暂停对照').waitFor()
+  await dialog.getByText('两版都已播放，选好后揭晓。').waitFor()
+  if (!paired) {
+    await dialog.getByText('补充评分和关注点（可选）').click()
+    await dialog.getByRole('spinbutton', { name: '版本 A 自然度' }).fill('7.5')
+    assert.ok(await button('听不出区别').isDisabled())
+    await dialog.getByRole('spinbutton', { name: '版本 B 自然度' }).fill('7.5')
+    await dialog.getByRole('combobox', { name: '关注点' }).click()
+    await page.locator('.ant-select-item-option-content').filter({ hasText: '力度变化' }).click()
+  }
   await click('听不出区别')
   assert.match(await dialog.innerText(), /版本 A 是(网页版|桌面原生)，版本 B 是(网页版|桌面原生)/)
   await click('重新打乱')
@@ -66,7 +84,7 @@ export async function compare(page, app, paired = false) {
     await select('对照项目', '琴弦共鸣')
     assert.ok(await dialog.getByText('共鸣试音', { exact: true }).isVisible())
     await click('播放对照')
-    await button('暂停对照').waitFor()
+    await heardA()
     await page.getByText('版本 B', { exact: true }).click()
     await click('听不出区别')
     await click('在演奏室试用琴弦共鸣')
@@ -78,15 +96,17 @@ export async function compare(page, app, paired = false) {
     console.log('通过：同键共鸣、曲谱片段、试用和恢复')
     await select('对照项目', '音准与衰减')
     await click('播放对照')
-    await button('暂停对照').waitFor()
+    await heardA()
     await page.getByText('版本 B', { exact: true }).click()
     await click('更喜欢 B')
+    await checkResults(page, app, dialog)
     await click('在演奏室试用音准与衰减')
     await button('恢复原声').waitFor()
     await page.keyboard.press('Escape')
     await page.locator('.music-dialog.comparison').waitFor({ state: 'detached' })
     await click('钢琴对照')
     await click('恢复原声')
+    assert.equal(await dialog.getByText(/本轮听评记录/).count(), 0)
     await button('恢复原声').waitFor({ state: 'hidden' })
     await play.waitFor()
     console.log('通过：试键、校音、尾音、演奏室试用和恢复原声')

@@ -5,6 +5,11 @@ import { ClipError, rate } from './levels'
 
 const clipSeconds = 12
 
+export function stamp(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds))
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+}
+
 export function scoreRange({ solo }: Song) {
   const last = solo.demo?.at(-1)
   const end = Math.ceil((last ? last.start + last.seconds : solo.totalSlots * solo.eighth) + 0.75)

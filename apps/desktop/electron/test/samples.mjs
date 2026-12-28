@@ -111,7 +111,7 @@ export async function trial(page, app, files, mode) {
   await dialog.locator('input[type=file]').setInputFiles(wave)
   await button('播放对照').waitFor({ timeout: 30000 })
   await click('播放对照')
-  await button('暂停对照').waitFor()
+  await page.getByText('请再听版本 B 的琴声。').waitFor()
   await page.getByText('版本 B', { exact: true }).click()
   await click('听不出区别')
   const start = performance.now()
