@@ -67,6 +67,21 @@ function checkTuning() {
   }
   audio.init(1)
   audio.zone(zone.wave, pcm.length, 1, 4800, 440)
+  const scratch = new Float32Array(260).fill(1)
+  const block = scratch.subarray(2, 258)
+  for (const invalid of [
+    null,
+    new Float64Array(256),
+    scratch,
+    block.subarray(1),
+    new Uint8Array(1024),
+  ])
+    assert.throws(() => audio.render(128, invalid))
+  assert.equal(audio.status().frames, 0)
+  assert.equal(audio.render(128, block), block)
+  assert.equal(audio.status().frames, 128)
+  assert.ok(block.every((value) => value === 0))
+  assert.deepEqual([scratch[0], scratch[1], scratch[258], scratch[259]], [1, 1, 1, 1])
   assert.equal(audio.send(8, 0, 256, 0, 0, 0, 0, 0, 0), 0)
   for (const points of [
     [0.1, 0, 0, 1],

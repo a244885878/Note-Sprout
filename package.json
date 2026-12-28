@@ -25,6 +25,7 @@
     "build:desktop": "node apps/desktop/electron/run.mjs build",
     "start:desktop": "node apps/desktop/electron/run.mjs start",
     "test:native": "node apps/desktop/electron/run.mjs test",
+    "test:piano": "node apps/desktop/electron/test/songs.mjs",
     "test:desktop": "node apps/desktop/electron/test/smoke.mjs"
   },
   "devDependencies": {

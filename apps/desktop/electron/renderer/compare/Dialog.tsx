@@ -4,7 +4,8 @@ import { SwapOutlined } from '@ant-design/icons'
 import type { Song } from '../../../src/library/catalog'
 import { PreviewSettings, useCollection } from '../../../src/collection/context'
 import { studio } from '../audio'
-import { prepareClip, scoreRange, type Clip } from './render'
+import { prepareClip, type Clip } from './render'
+import { scoreRange } from './plan'
 import {
   experiments,
   withSamples,

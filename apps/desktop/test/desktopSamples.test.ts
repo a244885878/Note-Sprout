@@ -3,7 +3,7 @@ import { isPreview, sampleLimit, validRecording } from '../electron/host/preview
 import { group, identify, keyName, layered, defaultKey } from '../electron/renderer/samples/bank'
 import { pick, liveSamples } from '../electron/host/samples'
 import { bounded, prepare } from '../electron/renderer/samples/prepare'
-import { velocityKeys } from '../electron/renderer/compare/render'
+import { velocityKeys } from '../electron/renderer/compare/plan'
 
 const sample = (layer: number, key = 60) => ({
   layer,

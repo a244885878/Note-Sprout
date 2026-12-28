@@ -132,9 +132,21 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                 throw std::invalid_argument("无法离线渲染该音频块");
             void *samples = nullptr;
             napi_value buffer, pcm;
-            if (napi_create_arraybuffer(env, frames * 2 * sizeof(float), &samples, &buffer) !=
-                    napi_ok ||
-                napi_create_typedarray(env, napi_float32_array, frames * 2, buffer, 0, &pcm) != napi_ok)
+            // 离线整曲检查会连续处理数万个块。只在调用期间借用指定的两声道缓冲。
+            if (a.size == 2) {
+                size_t length;
+                napi_typedarray_type type;
+                pcm = a.values[1];
+                if (napi_get_typedarray_info(env, pcm, &type, &length, &samples, nullptr, nullptr) !=
+                        napi_ok ||
+                    type != napi_float32_array || length != static_cast<size_t>(frames) * 2 ||
+                    !samples || reinterpret_cast<uintptr_t>(samples) % alignof(float))
+                    throw std::invalid_argument("离线缓冲必须是等长的双声道浮点数组");
+            } else if (a.size != 1 ||
+                       napi_create_arraybuffer(env, frames * 2 * sizeof(float), &samples, &buffer) !=
+                           napi_ok ||
+                       napi_create_typedarray(env, napi_float32_array, frames * 2, buffer, 0, &pcm) !=
+                           napi_ok)
                 throw std::runtime_error("无法创建离线音频块");
             ns_render(engine, static_cast<float *>(samples), frames);
             return pcm;

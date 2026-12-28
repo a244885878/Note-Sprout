@@ -25,7 +25,7 @@ export function render({ frames, notes, piano = 'original', recordings, keyUp }:
         if (!audio.command({ type: 'strike', note })) throw new Error('无法安排琴声')
         next++
       }
-      pcm.set(audio.render(end - start), 2 * start)
+      audio.render(end - start, pcm.subarray(2 * start, 2 * end))
     }
     const stats = audio.poll()
     if (stats.started !== notes.length || stats.dropped) throw new Error('试听片段存在漏音')

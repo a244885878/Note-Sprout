@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { loudness, match, accompaniment, rate } from '../electron/renderer/compare/levels'
 import { isPreview } from '../electron/host/previewRequest'
-import { heldKey, plan, scoreRange } from '../electron/renderer/compare/render'
+import { heldKey, plan, scoreRange } from '../electron/renderer/compare/plan'
 import { isPiano, profile } from '../electron/host/piano'
 import { sprout } from '../src/library/catalog'
 import { original } from '../src/piano/demo'
@@ -120,7 +120,7 @@ it('对照截取对齐毫秒，预滚保留连续音，短谱保留尾音并缩�
 })
 
 it('踏板深度共用一份试音计划，保留同一键、力度和松键时刻', async () => {
-  const { pedalKeys } = await import('../electron/renderer/compare/render')
+  const { pedalKeys } = await import('../electron/renderer/compare/plan')
   const { depths, subjects } = await import('../electron/renderer/compare/subjects')
   const { events, frames, touches } = pedalKeys(69)
   expect(events.map((n) => [n.midi, n.duration])).toEqual(
@@ -131,4 +131,14 @@ it('踏板深度共用一份试音计划，保留同一键、力度和松键时�
   expect(depths.map((d) => profile(d.value))).toEqual([8, 16, 24])
   for (const { value } of depths)
     expect(isPreview({ frames, notes: events, piano: value })).toBe(true)
+})
+
+it('共鸣对照用同一琴键先单击再连击，保留停顿，最后一击减弱', async () => {
+  const { resonanceKeys } = await import('../electron/renderer/compare/plan')
+  const { events, frames, touches } = resonanceKeys(60)
+  expect(events.every((n) => n.midi === 60 && n.duration === 0.16)).toBe(true)
+  expect(events.map((n) => n.at)).toEqual([0.2, 1.75, 2.04, 2.33, 4.1])
+  expect(touches).toEqual([86, 86, 86, 86, 60])
+  expect(profile('resonance')).toBe(32)
+  expect(isPreview({ frames, notes: events, piano: 'resonance' })).toBe(true)
 })

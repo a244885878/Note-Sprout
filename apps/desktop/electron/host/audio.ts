@@ -27,7 +27,7 @@ type Addon = {
   status(): Status
   send(...args: number[]): number
   pcm(samples: Uint8Array, frames: number): number
-  render(frames: number): Float32Array
+  render(frames: number, target?: Float32Array): Float32Array
 }
 
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
@@ -48,8 +48,9 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
         name,
         items.map(([key, hz, start, frames, loop, tuning, channels = 1]) => {
           const begin = offset + start
-          // 部分音色分区按三字节对齐，先复制到自然对齐的临时缓冲。
-          const pcm = Uint8Array.from(file.subarray(begin, begin + frames * channels * 2))
+          // 核心会持有副本，只有起点未按 16 位对齐时才需要临时缓冲。
+          const view = file.subarray(begin, begin + frames * channels * 2)
+          const pcm = view.byteOffset % 2 ? Uint8Array.from(view) : view
           const index = addon.zone(pcm, frames, channels, loop, hz)
           if (index < 0) throw new Error('采样分区损坏')
           if (
@@ -186,7 +187,8 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
     command,
     setPiano: live.select,
     updateBank: live.update,
-    render: (frames: number) => addon.render(frames),
+    render: (frames: number, target?: Float32Array) =>
+      target ? addon.render(frames, target) : addon.render(frames),
     pcm(bytes: Uint8Array) {
       if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 360 * 22050 * 4)
         return false

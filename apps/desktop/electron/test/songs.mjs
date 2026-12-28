@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { File } from 'node:buffer'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { statSync, readFileSync } from 'node:fs'
+import { createServer } from 'vite'
+import { version } from '../version.mjs'
+import { file as timing, backing as silentTrack } from './timing.mjs'
+
+// 直接加载已打包的 Node-API 模块。全程不启动 Electron，不打开音频设备。
+const app = process.platform === 'darwin' ? '音芽.app/Contents/Resources/app' : '音芽/resources/app'
+const load = createRequire(new URL('../dist/' + app + '/main.js', import.meta.url))
+const profiles = [
+  'original',
+  'tune',
+  'decay',
+  'sustain',
+  'pedal25',
+  'pedal50',
+  'pedal75',
+  'resonance',
+]
+const rate = 48000
+const frame = (seconds) => Math.round(seconds * rate)
+
+function measure(openAudio, events, backing, name) {
+  const start = performance.now()
+  const audio = openAudio('offline')
+  try {
+    const seconds = backing.byteLength / 4 / 22050
+    assert.ok(audio.setPiano(name) && audio.pcm(backing), '未能加载钢琴或伴奏')
+    assert.ok(audio.command({ type: 'backing', at: 0, from: 0, until: seconds }))
+    const end = Math.max(
+      seconds,
+      events.reduce((n, e) => Math.max(n, e.at + e.duration), 0),
+    )
+    // 最长踏板尾音与共鸣都应在此之前结束。保留最后一段静音用来检验残留。
+    const total = frame(end + 4)
+    let queued = 0,
+      played = 0,
+      position = 0,
+      limited = 0,
+      peak = 0,
+      sum = 0
+    let status
+    const scratch = new Float32Array(4096)
+    while (position < total) {
+      while (queued < events.length && frame(events[queued].at) <= position + 3 * rate) {
+        const note = { ...events[queued], id: ++queued, manual: false }
+        assert.ok(audio.command({ type: 'strike', note }), '无法预排第 ' + queued + ' 个事件')
+      }
+      // 拆在每一个起音帧的前、后两个边界，检测提前、延迟、重复和漏音。
+      const next = played < events.length ? frame(events[played].at) : total
+      assert.ok(next >= position, '事件未按时间排序')
+      const until = next === position ? position + 1 : Math.min(next, position + 2048)
+      const target = scratch.subarray(0, 2 * (until - position))
+      const pcm = audio.render(until - position, target)
+      assert.ok(pcm === target, '请先重新构建应用')
+      while (played < events.length && frame(events[played].at) < until) played++
+      status = audio.poll()
+      assert.equal(status.frames, until, '原生时钟与输出长度不符')
+      assert.equal(status.started, played, '起音计数与目标帧不符')
+      assert.equal(status.backingFrames, Math.min(until, frame(seconds)), '伴奏与主奏时钟不符')
+      assert.equal(status.dropped, 0, '存在丢弃声部')
+      for (let i = 0; i < pcm.length; i++) {
+        const x = Math.abs(pcm[i])
+        if (!(x < 1)) throw new Error('出现非法电平或满幅削波')
+        if (x > 0.93) limited++
+        if (x > peak) peak = x
+        if (position >= total - rate / 4 && x !== 0) throw new Error('曲尾仍有余音')
+        if (2 * position + i < 2 * frame(end)) sum += x * x
+      }
+      position = until
+    }
+    assert.equal(played, events.length)
+    assert.equal(status.voices, 0)
+    assert.ok(peak > 0 && peak === status.peak)
+    return {
+      版本: name,
+      起音: status.started,
+      伴奏帧: status.backingFrames,
+      峰值: peak.toFixed(4),
+      均方根分贝: (10 * Math.log10(sum / (2 * frame(end)))).toFixed(2),
+      超过限幅阈值的采样: limited,
+      毫秒: Math.round(performance.now() - start),
+    }
+  } finally {
+    audio.close()
+  }
+}
+
+function read(path, limit) {
+  const stat = statSync(path)
+  if (!stat.isFile() || !stat.size || stat.size > limit) throw new Error('文件为空或过大')
+  return readFileSync(path)
+}
+
+async function verify(paths) {
+  assert.ok(paths.length % 2 === 0, '请成对传入本机 JSON 曲谱和去人声 WAV')
+  assert.equal(load('./package.json').version, version, '请先重新构建应用')
+  const { openAudio } = load('./audio.js')
+  // 复用曲库和对照界面的 TypeScript 读谱逻辑，无监听端口、开发页面或文件监听。
+  const modules = await createServer({
+    root: fileURLToPath(new URL('../../', import.meta.url)),
+    mode: 'desktop',
+    configFile: false,
+    envFile: false,
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    logLevel: 'silent',
+  })
+  try {
+    const { readPair } = await modules.ssrLoadModule('/electron/renderer/import.ts')
+    const { plan } = await modules.ssrLoadModule('/electron/renderer/compare/plan.ts')
+    for (let i = 0; i < (paths.length || 2); i += 2) {
+      const id = i / 2 + 1
+      console.log(paths.length ? '本机整曲对照' : '内置时序测试', id, version)
+      const score = paths.length ? read(paths[i], 4 * 1024 * 1024) : timing.buffer
+      const file = new File([score], '本机对照.json')
+      const bytes = paths.length ? read(paths[i + 1], 44 + 360 * 22050 * 4) : silentTrack().buffer
+      const wav = new File([bytes], '本机伴奏.wav')
+      const start = performance.now()
+      const { preview: song } = await readPair(file, wav, new AbortController().signal)
+      const { events } = plan(song, 0, 360)
+      const expected = song.solo.demo ?? song.solo.notes.filter((n) => !n.rest)
+      assert.equal(events.length, expected.length, '存在未覆盖的主奏事件或超出六分钟')
+      console.log('读入与排谱毫秒', Math.round(performance.now() - start))
+      console.table(profiles.map((name) => measure(openAudio, events, bytes.subarray(44), name)))
+    }
+    console.log(
+      '通过整曲时序与电平检查。测试进程峰值内存 MiB',
+      Math.ceil(process.resourceUsage().maxRSS / 1024),
+    )
+  } finally {
+    await modules.close()
+  }
+}
+
+try {
+  await verify(process.argv.slice(2))
+} catch (error) {
+  // 私人资料路径和文件内容不进入测试日志。
+  const message =
+    error.code === 'MODULE_NOT_FOUND'
+      ? '请先运行 pnpm build:desktop'
+      : error.code && error.code !== 'ERR_ASSERTION'
+        ? '无法读取本机输入'
+        : error.message
+  console.error('整曲检查失败', message)
+  process.exitCode = 1
+}
