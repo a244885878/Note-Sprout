@@ -6,6 +6,7 @@ import { type Session } from './input'
 import { changeable, point, type Item } from './changes'
 import { pendingPitch } from './pitch'
 import { PitchPanel } from './PitchPanel'
+import { LayerPanel } from './LayerPanel'
 import { Listen } from './Listen'
 import { Wave } from './Wave'
 import { Save } from './Save'
@@ -21,13 +22,23 @@ type Props = {
 
 export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   const { items, notes } = session
-  const pitched = session.mode === 'pitch'
-  const options = pitched
-    ? ['全部', '建议换键', '八度', '待确认', '已选']
-    : ['全部', '同键连击', '至少 12 毫秒', '已选']
+  const layered = session.mode === 'layers'
+  const pitched = session.mode !== 'boundary'
+  const options = layered
+    ? ['全部', '建议换键', '八度', '只复听', '已选']
+    : pitched
+      ? ['全部', '建议换键', '八度', '待确认', '已选']
+      : ['全部', '同键连击', '至少 12 毫秒', '已选']
   function label(item: Item) {
     const i = item.index
     const prefix = (ids.has(i) ? '已选 · ' : '') + point(notes[i]![0]) + ' · '
+    if (item.kind === 'layers')
+      return (
+        prefix +
+        keyName(item.key) +
+        (changeable(item) ? ' → ' + keyName(item.target) : ' · 只复听') +
+        (item.references.length ? ' · ' + item.references.length + ' 处参照' : '')
+      )
     if (item.kind === 'pitch')
       return (
         prefix +
@@ -59,7 +70,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
     if (item.kind === 'boundary') return filter === '同键连击' ? item.repeated : item.amount >= 12
     if (filter === '建议换键') return changeable(item)
     if (filter === '八度') return Math.abs(item.key - item.target) === 12
-    return pendingPitch(item)
+    return item.kind === 'layers' ? !changeable(item) : pendingPitch(item)
   })
   const index = Math.max(
     0,
@@ -82,7 +93,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       <Flex justify="space-between" gap={8} align="center" wrap>
         <strong className="vocal-title">
           {session.source.song.title}
-          {pitched ? ' · 音高' : ''}
+          {layered ? ' · 叠唱' : pitched ? ' · 音高' : ''}
         </strong>
         <Popconfirm
           disabled={!picked.length}
@@ -103,7 +114,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       </Flex>
       <Flex gap={10} align="center" wrap justify="space-between">
         <Segmented
-          aria-label={pitched ? '筛选音高' : '筛选交界'}
+          aria-label={layered ? '筛选叠唱' : pitched ? '筛选音高' : '筛选交界'}
           options={options}
           value={filter}
           onChange={(v) => {
@@ -142,12 +153,18 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
               onClick={() => setAt(list[index + 1]?.index)}
             />
           </Flex>
-          {edge.kind === 'boundary' ? (
-            <Wave session={session} edge={edge} />
+          {edge.kind === 'layers' ? (
+            <LayerPanel key={edge.index} session={session} item={edge} open={open} />
           ) : (
-            <PitchPanel item={edge} note={notes[edge.index]!} />
+            <>
+              {edge.kind === 'boundary' ? (
+                <Wave session={session} edge={edge} />
+              ) : (
+                <PitchPanel item={edge} note={notes[edge.index]!} />
+              )}
+              <Listen session={session} edge={edge} key={edge.index} open={open} />
+            </>
           )}
-          <Listen session={session} edge={edge} key={edge.index} open={open} />
         </>
       ) : (
         <p>此筛选下没有可复核的位置，请切回「全部」查看。</p>

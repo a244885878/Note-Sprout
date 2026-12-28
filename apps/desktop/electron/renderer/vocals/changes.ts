@@ -3,6 +3,7 @@ import type { Definition } from '../../../src/importer/definition'
 import { readExpression } from '../../../src/library/expression'
 import { readPhrasing, type Phrasing } from '../../../src/library/phrasing'
 import { pitchGrid, type Pitch } from './pitch'
+import type { Layer } from './layers'
 
 export type Score = Extract<Definition, { format: 'JSON' }>
 export type Source = Entry & { data: Score }
@@ -24,7 +25,7 @@ export type Edge = {
   amount: number
 }
 
-export type Item = Edge | Pitch
+export type Item = Edge | Pitch | Layer
 export const changeable = (item: Item) => item.kind === 'boundary' || item.key !== item.target
 
 export function boundaries(notes: Phrasing, result: Int32Array) {
@@ -118,9 +119,9 @@ export function revisedScore(
     Array.isArray(curves) && curves.length === notes.length
       ? curves.map((raw, i) => moveCurve(raw, notes[i]!, phrasing[i]!))
       : curves
-  // 标题标明独立的手工修订，避免被当成待升级的旧自动谱。保留原谱网格和弹唱和弦。
+  // 标题标明独立的手工修订，避免被当成待升级的旧自动谱。仅在指定同步时调整匹配的练习谱格。
   const sections =
-    sync && edits.every((item) => item.kind === 'pitch')
+    sync && edits.every((item) => item.kind !== 'boundary')
       ? pitchGrid(data.sheet, notes, phrasing).sections
       : data.sheet.sections
   const sheet = { ...data.sheet, title, phrasing, expression, sections, nativeKey: undefined }

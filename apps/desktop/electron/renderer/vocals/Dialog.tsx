@@ -104,6 +104,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 options={[
                   { label: '音符交界', value: 'boundary' },
                   { label: '音高', value: 'pitch' },
+                  { label: '叠唱', value: 'layers' },
                 ]}
                 onChange={(value: Item['kind']) => {
                   setMode(value)
@@ -114,7 +115,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             <p>
               {mode === 'boundary'
                 ? '对照人声，逐处试听松键和落键。'
-                : '逐音对照人声和琴键，固定原谱的时间和力度。'}
+                : mode === 'layers'
+                  ? '对齐相似乐句，复听主旋律是否被和声盖住。'
+                  : '逐音对照人声和琴键，固定原谱的时间和力度。'}
               选中的调整另存为副本。
             </p>
             <label className="vocal-row">
@@ -155,7 +158,17 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               </Flex>
             </Flex>
             {error && <Alert showIcon type="error" title={error} />}
-            {empty && <Alert showIcon type="info" title="未发现可调整的音符交界，原谱保持不变。" />}
+            {empty && (
+              <Alert
+                showIcon
+                type="info"
+                title={
+                  mode === 'layers'
+                    ? '没有找到可对照的异音或声部建议，原谱保持不变。'
+                    : '未发现可调整的音符交界，原谱保持不变。'
+                }
+              />
+            )}
             <Flex justify="end" gap={8}>
               {pending && <Button onClick={() => request.current?.abort()}>取消复核</Button>}
               <Button

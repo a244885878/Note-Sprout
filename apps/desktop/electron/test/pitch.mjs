@@ -3,9 +3,9 @@ import { backing } from './timing.mjs'
 import { example, enter, library, tone } from './vocals.mjs'
 
 // 固定 440 Hz 及其泛音。以错误的标记验证建议、保留和同步三种路径。
-export function harmonic() {
-  const input = tone()
-  for (let i = 0; i < 4 * 22050; i++) {
+export function harmonic(seconds = 4) {
+  const input = tone(seconds)
+  for (let i = 0; i < seconds * 22050; i++) {
     const phase = (2 * Math.PI * 440 * i) / 22050
     input.buffer.writeInt16LE(
       Math.round(7000 * Math.sin(phase) + 1900 * Math.sin(2 * phase) + 1000 * Math.sin(3 * phase)),

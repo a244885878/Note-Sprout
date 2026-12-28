@@ -5,6 +5,7 @@ import { recoverPcm } from '../../../src/transcribe/residual'
 import { inspect } from '../review'
 import { boundaries, type Item, type Source } from './changes'
 import { pitches } from './pitch'
+import { layers } from './layers'
 
 export const vocalRate = 22050
 export function canRecover(source: Source) {
@@ -97,6 +98,11 @@ export async function prepare(
   )
     throw new Error('人声与曲谱或伴奏时长不符，请使用同一版本并保留开头的空白。')
   const result = await inspect(mode, voice, notes, signal)
-  const items: Item[] = mode === 'pitch' ? pitches(notes, result) : boundaries(notes, result)
+  const items: Item[] =
+    mode === 'pitch'
+      ? pitches(notes, result)
+      : mode === 'layers'
+        ? layers(notes, result)
+        : boundaries(notes, result)
   return { source, backing, samples, voice, notes, mode, items }
 }

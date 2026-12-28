@@ -25,7 +25,7 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     ),
   )
   const [keep, setKeep] = useState(!!backing)
-  const pitched = session.mode === 'pitch'
+  const pitched = session.mode !== 'boundary'
   const [matching] = useState(() =>
     pitched ? pitchGrid(source.data.sheet, notes, applyEdits(notes, selected)).count : 0,
   )

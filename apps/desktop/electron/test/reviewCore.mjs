@@ -74,6 +74,17 @@ function compare(pcm, notes, name) {
     } else if (Math.abs(measured - key * 100) >= 50) uncertain++
   }
   console.log('基频估计、待确认与无证据', { changes, uncertain, unknown })
+  const lead = review(pcm, input, 2)
+  let suggestions = 0
+  for (const [i, [on, off, key, velocity]] of notes.entries()) {
+    const [candidate, level, end, start] = lead.subarray(4 * i, 4 * i + 4)
+    assert.deepEqual([start, end, level], [on, off, velocity])
+    if (key !== candidate) {
+      assert.ok([3, 4, 5, 12].includes(Math.abs(candidate - key)))
+      suggestions++
+    }
+  }
+  console.log('叠唱复核建议', suggestions)
   assert.ok(pcm.every((value, i) => value === snapshot[i]))
   assert.ok(input.every((value, i) => value === notes[i >> 2][i % 4]))
   console.log('通过原生与网页逐项对照', name)

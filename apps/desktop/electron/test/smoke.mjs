@@ -7,6 +7,7 @@ import { analysis } from './analysis.mjs'
 import { separate } from './separate.mjs'
 import { vocals } from './vocals.mjs'
 import { pitch } from './pitch.mjs'
+import { layers } from './layers.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { preview } from 'vite'
@@ -375,6 +376,8 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--layers')
+  await desktop((page) => layers(page, process.argv.slice(3)))
 else if (process.argv[2] === '--pitch') await desktop((page) => pitch(page, process.argv.slice(3)))
 else if (process.argv[2] === '--vocals')
   await desktop((page) => vocals(page, process.argv.slice(3)))

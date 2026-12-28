@@ -11,12 +11,16 @@ function buffer(pcm: Float32Array) {
 }
 
 // A、B 与伴奏从同一采样帧起播。切换时只交叉淡化琴声，伴奏和游标保持原位。
-type Tracks = Pick<Clip, 'reference' | 'candidate' | 'band'> & { voice?: Float32Array }
+type Tracks = Pick<Clip, 'reference' | 'candidate' | 'band'> & {
+  voice?: Float32Array
+  other?: Float32Array
+}
 export function createAudition(clip: Tracks, reversed: boolean, volume: number, end: () => void) {
   const audio = new AudioContext()
   const tracks = reversed ? [clip.candidate, clip.reference] : [clip.reference, clip.candidate]
   // 复核时人声单独试听，不叠加到原谱、建议版或伴奏。
   if (clip.voice) tracks.push(clip.voice)
+  if (clip.voice && clip.other) tracks.push(clip.other)
   const bandIndex = tracks.length
   if (clip.band) tracks.push(clip.band)
   const parts = tracks.map(buffer)

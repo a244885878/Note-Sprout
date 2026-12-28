@@ -4,11 +4,12 @@ import { plan } from '../compare/plan'
 import { changeable, type Item } from './changes'
 import { type Session, vocalRate } from './input'
 
-function soloVoice(voice: Int16Array, start: number, frames: number) {
+export function soloVoice(voice: Int16Array, start: number, frames: number) {
   const pcm = new Float32Array(frames * 2)
   for (let i = 0; i < frames; i++) {
     const source = (start + i / rate) * vocalRate
     const k = Math.floor(source)
+    if (k < 0) continue
     if (k >= voice.length) break
     const first = voice[k]!,
       next = voice[k + 1] ?? first
@@ -18,7 +19,12 @@ function soloVoice(voice: Int16Array, start: number, frames: number) {
 }
 
 // 固定同一架钢琴、力度、曲首和伴奏。单次试听只改当前交界或当前音高。
-export async function preview(session: Session, edge: Item, signal: AbortSignal) {
+export async function preview(
+  session: Session,
+  edge: Item,
+  signal: AbortSignal,
+  compareAt?: number,
+) {
   const api = studio()
   if (!api) throw new Error('请在桌面端复核。')
   const { source, samples, voice, notes } = session
@@ -26,7 +32,7 @@ export async function preview(session: Session, edge: Item, signal: AbortSignal)
   const { events, indexes, frames, skip } = plan(source.song, start, 3.6)
   const changes = events.map((event, i) => {
     const index = indexes[i]!
-    if (edge.kind === 'pitch') {
+    if (edge.kind !== 'boundary') {
       if (index !== edge.index) return event
       const note = source.song.solo.demo![index]!
       return {
@@ -57,7 +63,24 @@ export async function preview(session: Session, edge: Item, signal: AbortSignal)
     const candidate = changeable(edge) ? await render(changes) : reference.slice()
     const band = samples && accompaniment(samples, start, frames - skip)
     headroom(reference, candidate, band)
-    return { reference, candidate, band, voice: soloVoice(voice, start, frames - skip) }
+    const other =
+      edge.kind === 'layers' && compareAt !== undefined && edge.references.includes(compareAt)
+        ? compareAt
+        : undefined
+    return {
+      reference,
+      candidate,
+      band,
+      voice: soloVoice(voice, start, frames - skip),
+      other:
+        other === undefined
+          ? undefined
+          : soloVoice(
+              voice,
+              start + (notes[other]![0] - notes[edge.index]![0]) / 1000,
+              frames - skip,
+            ),
+    }
   } finally {
     signal.removeEventListener('abort', cancel)
   }

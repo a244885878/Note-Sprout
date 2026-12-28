@@ -8,7 +8,17 @@ import { preview } from './preview'
 import { changeable, type Item } from './changes'
 import type { Session } from './input'
 
-export function Listen({ session, edge, open }: { session: Session; edge: Item; open: boolean }) {
+export function Listen({
+  session,
+  edge,
+  open,
+  compareAt,
+}: {
+  session: Session
+  edge: Item
+  open: boolean
+  compareAt?: number
+}) {
   const { volume } = useContext(PreviewSettings)
   const [tracks, setTracks] = useState<Awaited<ReturnType<typeof preview>>>()
   const [choice, setChoice] = useState(0)
@@ -21,7 +31,7 @@ export function Listen({ session, edge, open }: { session: Session; edge: Item; 
     if (!open) return
     const request = new AbortController()
     const timer = setTimeout(() => {
-      void preview(session, edge, request.signal)
+      void preview(session, edge, request.signal, compareAt)
         .then((tracks) => {
           if (!request.signal.aborted) setTracks(tracks)
         })
@@ -44,7 +54,7 @@ export function Listen({ session, edge, open }: { session: Session; edge: Item; 
       unsubscribe?.()
       window.removeEventListener('blur', close)
     }
-  }, [open, session, edge, revision])
+  }, [open, session, edge, revision, compareAt])
   async function play(restart = false) {
     if (!tracks || !volume) return
     try {
@@ -89,6 +99,7 @@ export function Listen({ session, edge, open }: { session: Session; edge: Item; 
         aria-label="复核试听"
         options={[
           { label: '人声', value: 2 },
+          ...(compareAt !== undefined ? [{ label: '相似句', value: 3 }] : []),
           { label: '原谱', value: 0 },
           { label: '建议', value: 1, disabled: !changeable(edge) },
         ]}
@@ -122,8 +133,8 @@ export function Listen({ session, edge, open }: { session: Session; edge: Item; 
           伴奏
           <Switch
             aria-label="复核加入伴奏"
-            checked={choice !== 2 && band}
-            disabled={choice === 2}
+            checked={choice < 2 && band}
+            disabled={choice >= 2}
             onChange={(value) => {
               setBand(value)
               player.current?.mix(choice, value)

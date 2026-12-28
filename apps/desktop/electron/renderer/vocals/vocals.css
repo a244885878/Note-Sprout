@@ -71,3 +71,30 @@
   padding-top: 0.85rem;
   border-top: 1px solid var(--line);
 }
+.vocal-reference {
+  width: 9.7rem;
+}
+.vocal-lines {
+  margin: 0.7rem 0;
+}
+.vocal-line {
+  display: grid;
+  grid-template-columns: 3.8rem repeat(5, 1fr);
+  align-items: center;
+  margin-top: 0.35rem;
+  gap: 0.4rem;
+}
+.vocal-note {
+  border-radius: 0.42rem;
+  text-align: center;
+  padding: 0.4rem 0.2rem;
+  background: #ffffffad;
+  font-weight: 500;
+}
+.vocal-note.center {
+  background: #41674d;
+  color: #fff;
+}
+.vocal-line + .vocal-line .vocal-note.center {
+  background: #ab4e20;
+}
