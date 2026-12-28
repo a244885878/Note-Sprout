@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import {
-  applyEdges,
+  applyEdits,
   boundaries,
   eligible,
   point,
@@ -53,9 +53,9 @@ it('各交界独立采用，选择相邻两处时不覆盖中间音的另一个�
     [1, 16, true],
     [2, 15, false],
   ])
-  expect(applyEdges(notes, [edges[0]!])[1]).toEqual([190, 400, 69, 77])
-  expect(applyEdges(notes, [edges[1]!])[1]).toEqual([200, 414, 69, 77])
-  expect(applyEdges(notes, [...edges].reverse())[1]).toEqual([190, 414, 69, 77])
+  expect(applyEdits(notes, [edges[0]!])[1]).toEqual([190, 400, 69, 77])
+  expect(applyEdits(notes, [edges[1]!])[1]).toEqual([200, 414, 69, 77])
+  expect(applyEdits(notes, [...edges].reverse())[1]).toEqual([190, 414, 69, 77])
   expect(notes[1]).toEqual([200, 400, 69, 77])
 })
 it('拒绝长度、音高、力度、范围、交叠和首尾不符的交界结果', () => {

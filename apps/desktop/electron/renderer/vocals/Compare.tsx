@@ -3,7 +3,9 @@ import { Button, Checkbox, Flex, Popconfirm, Segmented, Select } from 'antd'
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { keyName } from '../samples/bank'
 import { type Session } from './input'
-import { point } from './changes'
+import { changeable, point, type Item } from './changes'
+import { pendingPitch } from './pitch'
+import { PitchPanel } from './PitchPanel'
 import { Listen } from './Listen'
 import { Wave } from './Wave'
 import { Save } from './Save'
@@ -18,20 +20,47 @@ type Props = {
 }
 
 export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
-  const { edges, notes } = session
+  const { items, notes } = session
+  const pitched = session.mode === 'pitch'
+  const options = pitched
+    ? ['全部', '建议换键', '八度', '待确认', '已选']
+    : ['全部', '同键连击', '至少 12 毫秒', '已选']
+  function label(item: Item) {
+    const i = item.index
+    const prefix = (ids.has(i) ? '已选 · ' : '') + point(notes[i]![0]) + ' · '
+    if (item.kind === 'pitch')
+      return (
+        prefix +
+        keyName(item.key) +
+        (changeable(item)
+          ? ' → ' + keyName(item.target)
+          : pendingPitch(item)
+            ? ' · 待确认'
+            : ' · 保留')
+      )
+    return (
+      prefix +
+      keyName(notes[i - 1]![2]) +
+      ' → ' +
+      keyName(notes[i]![2]) +
+      ' · ' +
+      item.amount +
+      ' 毫秒'
+    )
+  }
   const [ids, setIds] = useState(new Set<number>())
-  const [filter, setFilter] = useState('全部')
-  const [at, setAt] = useState<number | undefined>(edges[0]?.index)
+  const [filter, setFilter] = useState(pitched && items.some(changeable) ? '建议换键' : '全部')
+  const [at, setAt] = useState<number | undefined>()
   const [save, setSave] = useState(false)
-  const picked = edges.filter((e) => ids.has(e.index))
-  const list =
-    filter === '全部'
-      ? edges
-      : filter === '同键连击'
-        ? edges.filter((e) => e.repeated)
-        : filter === '已选'
-          ? picked
-          : edges.filter((e) => e.amount >= 12)
+  const picked = items.filter((e) => ids.has(e.index))
+  const list = items.filter((item) => {
+    if (filter === '全部') return true
+    if (filter === '已选') return ids.has(item.index)
+    if (item.kind === 'boundary') return filter === '同键连击' ? item.repeated : item.amount >= 12
+    if (filter === '建议换键') return changeable(item)
+    if (filter === '八度') return Math.abs(item.key - item.target) === 12
+    return pendingPitch(item)
+  })
   const index = Math.max(
     0,
     list.findIndex((e) => e.index === at),
@@ -51,7 +80,10 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   return (
     <>
       <Flex justify="space-between" gap={8} align="center" wrap>
-        <strong className="vocal-title">{session.source.song.title}</strong>
+        <strong className="vocal-title">
+          {session.source.song.title}
+          {pitched ? ' · 音高' : ''}
+        </strong>
         <Popconfirm
           disabled={!picked.length}
           title="放弃本轮选择并返回？"
@@ -71,8 +103,8 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       </Flex>
       <Flex gap={10} align="center" wrap justify="space-between">
         <Segmented
-          aria-label="筛选交界"
-          options={['全部', '同键连击', '至少 12 毫秒', '已选']}
+          aria-label={pitched ? '筛选音高' : '筛选交界'}
+          options={options}
           value={filter}
           onChange={(v) => {
             setFilter(v)
@@ -100,16 +132,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
               onChange={setAt}
               options={list.map((e) => ({
                 value: e.index,
-                label:
-                  (ids.has(e.index) ? '已选 · ' : '') +
-                  point(notes[e.index]![0]) +
-                  ' · ' +
-                  keyName(notes[e.index - 1]![2]) +
-                  ' → ' +
-                  keyName(notes[e.index]![2]) +
-                  ' · ' +
-                  e.amount +
-                  ' 毫秒',
+                label: label(e),
               }))}
             />
             <Button
@@ -119,14 +142,18 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
               onClick={() => setAt(list[index + 1]?.index)}
             />
           </Flex>
-          <Wave session={session} edge={edge} />
+          {edge.kind === 'boundary' ? (
+            <Wave session={session} edge={edge} />
+          ) : (
+            <PitchPanel item={edge} note={notes[edge.index]!} />
+          )}
           <Listen session={session} edge={edge} key={edge.index} open={open} />
         </>
       ) : (
-        <p>此筛选下暂无交界，请切回「全部」查看。</p>
+        <p>此筛选下没有可复核的位置，请切回「全部」查看。</p>
       )}
       <Flex className="vocal-actions" gap={10} align="center" justify="space-between" wrap>
-        {edge ? (
+        {edge && changeable(edge) ? (
           <Checkbox
             checked={ids.has(edge.index)}
             onChange={(event) => {

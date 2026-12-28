@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Flex, Modal, Select } from 'antd'
+import { Alert, Button, Flex, Modal, Segmented, Select } from 'antd'
 import { AudioOutlined, UploadOutlined } from '@ant-design/icons'
 import type { Song } from '../../../src/library/catalog'
 import { useCollection } from '../../../src/collection/context'
 import LocalUpload from '../../../src/importer/LocalUpload'
-import { eligible } from './changes'
+import { eligible, type Item } from './changes'
 import { canRecover, prepare, type Session } from './input'
 import { Compare } from './Compare'
 import './vocals.css'
@@ -19,6 +19,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(true), [])
   const [session, setSession] = useState<Session>()
+  const [mode, setMode] = useState<Item['kind']>('boundary')
   const [file, setFile] = useState<File>()
   const [error, setError] = useState('')
   const [empty, setEmpty] = useState(false)
@@ -39,9 +40,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setEmpty(false)
     setError('')
     try {
-      const data = await prepare(source, file, task.signal)
+      const data = await prepare(source, file, task.signal, mode)
       task.signal.throwIfAborted()
-      if (!data.edges.length) setEmpty(true)
+      if (!data.items.length) setEmpty(true)
       else setSession(data)
     } catch (e) {
       if (!task.signal.aborted)
@@ -94,7 +95,28 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
           </p>
         ) : (
           <>
-            <p>对照人声，逐处试听松键和落键。选中的调整另存为副本，原谱保持不变。</p>
+            <div className="vocal-row">
+              复核项目
+              <Segmented
+                aria-label="复核项目"
+                value={mode}
+                disabled={pending}
+                options={[
+                  { label: '音符交界', value: 'boundary' },
+                  { label: '音高', value: 'pitch' },
+                ]}
+                onChange={(value: Item['kind']) => {
+                  setMode(value)
+                  reset(file)
+                }}
+              />
+            </div>
+            <p>
+              {mode === 'boundary'
+                ? '对照人声，逐处试听松键和落键。'
+                : '逐音对照人声和琴键，固定原谱的时间和力度。'}
+              选中的调整另存为副本。
+            </p>
             <label className="vocal-row">
               复核曲目
               <Select

@@ -55,6 +55,25 @@ function compare(pcm, notes, name) {
     if (i === notes.length - 1) assert.equal(end, off)
   }
   console.log('交界建议及最大变化（毫秒）', { moves, repeats, attack, release })
+  const estimates = review(pcm, input, 4)
+  let changes = 0,
+    uncertain = 0,
+    unknown = 0
+  for (const [i, note] of notes.entries()) {
+    const [key, target, measured, confidence] = estimates.subarray(4 * i, 4 * i + 4)
+    assert.equal(key, note[2])
+    assert.ok(confidence >= 0 && confidence <= 1000 && measured >= 0 && measured <= 12700)
+    if (!measured) {
+      assert.equal(key, target)
+      assert.equal(confidence, 0)
+      unknown++
+    } else if (key !== target) {
+      assert.ok([1, 2, 12].includes(Math.abs(key - target)))
+      assert.ok(Math.abs(measured - target * 100) <= 50 && confidence >= 760)
+      changes++
+    } else if (Math.abs(measured - key * 100) >= 50) uncertain++
+  }
+  console.log('基频估计、待确认与无证据', { changes, uncertain, unknown })
   assert.ok(pcm.every((value, i) => value === snapshot[i]))
   assert.ok(input.every((value, i) => value === notes[i >> 2][i % 4]))
   console.log('通过原生与网页逐项对照', name)

@@ -5,10 +5,10 @@ import { PreviewSettings } from '../../../src/collection/context'
 import { studio } from '../audio'
 import { createAudition } from '../compare/player'
 import { preview } from './preview'
-import type { Edge } from './changes'
+import { changeable, type Item } from './changes'
 import type { Session } from './input'
 
-export function Listen({ session, edge, open }: { session: Session; edge: Edge; open: boolean }) {
+export function Listen({ session, edge, open }: { session: Session; edge: Item; open: boolean }) {
   const { volume } = useContext(PreviewSettings)
   const [tracks, setTracks] = useState<Awaited<ReturnType<typeof preview>>>()
   const [choice, setChoice] = useState(0)
@@ -90,7 +90,7 @@ export function Listen({ session, edge, open }: { session: Session; edge: Edge; 
         options={[
           { label: '人声', value: 2 },
           { label: '原谱', value: 0 },
-          { label: '建议', value: 1 },
+          { label: '建议', value: 1, disabled: !changeable(edge) },
         ]}
         value={choice}
         onChange={(value) => {

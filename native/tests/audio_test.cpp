@@ -35,6 +35,32 @@ static void boundaries() {
     std::puts("PASS: isolated boundaries, silence, repeat, immutable input, ABI and overlap");
 }
 
+static void pitch_review() {
+    // 同一段稳定信号。原谱错半音和孤立错八度，另保留一处不确定的远跳。
+    std::vector<int16_t> voice(22050 * 2);
+    int32_t notes[]{0,  360, 68,   60,   360, 720, 69,   74,   720, 1080,
+                    57, 88,  1080, 1440, 69,  70,  1440, 1800, 63,  66},
+        out[20]{};
+    const auto inspect = [&]() {
+        return ns_inspect(NS_INSPECT_ABI, NS_PITCH, voice.data(), voice.size(), notes, 5, out);
+    };
+    CHECK(inspect());
+    CHECK(out[0] == 68 && out[1] == 68 && !out[2] && !out[3]);
+    for (int i = 0; i < 44100; ++i) {
+        const auto phase = 6.283185307179586 * 440 * i / 22050;
+        voice[i] = std::lround(7000 * std::sin(phase) + 1900 * std::sin(phase * 2) +
+                               1000 * std::sin(phase * 3));
+    }
+    CHECK(inspect());
+    for (int i = 0; i < 5; ++i) {
+        CHECK(out[i * 4] == notes[i * 4 + 2]);
+        CHECK(std::abs(out[i * 4 + 2] - 6900) <= 1 && out[i * 4 + 3] >= 975);
+        CHECK(out[i * 4 + 1] == (i == 4 ? 63 : 69));
+    }
+    CHECK(notes[2] == 68 && notes[10] == 57);
+    std::puts("PASS: independent pitch evidence, semitone, octave, uncertain jump and silence");
+}
+
 static void banks() {
     auto *e = ns_create(NS_AUDIO_ABI, 48000);
     std::vector<int16_t> up(24000, 8000), down(24000, -8000);
@@ -251,6 +277,7 @@ static void resonance() {
 
 int main() {
     boundaries();
+    pitch_review();
     resonance();
     halfPedal();
     keyUp();

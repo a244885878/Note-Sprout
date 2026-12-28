@@ -1,7 +1,7 @@
-import { studio } from '../audio'
+import { selectSample, studio } from '../audio'
 import { accompaniment, headroom, rate } from '../compare/levels'
 import { plan } from '../compare/plan'
-import type { Edge } from './changes'
+import { changeable, type Item } from './changes'
 import { type Session, vocalRate } from './input'
 
 function soloVoice(voice: Int16Array, start: number, frames: number) {
@@ -17,8 +17,8 @@ function soloVoice(voice: Int16Array, start: number, frames: number) {
   return pcm
 }
 
-// 固定同一架钢琴、力度、曲首和伴奏。仅移动当前交界的这一对松键和落键。
-export async function preview(session: Session, edge: Edge, signal: AbortSignal) {
+// 固定同一架钢琴、力度、曲首和伴奏。单次试听只改当前交界或当前音高。
+export async function preview(session: Session, edge: Item, signal: AbortSignal) {
   const api = studio()
   if (!api) throw new Error('请在桌面端复核。')
   const { source, samples, voice, notes } = session
@@ -26,6 +26,15 @@ export async function preview(session: Session, edge: Edge, signal: AbortSignal)
   const { events, indexes, frames, skip } = plan(source.song, start, 3.6)
   const changes = events.map((event, i) => {
     const index = indexes[i]!
+    if (edge.kind === 'pitch') {
+      if (index !== edge.index) return event
+      const note = source.song.solo.demo![index]!
+      return {
+        ...event,
+        ...selectSample('piano', edge.target, note.velocity, note.expression),
+        midi: edge.target,
+      }
+    }
     if (index === edge.index - 1)
       return { ...event, duration: event.duration + (edge.stop - notes[index]![1]) / 1000 }
     if (index === edge.index) {
@@ -45,7 +54,7 @@ export async function preview(session: Session, edge: Edge, signal: AbortSignal)
       return pcm.subarray(skip * 2)
     }
     const reference = await render(events)
-    const candidate = await render(changes)
+    const candidate = changeable(edge) ? await render(changes) : reference.slice()
     const band = samples && accompaniment(samples, start, frames - skip)
     headroom(reference, candidate, band)
     return { reference, candidate, band, voice: soloVoice(voice, start, frames - skip) }

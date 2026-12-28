@@ -2,6 +2,7 @@ import type { Entry } from '../../../src/collection/context'
 import type { Definition } from '../../../src/importer/definition'
 import { readExpression } from '../../../src/library/expression'
 import { readPhrasing, type Phrasing } from '../../../src/library/phrasing'
+import { pitchGrid, type Pitch } from './pitch'
 
 export type Score = Extract<Definition, { format: 'JSON' }>
 export type Source = Entry & { data: Score }
@@ -15,12 +16,16 @@ export function eligible(row: Entry): row is Source {
   )
 }
 export type Edge = {
+  kind: 'boundary'
   index: number
   stop: number
   start: number
   repeated: boolean
   amount: number
 }
+
+export type Item = Edge | Pitch
+export const changeable = (item: Item) => item.kind === 'boundary' || item.key !== item.target
 
 export function boundaries(notes: Phrasing, result: Int32Array) {
   const invalid = () => new Error('时值复核结果与原谱不符，请重新分析。')
@@ -47,23 +52,30 @@ export function boundaries(notes: Phrasing, result: Int32Array) {
     // 两侧作为同一项处理。相邻交界可单独采用，各自仍须留下有效时长。
     if (stop > start || stop < left[0] + 30 || start > off - 30) throw invalid()
     const amount = Math.max(Math.abs(stop - left[1]), Math.abs(start - on))
-    if (amount) edges.push({ index: i, stop, start, amount, repeated: left[2] === key })
+    if (amount)
+      edges.push({ kind: 'boundary', index: i, stop, start, amount, repeated: left[2] === key })
   }
   return edges
 }
 
-export function applyEdges(notes: Phrasing, edges: Edge[]) {
+export function applyEdits(notes: Phrasing, edits: Item[]) {
   const next: Phrasing = notes.map((n) => [...n])
-  for (const edge of edges) {
-    next[edge.index - 1]![1] = edge.stop
-    next[edge.index]![0] = edge.start
+  for (const item of edits) {
+    if (item.kind === 'boundary') {
+      next[item.index - 1]![1] = item.stop
+      next[item.index]![0] = item.start
+    } else {
+      if (!changeable(item) || item.key !== notes[item.index]?.[2])
+        throw new Error('请重新选择要修改的音。')
+      next[item.index]![2] = item.target
+    }
   }
   return readPhrasing(next, 360)!
 }
 
 // 只在本音的表情曲线上取值。延长时沿用端点，不借相邻音的响度和音高。
 function moveCurve(raw: unknown, before: Phrasing[number], after: Phrasing[number]) {
-  if (before[0] === after[0] && before[1] === after[1]) return raw
+  if (before[0] === after[0] && before[1] === after[1] && before[2] === after[2]) return raw
   const curve = readExpression(raw, before[1] - before[0])
   if (!curve) return raw
   const step = curve.step * 1000
@@ -74,9 +86,18 @@ function moveCurve(raw: unknown, before: Phrasing[number], after: Phrasing[numbe
       { length: count },
       (_, i) => values[Math.min(values.length - 1, Math.max(0, i + shift))]!,
     )
+  // 小音程去掉原来已经朝目标键偏移的部分，八度修订保留原有相对弯音。
+  const delta = after[2] - before[2]
+  const center = delta
+    ? [...curve.cents].sort((a, b) => a - b)[Math.floor(curve.cents.length / 2)]!
+    : 0
+  const offset =
+    Math.abs(delta) === 12 || delta * center <= 0
+      ? 0
+      : Math.sign(center) * Math.min(Math.abs(center), Math.abs(delta) * 100)
   return {
     ...curve,
-    cents: move(curve.cents),
+    cents: move(curve.cents.map((c) => Math.max(-350, Math.min(350, c - offset)))),
     levels: move(curve.levels),
     brightness: curve.brightness && move(curve.brightness),
   }
@@ -85,19 +106,24 @@ function moveCurve(raw: unknown, before: Phrasing[number], after: Phrasing[numbe
 export function revisedScore(
   data: Score,
   notes: Phrasing,
-  edges: Edge[],
+  edits: Item[],
   title: string,
   backing: boolean,
+  sync = false,
 ): Score {
-  if (!edges.length) throw new Error('请先选择要保留的调整。')
-  const phrasing = applyEdges(notes, edges)
+  if (!edits.length) throw new Error('请先选择要保留的调整。')
+  const phrasing = applyEdits(notes, edits)
   const curves = data.sheet.expression
   const expression =
     Array.isArray(curves) && curves.length === notes.length
       ? curves.map((raw, i) => moveCurve(raw, notes[i]!, phrasing[i]!))
       : curves
   // 标题标明独立的手工修订，避免被当成待升级的旧自动谱。保留原谱网格和弹唱和弦。
-  const sheet = { ...data.sheet, title, phrasing, expression, nativeKey: undefined }
+  const sections =
+    sync && edits.every((item) => item.kind === 'pitch')
+      ? pitchGrid(data.sheet, notes, phrasing).sections
+      : data.sheet.sections
+  const sheet = { ...data.sheet, title, phrasing, expression, sections, nativeKey: undefined }
   return { ...data, title, backing, sheet }
 }
 

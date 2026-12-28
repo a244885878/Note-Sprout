@@ -32,7 +32,7 @@ napi_value review(napi_env env, napi_callback_info info) {
         double mode;
         if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 3 ||
             napi_get_value_double(env, args[2], &mode) != napi_ok ||
-            (mode != 0 && mode != 1 && mode != 2 && mode != NS_BOUNDARY))
+            (mode != 0 && mode != 1 && mode != 2 && mode != NS_BOUNDARY && mode != NS_PITCH))
             throw std::invalid_argument("复核模式错误");
         const auto *pcm = array<int16_t>(env, args[0], napi_int16_array, samples);
         const auto *fields = array<int32_t>(env, args[1], napi_int32_array, length);
@@ -45,10 +45,10 @@ napi_value review(napi_env env, napi_callback_info info) {
             napi_create_typedarray(env, napi_int32_array, length, buffer, 0, &result) != napi_ok)
             throw std::runtime_error("无法创建复核结果");
         auto *out = static_cast<int32_t *>(memory);
-        if (mode == NS_BOUNDARY) {
+        if (mode == NS_BOUNDARY || mode == NS_PITCH) {
             if (!ns_inspect(NS_INSPECT_ABI, static_cast<int>(mode), pcm, static_cast<int>(samples),
                             fields, static_cast<int>(length / 4), out))
-                throw std::invalid_argument("无法单独复核音符边界");
+                throw std::invalid_argument("无法独立复核人声音符");
             return result;
         }
         auto *voice = prepare(static_cast<int>(samples), static_cast<int>(length / 4));

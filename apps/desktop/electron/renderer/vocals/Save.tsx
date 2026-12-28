@@ -3,12 +3,13 @@ import { Alert, Button, Checkbox, Flex, Input } from 'antd'
 import { useCollection } from '../../../src/collection/context'
 import { copyTitle } from '../../../src/importer/definition'
 import { fileKey } from '../../../src/importer/fileKey'
-import { revisedScore, type Edge } from './changes'
+import { applyEdits, revisedScore, type Item } from './changes'
+import { pitchGrid } from './pitch'
 import type { Session } from './input'
 
 type Props = {
   session: Session
-  selected: Edge[]
+  selected: Item[]
   busy: boolean
   setBusy: (busy: boolean) => void
   cancel: () => void
@@ -24,6 +25,11 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     ),
   )
   const [keep, setKeep] = useState(!!backing)
+  const pitched = session.mode === 'pitch'
+  const [matching] = useState(() =>
+    pitched ? pitchGrid(source.data.sheet, notes, applyEdits(notes, selected)).count : 0,
+  )
+  const [sync, setSync] = useState(!!matching && !source.data.sheet.title)
   const [error, setError] = useState('')
   async function save() {
     if (busy || !title.trim() || !ready) return
@@ -32,10 +38,17 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     try {
       if (!entries.some((e) => e.id === source.id && e.revision === source.revision))
         throw new Error('曲库中的原谱已变动，请返回并重新选择。')
-      const data = revisedScore(source.data, notes, selected, title.trim(), keep)
+      const data = revisedScore(source.data, notes, selected, title.trim(), keep, sync)
       const key = await fileKey(
         new Blob([
-          JSON.stringify(['vocal-review', source.id, source.revision, data.sheet.phrasing, keep]),
+          JSON.stringify([
+            'vocal-review',
+            source.id,
+            source.revision,
+            data.sheet.phrasing,
+            keep,
+            ...(sync ? ['sync'] : []),
+          ]),
         ]),
         new AbortController().signal,
       )
@@ -54,7 +67,12 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
   return (
     <Flex vertical gap={14} className="vocal-save">
       <strong>另存修订 · {selected.length} 处</strong>
-      <p>只调整示范的逐音时间。保留原有谱面、和弦和歌词，不复制原唱或人声文件。</p>
+      <p>
+        {pitched
+          ? '只调整选中的示范音高，保留原有时间、力度、和弦和歌词。'
+          : '只调整示范的逐音时间。保留原有谱面、和弦和歌词。'}
+        不复制原唱或人声文件。
+      </p>
       <label>
         副本曲名
         <Input
@@ -70,6 +88,18 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
           onPressEnter={() => void save()}
         />
       </label>
+      {pitched &&
+        (matching ? (
+          <Checkbox
+            checked={sync}
+            onChange={(event) => setSync(event.target.checked)}
+            disabled={busy}
+          >
+            同步更新练习谱中与原音相符的 {matching} 个键位
+          </Checkbox>
+        ) : (
+          <p>练习谱没有可同步的匹配键位，保留原有谱面。</p>
+        ))}
       {backing && (
         <Checkbox
           disabled={busy}
