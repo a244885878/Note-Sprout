@@ -112,6 +112,18 @@ export function pedalKeys(midi: number): ReturnType<typeof plan> {
   return { frames: 6 * rate, skip: 0, events, indexes: [], touches: [72, 72, 72] }
 }
 
+export function resonanceKeys(midi: number): ReturnType<typeof plan> {
+  const touches = [86, 86, 86, 86, 60]
+  const events = [0.2, 1.75, 2.04, 2.33, 4.1].map((at, i) => ({
+    ...selectSample('piano', midi, touches[i]!, undefined, undefined, true),
+    midi,
+    at,
+    duration: 0.16,
+    offset: 0,
+  }))
+  return { frames: 6 * rate, skip: 0, events, indexes: [], touches }
+}
+
 async function webReference(
   song: Song,
   interval: ReturnType<typeof plan>,
@@ -172,6 +184,7 @@ export async function prepareClip(
   let interval: ReturnType<typeof plan>
   if (!testKey) interval = plan(song, start)
   else if (keyUp) interval = releaseKeys(key)
+  else if (piano === 'resonance') interval = resonanceKeys(key)
   else if (isPedal(piano)) interval = pedalKeys(key)
   else if (withSamples(piano)) interval = velocityKeys(key, piano === 'rotate' ? repeat : undefined)
   else interval = heldKey(key)
@@ -218,7 +231,7 @@ export async function prepareClip(
               ? '这段使用了相同的采样，请换一个音高或选「力度试键」。'
               : testKey
                 ? '这个琴键没有可对照的差异，请换个音高。'
-                : '这段琴声没有可对照的差异，请选「长按试键」或换个起点。',
+                : '这段琴声没有可对照的差异，请试键或换个起点。',
       )
     const band = samples && accompaniment(samples, start, frames - skip)
     const values = match(reference, candidate, band)

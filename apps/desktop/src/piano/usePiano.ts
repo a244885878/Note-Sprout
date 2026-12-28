@@ -249,7 +249,11 @@ export function usePiano() {
     if (session.paused && !enable()) return
     releaseKeys()
     if (session.paused) resume()
-    else pause()
+    else {
+      pause()
+      // 主音已结束时，共鸣仍可能单独发声。
+      if (import.meta.env.MODE === 'desktop') studio()?.send({ type: 'silence' })
+    }
   }
 
   function changeTone(next: Tone) {

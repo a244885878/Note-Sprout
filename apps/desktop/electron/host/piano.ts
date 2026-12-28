@@ -7,6 +7,7 @@ const settings = {
   pedal25: 8,
   pedal50: 16,
   pedal75: 24,
+  resonance: 32,
 } as const
 export type Piano = keyof typeof settings
 

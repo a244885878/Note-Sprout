@@ -1,4 +1,5 @@
 #include "audio.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -161,7 +162,73 @@ static void halfPedal() {
     std::puts("PASS: half pedal, continuous damper, catch without retrigger, fast silence");
 }
 
+static void resonance() {
+    std::vector<int16_t> wave(4800);
+    for (int i = 0; i < 4800; ++i)
+        wave[i] = static_cast<int16_t>(16000 * std::sin(6.283185307179586 * 440 * i / 24000));
+    for (unsigned rate : {8000, 44100, 48000, 192000}) {
+        auto engine = [&](int profile) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            for (int zone = 0; zone < 2; ++zone)
+                CHECK(ns_zone(e, wave.data(), 4800, 1, 2400, 440) == zone);
+            CHECK(ns_piano(e, 0, nullptr, 0));
+            CHECK(ns_send(e, {NS_PROFILE, 0, profile}));
+            return e;
+        };
+        auto render = [&](int profile, int zone, unsigned size, bool pedal = false) {
+            auto *e = engine(profile);
+            if (pedal)
+                CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+            if (zone == 1) {
+                CHECK(ns_pcm(e, wave.data(), 2400));
+                CHECK(ns_send(e, {NS_BACKING, 0, 0, 0, 0, .32, .09}));
+            }
+            CHECK(ns_send(e, {NS_NOTE, 1, zone, 69, 0, 0, .15, 0, 75}));
+            std::vector<float> out(5 * rate);
+            for (unsigned i = 0; i < out.size() / 2; i += size)
+                ns_render(e, out.data() + i * 2, std::min(size, 5 * rate / 2 - i));
+            CHECK(ns_read(e).started == 1 && !ns_read(e).voices && !ns_read(e).dropped);
+            ns_destroy(e);
+            return out;
+        };
+        auto peak = [&](const std::vector<float> &out, double first, double until) {
+            float result = 0;
+            for (unsigned i = first * rate * 2; i < until * rate * 2; ++i) {
+                CHECK(std::isfinite(out[i]) && std::abs(out[i]) <= 1);
+                result = std::max(result, std::abs(out[i]));
+            }
+            return result;
+        };
+        const auto dry = render(0, 0, 256);
+        const auto wet = render(NS_STRINGS, 0, 173);
+        CHECK(wet == render(NS_STRINGS, 0, rate));
+        CHECK(render(NS_STRINGS, 1, 223) == render(0, 1, 256));
+        CHECK(!peak(dry, .27, 2.5));
+        CHECK(peak(wet, .27, .4) > 1e-4 && peak(wet, .27, .4) < .025);
+        CHECK(peak(wet, .5, .7) < peak(render(NS_STRINGS, 0, 256, true), .5, .7));
+        CHECK(!peak(wet, 2.27, 2.5));
+        // 独立共鸣仍在发声、88 键同时发声时都要能紧急收音。
+        auto *e = engine(NS_STRINGS);
+        std::vector<float> block(rate);
+        for (int n : {1, 88}) {
+            for (int i = 0; i < n; ++i)
+                CHECK(ns_send(e, {NS_NOTE, unsigned(i + 1), 0, n == 1 ? 69 : 21 + i, 0, 0,
+                                  n == 1 ? .15 : 4., 0, 90}));
+            ns_render(e, block.data(), rate * 3 / 10);
+            CHECK(ns_read(e).voices == (n == 1 ? 0 : 88));
+            CHECK(peak(block, 0, .3) > .01);
+            CHECK(ns_send(e, {NS_SILENCE}));
+            ns_render(e, block.data(), rate / 2);
+            CHECK(peak(block, 0, .005) > 0 && !peak(block, .007, .5));
+        }
+        CHECK(!ns_read(e).dropped);
+        ns_destroy(e);
+    }
+    std::puts("PASS: coupled strings, pedal, isolation, silence, block sizes and rates");
+}
+
 int main() {
+    resonance();
     halfPedal();
     keyUp();
     banks();

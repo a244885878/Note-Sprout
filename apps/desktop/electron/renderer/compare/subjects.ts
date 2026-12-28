@@ -15,6 +15,7 @@ export const experiments = {
   pedal25: '浅踏板',
   pedal50: '半踏板',
   pedal75: '深踏板',
+  resonance: '琴弦共鸣',
 } satisfies Record<Subject, string>
 
 export const depths = [
@@ -33,6 +34,7 @@ export const subjects = Object.entries(experiments).flatMap(([value, label]) => 
 })
 
 export function keyLabel(name: Subject) {
+  if (name === 'resonance') return '共鸣试音'
   if (isPedal(name)) return '踏板试音'
   if (name === 'keyUp') return '松键试音'
   if (name === 'rotate') return '同键连击'
@@ -40,6 +42,7 @@ export function keyLabel(name: Subject) {
 }
 
 export function keyHelp(name: Subject) {
+  if (name === 'resonance') return '短按后连续敲击同一键，听停顿里的余响和下一击的起音。'
   if (isPedal(name)) return '短按三次，听松开后琴声能延续多久。'
   if (name === 'keyUp') return '依次短按、轻停和长按，留意松开时的余响。'
   return withSamples(name)

@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "../instruments/piano.h"
+#include "../instruments/strings.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -69,6 +70,7 @@ struct Voice {
     const Bank *bank = nullptr;
     KeyUp release;
     piano::Damper damper;
+    bool coupled = false;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -88,8 +90,9 @@ void mix(const Zone &z, double phase, float gain, float *out) {
 } // namespace
 
 struct ns_engine {
-    explicit ns_engine(unsigned hz) : rate(hz) {}
+    explicit ns_engine(unsigned hz) : rate(hz), strings(hz) {}
     const unsigned rate;
+    piano::Strings strings;
     std::vector<Zone> zones;
     // staging 和 banks 只由控制端修改。音频线程只读已发布的不可变采样。
     Bank staging;
@@ -134,6 +137,8 @@ struct ns_engine {
         return std::llround(seconds * rate);
     }
     void off(Voice &v, bool fast) {
+        if (fast)
+            v.coupled = false;
         if (v.start >= cursor) {
             v.id = 0;
             return;
@@ -175,6 +180,7 @@ struct ns_engine {
     }
     void clear() {
         pedal = 0;
+        strings.silence();
         until = 0;
         for (auto &v : voices)
             if (v.id)
@@ -220,7 +226,8 @@ struct ns_engine {
                   {},
                   source,
                   {},
-                  {z.isPiano ? depth() : 0.f}};
+                  {z.isPiano ? depth() : 0.f},
+                  z.isPiano && bool(profile & NS_STRINGS)};
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -231,7 +238,8 @@ struct ns_engine {
             break;
         }
         case NS_RETIME:
-        case NS_RELEASE:
+        case NS_RELEASE: {
+            bool cancel = false;
             for (auto &v : voices)
                 if (v.id == c.id) {
                     if (c.op == NS_RETIME)
@@ -240,10 +248,15 @@ struct ns_engine {
                         sustain(v);
                     else if (v.hand && v.start == cursor)
                         v.end = cursor + rate / 100;
-                    else
+                    else {
+                        cancel = !v.hand && v.coupled;
                         off(v, !v.hand);
+                    }
                 }
-            break;
+            if (cancel && std::none_of(voices.begin(), voices.end(),
+                                       [](const Voice &v) { return v.id && v.coupled; }))
+                strings.silence();
+        } break;
         case NS_PEDAL:
             pedal = !c.manual        ? 0.f
                     : c.velocity > 0 ? static_cast<float>(c.velocity)
@@ -327,7 +340,7 @@ uint64_t ns_collect(ns_engine *e) {
     return e->bytes + e->staging.bytes;
 }
 int ns_swap_bank(ns_engine *e, int profile) {
-    if (!e || (profile != NS_KEY_UP && (profile & ~(NS_TUNE | NS_DECAY | NS_DEEP))))
+    if (!e || (profile != NS_KEY_UP && (profile & ~(NS_TUNE | NS_DECAY | NS_DEEP | NS_STRINGS))))
         return 0;
     ns_collect(e);
     if (e->banks.size() >= 8 && (e->staging.bytes || !e->banks.back().bytes))
@@ -357,7 +370,7 @@ int ns_send(ns_engine *e, ns_command c) {
         return 0;
     if (c.op == NS_PEDAL && c.velocity > 1)
         return 0;
-    if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY | NS_DEEP)))
+    if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY | NS_DEEP | NS_STRINGS)))
         return 0;
     if (c.op == NS_NOTE) {
         if (c.zone < 0 || c.midi < 0 || c.midi > 127 || !c.id || !c.length)
@@ -405,64 +418,73 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
     std::fill_n(out, 2 * frames, 0.f);
     unsigned count = 0;
     auto oldest = e->bank ? e->bank->revision : 0;
-    for (auto &v : e->voices) {
-        if (!v.id)
-            continue;
-        // 尚未到起音时间的声部也持有它排入队列时的录音。
-        if (v.bank)
-            oldest = std::min(oldest, v.bank->revision);
-        if (v.start >= e->cursor + frames)
-            continue;
-        const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
-        if (v.start >= e->cursor) {
-            ++e->started;
-            if (v.zone >= local)
-                ++e->localStarts;
-        }
-        const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
-        for (unsigned i = first; i < frames; ++i) {
-            if (e->cursor + i >= v.end && !v.fade) {
-                const float amount = v.hand ? (v.sustained ? e->pedal : 0) : v.damper.depth;
-                v.damper.release(amount, e->rate, v.fade);
+    auto voices = [&](bool coupled) {
+        for (auto &v : e->voices) {
+            if (!v.id || v.coupled != coupled)
+                continue;
+            // 尚未到起音时间的声部也持有它排入队列时的录音。
+            if (v.bank)
+                oldest = std::min(oldest, v.bank->revision);
+            if (v.start >= e->cursor + frames)
+                continue;
+            const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
+            if (v.start >= e->cursor) {
+                ++e->started;
+                if (v.zone >= local)
+                    ++e->localStarts;
             }
-            if (v.fade) {
-                auto &up = v.release;
-                if (up.sample) {
-                    if (!up.phase)
-                        ++e->localStarts;
-                    mix(*up.sample, up.phase, up.level, out + 2 * i);
-                    up.phase += up.step;
-                    up.level -= up.stop;
-                    if (up.phase >= up.sample->frames || up.level <= 0)
-                        up.sample = nullptr;
+            const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
+            for (unsigned i = first; i < frames; ++i) {
+                if (e->cursor + i >= v.end && !v.fade) {
+                    const float amount = v.hand ? (v.sustained ? e->pedal : 0) : v.damper.depth;
+                    v.damper.release(amount, e->rate, v.fade);
                 }
-                v.gain -= v.fade + v.damper.loss * v.gain;
-                if (v.gain <= 0) {
-                    if (up.sample)
-                        continue;
+                if (v.fade) {
+                    auto &up = v.release;
+                    if (up.sample) {
+                        if (!up.phase)
+                            ++e->localStarts;
+                        mix(*up.sample, up.phase, up.level, out + 2 * i);
+                        up.phase += up.step;
+                        up.level -= up.stop;
+                        if (up.phase >= up.sample->frames || up.level <= 0)
+                            up.sample = nullptr;
+                    }
+                    v.gain -= v.fade + v.damper.loss * v.gain;
+                    if (v.gain <= 0) {
+                        if (up.sample)
+                            continue;
+                        v.id = 0;
+                        break;
+                    }
+                } else if (!v.damper.caught) {
+                    v.gain = std::min(1.f, v.gain + 500.f / e->rate);
+                }
+                if (v.phase >= z.frames) {
+                    if (!z.loop) {
+                        v.id = 0;
+                        break;
+                    }
+                    v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
+                }
+                mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
+                v.sustain.advance(v.phase, v.step, v.level);
+                if (v.level < 1e-7 && v.sustain.fade < 1) {
                     v.id = 0;
                     break;
                 }
-            } else if (!v.damper.caught) {
-                v.gain = std::min(1.f, v.gain + 500.f / e->rate);
             }
-            if (v.phase >= z.frames) {
-                if (!z.loop) {
-                    v.id = 0;
-                    break;
-                }
-                v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
-            }
-            mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i);
-            v.sustain.advance(v.phase, v.step, v.level);
-            if (v.level < 1e-7 && v.sustain.fade < 1) {
-                v.id = 0;
-                break;
-            }
+            if (v.id)
+                ++count;
         }
-        if (v.id)
-            ++count;
+    };
+    // 先混入参与共鸣的琴声。其他乐器、原声对照和伴奏随后加入。
+    if (e->strings.active() || std::any_of(e->voices.begin(), e->voices.end(),
+                                           [](const Voice &v) { return v.id && v.coupled; })) {
+        voices(true);
+        e->strings.apply(out, frames, e->pedal);
     }
+    voices(false);
     e->oldest.store(oldest, std::memory_order_release);
     uint64_t backing = 0;
     float peak = e->peak.load();

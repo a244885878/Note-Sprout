@@ -91,6 +91,7 @@ function checkBanks() {
   let total = 0,
     tuned = 0
   const losses = []
+  const levels = []
   for (const bank of ['FluidR3', 'Grand']) {
     const data = readFileSync(new URL('../../src/assets/' + bank + '.bin', import.meta.url))
     const offset = 6 + Number(data.subarray(0, 6))
@@ -122,11 +123,22 @@ function checkBanks() {
         const loss = 10 * Math.log10(energy(original) / energy(decay))
         assert.ok(loss > 5 && loss < 65)
         losses.push(loss)
+        const wet = render(zone, 32, 1)
+        const one = original.subarray(0, wet.length)
+        const residual = wet.map((value, i) => value - one[i])
+        const db = 10 * Math.log10(energy(residual) / energy(one))
+        assert.ok(Number.isFinite(db) && db < -12, '共鸣成分过强或无效')
+        levels.push(db)
       }
     }
   }
   assert.equal(total, 53)
   assert.equal(tuned, 51)
+  console.log(
+    'PASS: resonance / dry (0–1s) dB',
+    Math.min(...levels).toFixed(1),
+    Math.max(...levels).toFixed(1),
+  )
   console.log(
     'PASS: piano zones',
     total,
@@ -137,5 +149,50 @@ function checkBanks() {
     Math.max(...losses).toFixed(1),
   )
 }
+function longRun() {
+  const pcm = Int16Array.from({ length: 4800 }, (_, i) =>
+    Math.round(20000 * Math.sin((2 * Math.PI * 440 * i) / 24000)),
+  )
+  assert.equal(audio.init(1), 1)
+  try {
+    const zone = audio.zone(new Uint8Array(pcm.buffer), pcm.length, 1, 2400, 440)
+    assert.equal(audio.piano(zone, new Float64Array()), 1)
+    assert.equal(audio.send(8, 0, 32, 0, 0, 0, 0, 0, 0), 1)
+    assert.equal(audio.send(3, 0, 0, 0, 1, 0, 0, 0, 1), 1)
+    let id = 0
+    let stable
+    const start = performance.now()
+    for (let second = 0; second < 360; second++) {
+      for (let i = 0; i < 8; i++)
+        assert.equal(audio.send(0, ++id, zone, 69, 0, second + i / 8, 0.08, 0, 105), 1)
+      const out = audio.render(rate)
+      const power = energy(out)
+      assert.ok(Number.isFinite(power) && power > 0)
+      if (second === 4) stable = power
+      if (stable) assert.ok(Math.abs(power / stable - 1) < 1e-5)
+    }
+    assert.equal(audio.status().started, id)
+    assert.equal(audio.status().dropped, 0)
+    assert.equal(audio.status().frames, 360 * rate)
+    assert.ok(audio.status().peak < 0.95)
+    // 最后一击从 359.875 秒开始，80 毫秒键长再加 110 毫秒收尾。
+    // 共鸣上限从最后一帧干声算起，到 362.065 秒时结束。
+    audio.render(rate)
+    audio.render(rate)
+    assert.ok(
+      audio
+        .render(4800)
+        .subarray(2 * 3360)
+        .every((x) => x === 0),
+    )
+    console.log(
+      'PASS: resonance 360s, 2880 strikes, silence, offline ms',
+      Math.round(performance.now() - start),
+    )
+  } finally {
+    audio.close()
+  }
+}
 checkTuning()
 checkBanks()
+longRun()
