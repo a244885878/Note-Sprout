@@ -1,7 +1,8 @@
 import type { Piano } from '../../host/piano'
 import type { BankMode } from '../../host/samples'
 
-export type Playing = Piano | BankMode | 'dynamics'
+import type { Performance } from '../performance'
+export type Playing = Piano | BankMode | Performance
 export type Subject = Playing | 'recorded'
 export const experiments = {
   original: '网页与原生',
@@ -17,6 +18,7 @@ export const experiments = {
   pedal75: '深踏板',
   resonance: '琴弦共鸣',
   dynamics: '乐句力度',
+  articulation: '连奏与换气',
 } satisfies Record<Subject, string>
 
 export const depths = [
@@ -25,6 +27,13 @@ export const depths = [
   { value: 'pedal75', label: '深踏 75%' },
 ] as const
 
+export const performanceHelp = {
+  dynamics: '只变力度，保持采样、起止和伴奏不变。',
+  articulation: '只变松键时机，保持力度、落键和伴奏不变。',
+} satisfies Record<Performance, string>
+export function isPerformance(name: Subject): name is Performance {
+  return Object.hasOwn(performanceHelp, name)
+}
 export function isPedal(value: Subject) {
   return depths.some((option) => option.value === value)
 }
@@ -65,6 +74,8 @@ export const descriptions = {
 export function versionsFor(name: Subject) {
   if (isPedal(name)) return ['原有收音', experiments[name]]
   switch (name) {
+    case 'articulation':
+      return ['原谱松键', '连奏与换气']
     case 'dynamics':
       return ['原谱力度', '乐句力度']
     case 'original':

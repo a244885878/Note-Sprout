@@ -4,7 +4,8 @@ import type { Studio } from '../host/bridge'
 import type { PreviewNote } from '../host/previewRequest'
 import { ClipError } from './compare/levels'
 
-export type Shape = { line: Int32Array; plan: Int32Array }
+export type Performance = 'dynamics' | 'articulation'
+export type Shape = { line: Int32Array; plan: Int32Array; mode: Performance }
 export function encoded(track: DemoTrack) {
   const line = new Int32Array(track.length * 4)
   track.forEach((note, i) => {
@@ -16,14 +17,18 @@ export function encoded(track: DemoTrack) {
   return line
 }
 
-export async function phrasePlan({ solo }: Song, run: Studio['phrasing']): Promise<Shape> {
+export async function phrasePlan(
+  { solo }: Song,
+  run: Studio['phrasing'],
+  mode: Performance = 'dynamics',
+): Promise<Shape> {
   if (!solo.demo?.length || solo.instrumental || solo.picking)
     throw new ClipError('请选择有逐音示范的单声部旋律谱。')
   const line = encoded(solo.demo)
   const plan = await run(Math.round(solo.eighth * 2e6), line)
   if (!(plan instanceof Int32Array) || plan.length !== line.length)
     throw new ClipError('无法计算乐句，请检查曲谱或重试。')
-  return { line, plan }
+  return { line, plan, mode }
 }
 
 // 先按写入谱面的力度选样本，再改触键增益，避免把采样档位切换混入力度实验。
@@ -32,15 +37,35 @@ export function shapedVelocity(velocity: number, centiDb: number) {
   return Math.min(127, velocity * 10 ** (centiDb / 2600))
 }
 
+export function phrasedTouch(shape: Shape | undefined, index: number) {
+  const gain = shape?.mode === 'dynamics' ? shape.plan[index * 4 + 2]! : 0
+  const lift = shape?.mode === 'articulation' ? shape.plan[index * 4 + 3]! / 1000 : 0
+  return { gain, lift }
+}
 export function interpret(shape: Shape, events: PreviewNote[], indexes: number[]) {
   if (events.length !== indexes.length) throw new ClipError('请重新选择演奏片段。')
-  return events.map((note, i) => {
+  return events.flatMap((note, i) => {
     const j = indexes[i]! * 4
     if (note.midi !== shape.line[j + 2]) throw new ClipError('乐句与曲谱不一致。')
-    return { ...note, velocity: shapedVelocity(note.velocity, shape.plan[j + 2]!) }
+    const { gain, lift } = phrasedTouch(shape, indexes[i]!)
+    const duration = note.duration + lift
+    if (duration < 0.001) return []
+    return [{ ...note, duration, velocity: shapedVelocity(note.velocity, gain) }]
   })
 }
 export function phraseSummary(shape: Shape, indexes: number[]) {
+  if (shape.mode === 'articulation') {
+    const deltas = indexes.map((i) => shape.plan[i * 4 + 3]!)
+    return (
+      '本段涉及 ' +
+      indexes.length +
+      ' 个音，提前松键 ' +
+      deltas.filter((v) => v < 0).length +
+      ' 处，延后松键 ' +
+      deltas.filter((v) => v > 0).length +
+      ' 处。'
+    )
+  }
   let accents = 0,
     lights = 0,
     changes = 0

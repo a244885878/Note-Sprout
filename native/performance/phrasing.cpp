@@ -115,6 +115,36 @@ void shape(const Line &line, int from, int stop, int id, int32_t *out) {
         out[4 * i + 2] = static_cast<int32_t>(std::lround(std::clamp(change, -145., 135.)));
     }
 }
+// 只调整松键。原谱的起音作为固定锚点，后一个音的时间不随前一个音移动。
+int articulation(const Line &line, int i, bool boundary) {
+    const int gap = line.gap(i), held = line.length(i), until = line.start(i + 1) - line.start(i);
+    const int interval = std::abs(line.midi(i + 1) - line.midi(i));
+    const int earlier = std::min({32, held - 30, held / 5});
+    if (boundary) {
+        // 已有明显气口时保留原长，连续长句的句尾才略提早离键。
+        return -std::min(earlier, std::max(0, static_cast<int>(std::min(32., 0.06 * line.beat)) - gap));
+    }
+    if (gap >= std::min(90., .20 * line.beat))
+        return 0;
+    if (interval == 0) {
+        // 同键重击需要先抬指。原谱留白较大时不填平。
+        const int lift = std::clamp(until / 10, 9, 28);
+        return -std::min(earlier, std::max(0, lift - gap));
+    }
+    if (interval > 7 || interval == 6)
+        return 0;
+    // 快慢之间按占拍比例过渡，避免相差一毫秒就跳到另一种衔接。
+    const double quick = std::clamp((.68 - until / line.beat) / .32, 0., 1.);
+    const auto blend = [&](double slow, double fast) {
+        return static_cast<int>(std::lround(slow + (fast - slow) * quick));
+    };
+    const int target = interval == 1   ? blend(16, 10)
+                       : interval == 2 ? blend(3, 5)
+                                       : -std::min({blend(18, 6), held / 10, line.length(i + 1) / 5});
+    // 不让短促装饰音被前音吞没，也不把谱面较大的空隙全部铺满。
+    const int later = std::min(72, held / 3);
+    return std::clamp(gap - target, -earlier, later);
+}
 } // namespace
 int ns_phrasing(int abi, int beat_us, const int32_t *notes, int count, int32_t *result) {
     if (abi != NS_PHRASE_ABI || !notes || !result || notes == result || beat_us < 150000 ||
@@ -135,5 +165,7 @@ int ns_phrasing(int abi, int beat_us, const int32_t *notes, int count, int32_t *
         shape(line, from, stop, id++, result);
         from = stop;
     }
+    for (int i = 0; i + 1 < count; i++)
+        result[4 * i + 3] = articulation(line, i, result[4 * i] != result[4 * i + 4]);
     return 1;
 }

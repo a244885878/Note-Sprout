@@ -9,6 +9,8 @@ import { prepareClip, type Clip } from './render'
 import { scoreRange, stamp } from './plan'
 import {
   experiments,
+  isPerformance,
+  performanceHelp,
   withSamples,
   descriptions,
   keyLabel,
@@ -80,13 +82,13 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
     setBusy(true)
     setFailed(false)
     try {
-      if (name === 'dynamics' && !clip?.shape) throw new Error()
+      if (isPerformance(name) && !clip?.shape) throw new Error()
       const ok = withSamples(name)
         ? bank && (await install(api, bank, task.signal, name))
-        : await api.setPiano(name === 'dynamics' ? 'original' : name)
+        : await api.setPiano(isPerformance(name) ? 'original' : name)
       if (!ok) throw new Error()
       installed.current = withSamples(name) ? bank : undefined
-      activateShape(name === 'dynamics' ? clip?.shape : undefined)
+      activateShape(isPerformance(name) ? clip?.shape : undefined)
       session = name
       setCurrentPiano(name)
     } catch {
@@ -163,15 +165,15 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
                 const selected =
                   value === 'keyUp' ? releases : withSamples(value) ? notes : undefined
                 const held =
-                  value === 'original' || value === 'dynamics' || keepScore
+                  value === 'original' || isPerformance(value) || keepScore
                     ? null
                     : defaultKey(selected, value === 'rotate', value === 'keyUp')
                 update(song, start, value, held)
               }}
             />
           </label>
-          {piano === 'dynamics' ? (
-            <p>只变力度，保持采样、起止和伴奏不变。</p>
+          {isPerformance(piano) ? (
+            <p>{performanceHelp[piano]}</p>
           ) : piano === 'original' ? (
             <p>两版等响度，顺序随机。</p>
           ) : (
@@ -379,10 +381,9 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
               current: currentPiano,
               busy,
               change,
-              changed:
-                piano === 'dynamics'
-                  ? !song.solo.demo || !selectedShape(song.solo.demo)
-                  : installed.current !== bank,
+              changed: isPerformance(piano)
+                ? !song.solo.demo || !selectedShape(song.solo.demo)
+                : installed.current !== bank,
             }}
           />
         )}
@@ -404,7 +405,7 @@ export default function Dialog({ current, close }: { current: Song; close: () =>
             type="info"
             title={'演奏室正在试用「' + experiments[currentPiano] + '」，重启后恢复原声。'}
             description={
-              currentPiano === 'dynamics'
+              isPerformance(currentPiano)
                 ? '仅用于所选旋律谱的原调钢琴示范。手弹和其他曲谱保持原样。'
                 : isPedal(currentPiano)
                   ? '手弹时按住空格使用所选深度，Shift + 空格全踏。'

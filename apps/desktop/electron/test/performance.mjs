@@ -30,12 +30,23 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
     await page.keyboard.press('Escape')
     await page.locator('.music-dialog.collection').waitFor({ state: 'detached' })
   }
-  await click('我的曲库')
-  await click('添加曲子')
-  await page.locator('input[type=file]').first().setInputFiles([file, backing()])
-  await page.getByRole('textbox', { name: '曲名', exact: true }).fill('乐句验收')
-  await click('添加并选用')
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  async function add(input, title) {
+    await click('我的曲库')
+    await click('添加曲子')
+    await page.locator('input[type=file]').first().setInputFiles([input, backing()])
+    await page.getByRole('textbox', { name: '曲名', exact: true }).fill(title)
+    await click('添加并选用')
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  }
+  async function select(title) {
+    await click('我的曲库')
+    await click('选择曲目 ' + title)
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  }
+  const other = JSON.parse(file.buffer)
+  other.phrasing.at(-1)[3] -= 6
+  await add({ ...file, buffer: Buffer.from(JSON.stringify(other)) }, '另一个版本')
+  await add(file, '乐句验收')
   const score = await library(page)
   await app.evaluate(({ ipcMain }) => {
     globalThis.phraseEvents = []
@@ -72,6 +83,11 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
     if (field === 'velocity')
       assert.ok(Math.abs(26 * Math.log10(n.velocity / initial[i].velocity)) <= 1.451)
   }
+  await select('另一个版本')
+  const untouched = await run()
+  assert.deepEqual(untouched.slice(0, 3), initial.slice(0, 3))
+  assert.notEqual(untouched.at(-1).touch, initial.at(-1).touch)
+  await select('乐句验收')
   await click('我的曲库')
   await click('钢琴对照')
   await click('恢复原声')

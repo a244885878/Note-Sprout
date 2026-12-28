@@ -8,7 +8,7 @@ import {
 } from '@ant-design/icons'
 import { studio } from '../audio'
 import type { Clip } from './render'
-import { versionsFor, experiments, withSamples, type Playing } from './subjects'
+import { isPerformance, versionsFor, experiments, withSamples, type Playing } from './subjects'
 import { rate } from './levels'
 import { usePair } from './usePair'
 import { Ratings } from './Journal'
@@ -184,7 +184,7 @@ export function Listening({
               {live !== 'original' &&
                 studio()?.native &&
                 (trial.current !== live ||
-                  ((withSamples(live) || live === 'dynamics') && trial.changed)) && (
+                  ((withSamples(live) || isPerformance(live)) && trial.changed)) && (
                   <Button type="primary" loading={trial.busy} onClick={() => trial.change(live)}>
                     在演奏室试用{experiments[live]}
                   </Button>

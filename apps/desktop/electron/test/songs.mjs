@@ -152,6 +152,32 @@ async function verify(paths) {
           ...measure(openAudio, alternative, bytes.subarray(44), 'original'),
           版本: 'dynamics',
         })
+        const connected = interpret({ ...shaped, mode: 'articulation' }, events, indexes)
+        assert.equal(connected.length, events.length)
+        let lifted = 0,
+          joined = 0
+        for (const [j, event] of connected.entries()) {
+          const ref = events[j],
+            next = events[j + 1]
+          assert.deepEqual({ ...event, duration: ref.duration }, ref, '连奏对照改变了其他字段')
+          assert.ok(
+            event.duration >= 0.02999 &&
+              event.duration - ref.duration <= 0.072001 &&
+              event.duration - ref.duration >= -0.032001,
+          )
+          if (event.duration < ref.duration) lifted++
+          if (event.duration > ref.duration) joined++
+          if (next) {
+            const gap = next.at - event.at - event.duration
+            assert.ok(gap >= -0.018001 && (event.midi !== next.midi || gap >= -0.000001))
+            if (next.at - ref.at - ref.duration > 0.09) assert.ok(event.duration <= ref.duration)
+          }
+        }
+        console.log('乐句提前松键与延后松键', lifted, joined)
+        results.push({
+          ...measure(openAudio, connected, bytes.subarray(44), 'original'),
+          版本: 'articulation',
+        })
       }
       console.table(results)
     }

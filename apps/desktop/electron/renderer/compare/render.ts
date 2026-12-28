@@ -7,7 +7,7 @@ import { plan, heldKey, velocityKeys, releaseKeys, pedalKeys, resonanceKeys } fr
 import type { Piano } from '../../host/piano'
 import { phrasePlan, interpret, phraseSummary } from '../performance'
 import { studio } from '../audio'
-import { isPedal, withSamples, type Subject } from './subjects'
+import { isPerformance, isPedal, withSamples, type Subject } from './subjects'
 import { layered, type Bank } from '../samples/bank'
 import { accompaniment, ClipError, match, rate } from './levels'
 
@@ -76,7 +76,7 @@ export async function prepareClip(
 ) {
   const api = studio()
   if (!api) throw new ClipError('请在桌面客户端中试听。')
-  const testKey = piano !== 'original' && piano !== 'dynamics' && key !== undefined
+  const testKey = piano !== 'original' && !isPerformance(piano) && key !== undefined
   const keyUp = piano === 'keyUp'
   let interval: ReturnType<typeof plan>
   if (!testKey) interval = plan(song, start)
@@ -91,7 +91,7 @@ export async function prepareClip(
   const cancel = () => api.cancelPreview()
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const shape = piano === 'dynamics' ? await phrasePlan(song, api.phrasing) : undefined
+    const shape = isPerformance(piano) ? await phrasePlan(song, api.phrasing, piano) : undefined
     const local =
       bank && withSamples(piano)
         ? layered(bank, events, touches, false, piano === 'rotate', keyUp)
@@ -122,7 +122,7 @@ export async function prepareClip(
               : undefined,
           )
     const candidate = await native(
-      withSamples(piano) || piano === 'dynamics' ? 'original' : piano,
+      withSamples(piano) || isPerformance(piano) ? 'original' : piano,
       local,
       shape ? interpret(shape, events, interval.indexes) : events,
     )
@@ -130,7 +130,7 @@ export async function prepareClip(
     if (piano !== 'original' && !candidate.some((n, i) => Math.abs(n - reference[i]!) > 1e-7))
       throw new ClipError(
         shape
-          ? '这段没有适合调整的乐句，请选择连续三个音以上的片段。'
+          ? '这段没有适合调整的乐句，请换一个起点。'
           : keyUp
             ? '这段没有可对照的松键声，请选「松键试音」或换个起点。'
             : piano === 'rotate'

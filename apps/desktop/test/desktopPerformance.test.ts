@@ -25,6 +25,7 @@ const song = {
   solo: { ...sprout.solo, eighth: 0.25, demo: track, instrumental: false, picking: undefined },
 }
 const shape = {
+  mode: 'dynamics' as const,
   line: encoded(track),
   plan: Int32Array.of(0, 0, 14, 0, 0, 2, -82, 0, 0, 1, 110, 0, 0, 0, -42, 0),
 }
@@ -94,4 +95,40 @@ it('乐句试用只作用于钢琴示范，保留手弹、其他乐器和实际�
   expect(actual[0]!.duration).toBeCloseTo((0.63 - 0.1) / 1.25)
   activateShape()
   expect(run()).toEqual(before)
+})
+
+const articulated = {
+  ...shape,
+  mode: 'articulation' as const,
+  plan: Int32Array.of(0, 0, 14, 22, 0, 2, -82, -16, 0, 1, 110, 0, 0, 0, -42, 0),
+}
+it('连奏对照只改松键，提前松完后不重触，延后松键随速度换算', () => {
+  const { events, indexes } = plan(song, 0, 2)
+  const revised = interpret(articulated, events, indexes)
+  expect(revised.map(({ duration }) => duration)).toEqual([
+    0.502,
+    expect.closeTo(0.144, 6),
+    0.63,
+    0.3,
+  ])
+  expect(revised.map((n, i) => ({ ...n, duration: events[i]!.duration }))).toEqual(events)
+  expect(phraseSummary(articulated, indexes)).toMatch(/提前松键 1 处，延后松键 1 处/)
+  const queue: Command[] = []
+  const audio = createNative(
+    { time: () => 0, send: (e: Command) => queue.push(e) } as unknown as Studio,
+    'piano',
+  )
+  activateShape(articulated)
+  audio.playDemo(track, 1, 0, 0.15, 1)()
+  expect(queue).toHaveLength(0)
+  const play = audio.playDemo(track, 0, 0, 0.1, 2)
+  expect(queue[0]).toMatchObject({
+    type: 'strike',
+    note: { duration: expect.closeTo(0.201, 6), offset: 0.1 },
+  })
+  play.retime!(1, 0.25, 0.5)
+  expect(queue[1]).toMatchObject({ type: 'retime', end: 1.504 })
+  const next = audio.playDemo(track, 1, 0, 0, 1)
+  next.retime!(2, 0.155, 1)
+  expect(queue[3]).toMatchObject({ type: 'retime', end: 2 })
 })

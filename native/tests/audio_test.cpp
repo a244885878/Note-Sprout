@@ -276,6 +276,28 @@ static void resonance() {
     std::puts("PASS: coupled strings, pedal, isolation, silence, block sizes and rates");
 }
 
+static void articulationCheck() {
+    const int32_t tune[] = {0,  230, 60,   72,   230, 360, 60,   72,   368, 598,  62,
+                            70, 609, 950,  65,   65,  950, 1410, 66,   60,  1610, 1960,
+                            70, 73,  2300, 2330, 69,  70,  2330, 2700, 69,  62};
+    int32_t p[32]{};
+    CHECK(ns_phrasing(NS_PHRASE_ABI, 500000, tune, 8, p));
+    CHECK(p[3] == -23 && p[7] == 3 && p[11] == 22 && p[15] == -16);
+    CHECK(p[19] == 0 && p[23] == 0 && p[27] == 0 && p[31] == 0);
+    for (int i = 0; i < 8; i++) {
+        CHECK(tune[i * 4 + 1] - tune[i * 4] + p[i * 4 + 3] >= 30);
+        if (i < 7)
+            CHECK(tune[i * 4 + 1] + p[i * 4 + 3] <= tune[i * 4 + 4] + 18);
+    }
+    int last = 0;
+    for (int until = 140; until <= 380; until++) {
+        const int32_t pair[] = {0, until, 60, 80, until, until + 100, 64, 76};
+        CHECK(ns_phrasing(1, 500000, pair, 2, p));
+        CHECK(until == 140 || std::abs(p[3] - last) <= 1);
+        last = p[3];
+    }
+    std::puts("PASS: repeat, quick steps, legato, semitone, breath and minimum length");
+}
 static void phrasing() {
     std::vector<int32_t> row{0,  250, 60,   70,   250, 430, 62,   64,   500, 1180,
                              64, 82,  1200, 1450, 62,  70,  1900, 2300, 61,  70};
@@ -323,6 +345,7 @@ static void phrasing() {
 
 int main() {
     phrasing();
+    articulationCheck();
     boundaries();
     pitch_review();
     resonance();

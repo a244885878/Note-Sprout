@@ -3,7 +3,7 @@ import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
 import { recordedBand } from '../../src/band/recorded'
-import { selectedShape, shapedVelocity } from './performance'
+import { phrasedTouch, selectedShape, shapedVelocity } from './performance'
 import { timbres } from '../../src/piano/timbres'
 
 type WebEngine = ReturnType<typeof createSynth>
@@ -153,40 +153,50 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     preset?: string,
     grand = false,
     written?: number,
-    centiDb = 0,
+    dynamics?: { gain: number; lift: number; speed: number },
   ): Release {
     let id = 0
+    let lift = 0
     const submit = () => {
+      lift = tone === 'piano' && dynamics ? dynamics.lift : 0
+      const length = duration + (dynamics ? lift / dynamics.speed : 0)
+      // 暂停后落在提前松键的空白内，不重新触发一次过短的琴声。
+      if (length < 0.001 && lift < 0) {
+        id = 0
+        return
+      }
       const note: Strike = {
         id: ++seq,
         ...selectSample(tone, midi, velocity, curve, preset, grand),
         touch: tone === 'piano' && !preset ? Math.max(0, Math.min(127, velocity)) : undefined,
         midi,
         at,
-        duration: Math.max(0.001, duration),
+        duration: Math.max(0.001, length),
         offset,
         manual,
       }
-      if (centiDb && tone === 'piano') note.velocity = shapedVelocity(note.velocity, centiDb)
+      if (dynamics?.gain && tone === 'piano')
+        note.velocity = shapedVelocity(note.velocity, dynamics.gain)
       id = note.id
       api.send({ type: 'strike', note })
     }
     submit()
+    if (!id) return () => {}
     const key = id
     const release: Release = () => {
       scheduled.delete(key)
-      api.send({ type: 'release', id })
+      if (id) api.send({ type: 'release', id })
     }
     if (written !== undefined)
       release.retime = (now, from, rate) =>
-        api.send({ type: 'retime', id, end: now + (written - from) / rate })
+        id && api.send({ type: 'retime', id, end: now + Math.max(0, written + lift - from) / rate })
     if (!manual && !preset) {
       prune()
       if (at > time())
         scheduled.set(key, {
           start: at,
           replace() {
-            api.send({ type: 'release', id })
+            if (id) api.send({ type: 'release', id })
             submit()
           },
         })
@@ -254,7 +264,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         undefined,
         false,
         n.seconds,
-        shape?.plan[index * 4 + 2],
+        shape ? { ...phrasedTouch(shape, index), speed } : undefined,
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

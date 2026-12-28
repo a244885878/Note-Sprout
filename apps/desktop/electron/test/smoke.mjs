@@ -381,6 +381,8 @@ async function web() {
 }
 if (process.argv.includes('--web')) await web()
 else if (process.argv[2] === '--review') await desktop(analysis)
+else if (process.argv[2] === '--articulation')
+  await desktop((page, app) => performanceTrial(page, app, '连奏与换气'))
 else if (process.argv[2] === '--dynamics') await desktop(performanceTrial)
 else if (process.argv[2] === '--stems') await desktop((page) => stems(page, process.argv.slice(3)))
 else if (process.argv[2] === '--trace')
