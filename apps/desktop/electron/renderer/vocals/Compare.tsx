@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Checkbox, Flex, Popconfirm, Segmented, Select } from 'antd'
+import { Alert, Button, Checkbox, Flex, Popconfirm, Segmented, Select } from 'antd'
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { keyName } from '../samples/bank'
 import { type Session } from './input'
@@ -11,6 +11,7 @@ import { GroupPanel } from './GroupPanel'
 import { Listen } from './Listen'
 import { Wave } from './Wave'
 import { Save } from './Save'
+import { append, modes, type Draft } from './draft'
 
 type Props = {
   session: Session
@@ -19,9 +20,11 @@ type Props = {
   setBusy: (value: boolean) => void
   back: () => void
   finish: () => void
+  stage: (draft: Draft) => void
+  dirty: (picked: boolean) => void
 }
 
-export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
+export function Compare({ session, open, busy, setBusy, back, finish, stage, dirty }: Props) {
   const { items, notes } = session
   const layered = session.mode === 'layers'
   const grouped = session.mode === 'syllables'
@@ -87,7 +90,18 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   const [ids, setIds] = useState(new Set<number>())
   const [filter, setFilter] = useState(pitched && items.some(changeable) ? '建议换键' : '全部')
   const [at, setAt] = useState<number | undefined>()
-  const [save, setSave] = useState(false)
+  const [save, setSave] = useState<Draft>()
+  const [error, setError] = useState('')
+  function proceed(toDraft: boolean) {
+    try {
+      const draft = append(session, picked)
+      setError('')
+      if (toDraft) stage(draft)
+      else setSave(draft)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '未能准备修订，请重试。')
+    }
+  }
   const picked = items.filter((e) => ids.has(e.index))
   const list = items.filter((item) => {
     if (filter === '全部') return true
@@ -107,11 +121,10 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
   if (save)
     return (
       <Save
-        session={session}
-        selected={picked}
+        draft={save}
         busy={busy}
         setBusy={setBusy}
-        cancel={() => setSave(false)}
+        cancel={() => setSave(undefined)}
         finish={finish}
       />
     )
@@ -135,7 +148,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
               if (!picked.length) back()
             }}
           >
-            重新选曲
+            {session.history.length ? '返回草稿' : '重新选曲'}
           </Button>
         </Popconfirm>
       </Flex>
@@ -200,6 +213,7 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
       ) : (
         <p>此筛选下没有可复核的位置，请切回「全部」查看。</p>
       )}
+      {error && <Alert type="error" title={error} showIcon />}
       <Flex className="vocal-actions" gap={10} align="center" justify="space-between" wrap>
         {edge && changeable(edge) ? (
           <Checkbox
@@ -209,6 +223,8 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
               if (event.target.checked) next.add(edge.index)
               else next.delete(edge.index)
               setIds(next)
+              dirty(next.size > 0)
+              setError('')
             }}
           >
             采用此处调整
@@ -218,7 +234,12 @@ export function Compare({ session, open, busy, setBusy, back, finish }: Props) {
         )}
         <Flex align="center" gap={12}>
           <span>已选 {picked.length} 处</span>
-          <Button type="primary" disabled={!picked.length} onClick={() => setSave(true)}>
+          {session.history.length + 1 < modes.length && (
+            <Button disabled={!picked.length} onClick={() => proceed(true)}>
+              加入草稿
+            </Button>
+          )}
+          <Button type="primary" disabled={!picked.length} onClick={() => proceed(false)}>
             另存修订
           </Button>
         </Flex>

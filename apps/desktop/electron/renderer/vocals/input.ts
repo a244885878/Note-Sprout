@@ -7,6 +7,7 @@ import { boundaries, type Item, type Source } from './changes'
 import { pitches } from './pitch'
 import { layers } from './layers'
 import { runSyllables } from './runSyllables'
+import type { Draft, Mode } from './draft'
 
 export const vocalRate = 22050
 export function canRecover(source: Source) {
@@ -70,13 +71,13 @@ async function readVoice(input: File, signal: AbortSignal) {
   throw invalid
 }
 
-export type Session = Awaited<ReturnType<typeof prepare>>
+export type Session = Draft & { mode: Mode; items: Item[] }
 export async function prepare(
   source: Source,
   file: File | undefined,
   signal: AbortSignal,
-  mode: Item['kind'],
-) {
+  mode: Mode,
+): Promise<Session> {
   const notes = readPhrasing(source.data.sheet.phrasing, 360)
   if (!notes?.length) throw new Error('请选一份有逐音时间的谱。')
   const backing = source.data.backing ? await originalFile('backing:' + source.id) : undefined
@@ -98,6 +99,12 @@ export async function prepare(
     notes.at(-1)![1] > Math.ceil((voice.length * 1000) / vocalRate)
   )
     throw new Error('人声与曲谱或伴奏时长不符，请使用同一版本并保留开头的空白。')
+  return analyze({ source, backing, samples, voice, notes, history: [] }, mode, signal)
+}
+
+export async function analyze(draft: Draft, mode: Mode, signal: AbortSignal): Promise<Session> {
+  signal.throwIfAborted()
+  const { source, notes, voice } = draft
   let items: Item[]
   if (mode === 'syllables') items = await runSyllables(source.data.sheet, notes, voice, signal)
   else {
@@ -109,5 +116,5 @@ export async function prepare(
           ? layers(notes, result)
           : boundaries(notes, result)
   }
-  return { source, backing, samples, voice, notes, mode, items }
+  return { ...draft, mode, items }
 }

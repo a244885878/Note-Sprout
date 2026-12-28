@@ -50,8 +50,8 @@ export function GroupPanel({ session, item }: { session: Session; item: Group })
           </g>
         ))}
         <path
-          d={'M' + x(item.trigger) + ' 1V86'}
-          stroke="#f2dec4"
+          d={'M' + x(item.trigger) + ' 1V8m0 31v10m0 31v7'}
+          stroke="#ab4e20"
           strokeWidth="2"
           strokeDasharray="3 2"
         />

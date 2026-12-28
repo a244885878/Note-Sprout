@@ -26,6 +26,7 @@
   flex: 1;
   min-width: 0;
 }
+.vocal-draft,
 .vocal-input,
 .vocal-wave {
   background: #e8efe3;

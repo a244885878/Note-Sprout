@@ -3,21 +3,20 @@ import { Alert, Button, Checkbox, Flex, Input } from 'antd'
 import { useCollection } from '../../../src/collection/context'
 import { copyTitle } from '../../../src/importer/definition'
 import { fileKey } from '../../../src/importer/fileKey'
-import { applyEdits, revisedScore, type Item } from './changes'
-import { pitchGrid } from './pitch'
-import type { Session } from './input'
+import { matchedGrid, summary, type Draft } from './draft'
 
 type Props = {
-  session: Session
-  selected: Item[]
+  draft: Draft
   busy: boolean
   setBusy: (busy: boolean) => void
   cancel: () => void
   finish: () => void
 }
-export function Save({ session, selected, busy, setBusy, cancel, finish }: Props) {
+export function Save({ draft, busy, setBusy, cancel, finish }: Props) {
   const { entries, add, ready } = useCollection()
-  const { source, backing, notes } = session
+  const { backing, history } = draft
+  const { source, notes } = history[0]!
+  const selected = history.reduce((n, step) => n + step.count, 0)
   const [title, setTitle] = useState(() =>
     copyTitle(
       source.song.title,
@@ -25,14 +24,9 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     ),
   )
   const [keep, setKeep] = useState(!!backing)
-  const pitched = session.mode === 'pitch' || session.mode === 'layers'
-  const count = selected.reduce(
-    (n, item) => (item.kind === 'syllables' ? n + item.notes.length - item.span : n),
-    notes.length,
-  )
-  const [matching] = useState(() =>
-    pitched ? pitchGrid(source.data.sheet, notes, applyEdits(notes, selected)).count : 0,
-  )
+  const pitched = history.some((step) => step.mode === 'pitch' || step.mode === 'layers')
+  const [grid] = useState(() => matchedGrid(draft))
+  const matching = grid.count
   const [sync, setSync] = useState(!!matching && !source.data.sheet.title)
   const [error, setError] = useState('')
   async function save() {
@@ -42,14 +36,24 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
     try {
       if (!entries.some((e) => e.id === source.id && e.revision === source.revision))
         throw new Error('曲库中的原谱已变动，请返回并重新选择。')
-      const data = revisedScore(source.data, notes, selected, title.trim(), keep, sync)
+      const result = draft.source.data
+      const data = {
+        ...result,
+        title: title.trim(),
+        backing: keep,
+        sheet: {
+          ...result.sheet,
+          title: title.trim(),
+          sections: sync ? grid.sections : result.sheet.sections,
+        },
+      }
       const key = await fileKey(
         new Blob([
           JSON.stringify([
             'vocal-review',
             source.id,
             source.revision,
-            data.sheet.phrasing,
+            draft.notes,
             keep,
             ...(sync ? ['sync'] : []),
           ]),
@@ -70,19 +74,16 @@ export function Save({ session, selected, busy, setBusy, cancel, finish }: Props
   }
   return (
     <Flex vertical gap={14} className="vocal-save">
-      <strong>另存修订 · {selected.length} 处</strong>
-      <p>
-        {session.mode === 'syllables'
-          ? '示范音将从 ' +
-            notes.length +
-            ' 个变为 ' +
-            count +
-            ' 个，按组保留新的时间、力度和表情。练习谱、和弦与歌词不变。'
-          : pitched
-            ? '只调整选中的示范音高，保留原有时间、力度、和弦和歌词。'
-            : '只调整示范的逐音时间。保留原有谱面、和弦和歌词。'}
-        不复制原唱或人声文件。
-      </p>
+      <strong>另存修订 · {selected} 处</strong>
+      <div className="vocal-draft">
+        <strong>{summary(draft)}</strong>
+        <p>
+          {notes.length === draft.notes.length
+            ? '保留 ' + notes.length + ' 个示范音。'
+            : '示范音从 ' + notes.length + ' 个变为 ' + draft.notes.length + ' 个。'}
+          保留和弦和歌词，不复制原唱或人声文件。
+        </p>
+      </div>
       <label>
         副本曲名
         <Input

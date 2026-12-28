@@ -28,7 +28,10 @@ export function Listen({
   const [revision, retry] = useState(0)
   const player = useRef<ReturnType<typeof createAudition> | undefined>(undefined)
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPlaying(false)
+      return
+    }
     const request = new AbortController()
     const timer = setTimeout(() => {
       void preview(session, edge, request.signal, compareAt)
