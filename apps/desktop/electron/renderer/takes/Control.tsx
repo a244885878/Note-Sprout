@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button, Tooltip, message } from 'antd'
 import type { Piano } from '../DesktopTools'
+import { openMicrophone, type Microphone } from '../media/microphone'
 import { beginMedia, endMedia } from '../media/tap'
 import { studio } from '../audio'
 import type { Snapshot, Source } from '../../host/takes/model'
@@ -59,12 +60,33 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
   const [open, show] = useState(false)
   const [start, setStart] = useState<number>()
   const [busy, setBusy] = useState(false)
+  const mic = useRef<Microphone | undefined>(undefined)
+  const request = useRef<AbortController | undefined>(undefined)
+  const [vocals, setVocals] = useState(false)
   const [notice, holder] = message.useMessage()
   const active = start !== undefined
+  function release() {
+    request.current?.abort()
+    request.current = undefined
+    const live = mic.current
+    mic.current = undefined
+    live?.stop()
+    return endMedia().finally(() => live?.close())
+  }
+  useEffect(() => {
+    const off = audio?.onInterrupt(() => {
+      void release()
+    })
+    return () => {
+      off?.()
+      void release()
+    }
+  }, [audio])
   useEffect(
     () =>
       api?.onEnd((info) => {
-        void endMedia()
+        void release()
+        setVocals(false)
         setStart(undefined)
         setBusy(false)
         if (info.reason === 'saved' && info.frames) void notice.success('已保存到「录音与作品」')
@@ -83,20 +105,47 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
   useEffect(() => {
     if (state) api?.mark(JSON.parse(state))
   }, [api, state])
-  async function begin() {
-    if (!api) return false
-    const result = await api.start(await source(piano, settings(piano, guitar)))
-    if (result) {
+  async function begin(voice: boolean, signal: AbortSignal) {
+    if (!api || !audio) return false
+    const pending = new AbortController()
+    request.current = pending
+    const cancel = () => {
+      pending.abort()
+      if (request.current === pending) api.releaseMicrophone()
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    let started = false
+    try {
+      const info = await source(piano, settings(piano, guitar))
+      pending.signal.throwIfAborted()
+      if (voice) {
+        const input = await openMicrophone(audio, pending.signal)
+        if (pending.signal.aborted) input.close()
+        pending.signal.throwIfAborted()
+        mic.current = input
+        info.voiceRate = input.rate
+      }
+      pending.signal.throwIfAborted()
+      if (!(await api.start(info))) return false
+      if (pending.signal.aborted || (voice && !mic.current?.live())) {
+        api.lostInput()
+        return false
+      }
+      started = true
+      setVocals(voice)
       setStart(performance.now())
       beginMedia()
+      return true
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (!started && request.current === pending) await release()
     }
-    return result
   }
   async function stop() {
     if (busy || !api) return
     setBusy(true)
     try {
-      await endMedia()
+      await release()
       await api.stop()
       setStart(undefined)
     } catch {
@@ -106,16 +155,18 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
     }
   }
   const stopButton = active && (
-    <Tooltip title="停止并保存到本机">
+    <Tooltip title={vocals ? '正在录人声 · 停止并保存到本机' : '停止并保存到本机'}>
       <Button
         type="default"
         className="take-stop"
         danger
         aria-label="停止录音"
+        aria-description={vocals ? '演奏和人声录制中' : '演奏录制中'}
         loading={busy}
         onClick={() => void stop()}
         icon={<span className="take-square" aria-hidden />}
       >
+        {vocals && <strong className="take-voice">人声</strong>}
         <Time start={start} />
       </Button>
     </Tooltip>
@@ -123,6 +174,7 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
 
   return {
     active,
+    stop,
     stopButton,
     button:
       !api || guitar

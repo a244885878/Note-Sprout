@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, net, protocol, session, powerMonitor, shel
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
+import { MicrophoneAccess } from './takes/permission'
 import { Recorder } from './takes/recorder'
 import { configureDesktop } from './menu'
 import { cancelWhole, readWhole, startWhole } from './whole'
@@ -27,6 +28,10 @@ let win: BrowserWindow | undefined
 let audio: ReturnType<typeof openAudio> | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let failed = false
+const mic = new MicrophoneAccess(
+  page,
+  (wc) => !background && !!win && wc === win.webContents && win.isVisible() && win.isFocused(),
+)
 let recorder: Recorder | undefined
 
 protocol.registerSchemesAsPrivileged([
@@ -51,6 +56,7 @@ function trusted(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
   )
 }
 function interrupt(error = false) {
+  mic.reset()
   void recorder?.stop('interrupted')
   audio?.command({ type: 'silence' })
   win?.webContents.send('studio:interrupt', error)
@@ -62,6 +68,19 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('take:arm-mic', (e) => {
+    if (!trusted(e) || !recorder || recorder.busy || failed) return false
+    mic.arm()
+    return true
+  })
+  ipcMain.on('take:release-mic', (e) => {
+    if (trusted(e)) mic.reset()
+  })
+  ipcMain.on('take:lost-input', (e) => {
+    if (!trusted(e)) return
+    mic.reset()
+    void recorder?.stop('interrupted')
+  })
   ipcMain.handle('take:start', (e, input) =>
     trusted(e) && !failed && !!recorder && (background || win?.isVisible())
       ? recorder.start(input)
@@ -204,6 +223,7 @@ function createWindow() {
   window.webContents.on('will-redirect', (e) => e.preventDefault())
   window.webContents.on('will-attach-webview', (e) => e.preventDefault())
   function reset() {
+    mic.reset()
     void recorder?.stop('interrupted')
     cancelPreview()
     cancelWhole()
@@ -289,8 +309,7 @@ app.whenReady().then(() => {
       return new Response(response.body, { status: response.status, headers })
     })
   const local = session.defaultSession
-  local.setPermissionRequestHandler((_wc, _permission, answer) => answer(false))
-  local.setPermissionCheckHandler(() => false)
+  mic.attach(local)
   local.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (req, answer) => {

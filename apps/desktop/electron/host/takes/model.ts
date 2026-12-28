@@ -14,6 +14,7 @@ export type Snapshot = {
 export type Source = {
   name: string
   revision: string
+  voiceRate?: number
   settings: Snapshot
 }
 export type Mark = { frame: number; settings: Snapshot }
@@ -31,12 +32,17 @@ export type Work = {
   lead: boolean
   band: boolean
   missingMedia?: boolean
+  voice?: boolean
+  voiceRate?: number
   reason: Reason
 }
-export type TrackBlock = { lead: Float32Array; band: Float32Array }
+export type TrackBlock = { lead: Float32Array; band: Float32Array; voice?: Float32Array }
 export type Outcome = { id?: string; reason: Reason; frames: number }
-export type MediaBlock = { at: number; samples: Float32Array }
+export type MediaBlock = { voice?: boolean; at: number; samples: Float32Array }
 export type TakeAPI = {
+  armMicrophone(): Promise<boolean>
+  releaseMicrophone(): void
+  lostInput(): void
   media(block: MediaBlock | null): void
   start(input: Source): Promise<boolean>
   mark(value: Snapshot): void
@@ -70,5 +76,11 @@ export function snapshot(x: Snapshot): Snapshot | null {
 export function source(x: Source): Source | null {
   const settings = snapshot(x?.settings)
   if (!settings || !label(x.name, 120) || !label(x.revision, 64)) return null
-  return { name: x.name, revision: x.revision, settings }
+  const voiceRate = x.voiceRate
+  if (
+    voiceRate !== undefined &&
+    (!Number.isSafeInteger(voiceRate) || !finite(voiceRate, 8000, 384000))
+  )
+    return null
+  return { name: x.name, revision: x.revision, settings, voiceRate }
 }

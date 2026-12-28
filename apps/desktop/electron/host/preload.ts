@@ -21,6 +21,9 @@ ipcRenderer.on('studio:interrupt', (_, failed: boolean) => {
 const studio: Studio = {
   native,
   takes: {
+    armMicrophone: () => ipcRenderer.invoke('take:arm-mic'),
+    releaseMicrophone: () => ipcRenderer.send('take:release-mic'),
+    lostInput: () => ipcRenderer.send('take:lost-input'),
     media: (block) => ipcRenderer.send('take:media', block),
     start: (input) => ipcRenderer.invoke('take:start', input),
     mark: (data) => ipcRenderer.send('take:mark', data),

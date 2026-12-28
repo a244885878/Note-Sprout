@@ -18,6 +18,11 @@
   padding: 1rem 1.15rem;
   border-radius: 0.9rem;
 }
+.take-intro .ant-checkbox-wrapper {
+  margin-top: 0.58rem;
+  font-weight: 500;
+  color: var(--ink);
+}
 .take-intro strong {
   font-size: 1.12rem;
 }
@@ -75,4 +80,24 @@
   font-size: 0.94rem;
   border-top: 1px solid #36574525;
   padding-top: 1rem;
+}
+
+@media (max-height: 660px) {
+  .take-body {
+    gap: 0.46rem;
+    padding-block: 0.6rem 0.8rem;
+  }
+  .take-intro {
+    padding: 0.52rem 0.9rem;
+  }
+  .take-intro .ant-checkbox-wrapper {
+    margin-top: 0.12rem;
+  }
+  .take-grid {
+    margin-block: 0;
+    gap: 0.28rem;
+  }
+  .take-transport {
+    padding-top: 0.52rem;
+  }
 }

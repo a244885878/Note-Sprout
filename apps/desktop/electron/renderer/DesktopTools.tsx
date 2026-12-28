@@ -69,7 +69,10 @@ export default function DesktopTools({
         }
         volume={piano.volume}
         updateVolume={piano.updateVolume}
-        openLibrary={openLibrary}
+        openLibrary={() => {
+          if (take.active) void take.stop().then(openLibrary)
+          else openLibrary()
+        }}
       />
       {take.dialog}
       <div className="desktop-tools">
@@ -94,6 +97,7 @@ export default function DesktopTools({
                 <Button
                   type="text"
                   aria-label="弹唱编配"
+                  disabled={take.active}
                   aria-pressed={!!enabled}
                   icon={<SlidersOutlined aria-hidden />}
                   onClick={() => {

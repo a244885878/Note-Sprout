@@ -23,6 +23,7 @@ type Session = {
   stopped?: number
   marks: Mark[]
   media: MediaBlock[]
+  voice: boolean
   missingMedia?: boolean
   end?: Promise<Outcome>
   wake?: () => void
@@ -75,7 +76,7 @@ export class Recorder {
       }
     }
     if (!ready) return false
-    const active: Session = { writer, marks: [], media: [] }
+    const active: Session = { writer, marks: [], media: [], voice: !!input.voiceRate }
     this.active = active
     active.end = this.run(active)
     return true
@@ -83,6 +84,7 @@ export class Recorder {
   receive(input: MediaBlock | null) {
     const live = this.active
     if (!live || live.reason) return
+    if (input?.voice && !live.voice) return
     const data = input?.samples
     if (
       !input ||
@@ -98,7 +100,7 @@ export class Recorder {
       live.missingMedia = true
       return
     }
-    live.media.push({ at: input.at, samples: data })
+    live.media.push({ at: input.at, samples: data, voice: input.voice === true })
   }
   mark(value: Snapshot) {
     const live = this.active

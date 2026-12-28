@@ -8,8 +8,10 @@ import { dataFile, erase, folder, logFile, validId, type Entry } from './writer'
 type Part = Pick<Entry, 'start' | 'frames' | 'lead' | 'band' | 'crc'> & {
   offset: number
   media?: boolean
+  voice?: boolean
 }
-type Index = { work: Work; parts: Part[] }
+type Window = { from: number; until: number }
+type Index = { work: Work; parts: Part[]; native: Window[] }
 const channel = (n: number) => n === 0 || n === 1 || n === 2
 const stops = ['saved', 'interrupted', 'overflow', 'storage']
 
@@ -39,9 +41,11 @@ async function scan(root: string, id: string): Promise<Index> {
     lead: false,
     band: false,
     reason: 'recovered',
+    voiceRate: input.voiceRate,
   }
   const parts: Part[] = []
   const extra: Part[] = []
+  const native: Window[] = []
   let offset = 0,
     last = input.settings
   for (const line of lines) {
@@ -53,7 +57,7 @@ async function scan(root: string, id: string): Promise<Index> {
         if (row.missingMedia === true) work.missingMedia = true
         break
       }
-      if (row.layer === 'media') {
+      if (row.layer === 'media' || (row.layer === 'voice' && input.voiceRate)) {
         const { start, frames, channels, crc } = row
         if (
           !Number.isSafeInteger(start) ||
@@ -68,7 +72,16 @@ async function scan(root: string, id: string): Promise<Index> {
           break
         const length = frames * channels * 4
         if (offset + length > data.size) break
-        extra.push({ start, frames, offset, crc, lead: 0, band: channels, media: true })
+        extra.push({
+          start,
+          frames,
+          offset,
+          crc,
+          lead: 0,
+          band: channels,
+          media: true,
+          voice: row.layer === 'voice',
+        })
         offset += length
         continue
       }
@@ -94,6 +107,20 @@ async function scan(root: string, id: string): Promise<Index> {
       if (lead) work.lead = true
       if (band) work.band = true
       for (let i = 0; i < actions.length; i += 12) {
+        // 5 启动或定位标准伴奏，6 停止伴奏，7 全部清音。与原生 NS_BACKING 等同。
+        // 在录音回读时按实际生效帧划定区间，不让另一时钟中迟到的余音重复叠入。
+        const op = actions[i + 1]
+        const frame = actions[i]!
+        if ((op === 5 || op === 6 || op === 7) && Number.isSafeInteger(frame)) {
+          const last = native.at(-1)
+          if (last) last.until = Math.min(last.until, frame)
+          if (op === 5) {
+            const next = Math.round(actions[i + 6]! * rate) - row.origin
+            const until = next + Math.round(actions[i + 7]! * rate)
+            if (Number.isSafeInteger(next) && Number.isSafeInteger(until) && until > frame)
+              native.push({ from: Math.max(next, frame), until })
+          }
+        }
         if (actions[i + 1] === 0 && actions[i + 5] === 1) work.keys++
         if (actions[i + 1] === 3 && actions[i + 5] === 1) work.pedals++
       }
@@ -110,10 +137,11 @@ async function scan(root: string, id: string): Promise<Index> {
   }
   for (const p of extra)
     if (p.start < work.frames) {
-      work.band = true
+      if (p.voice) work.voice = true
+      else work.band = true
       parts.push(p)
     }
-  return { work, parts }
+  return { work, parts, native }
 }
 
 export class Archive {
@@ -158,7 +186,7 @@ export class Archive {
   }
   async read(id: string, index: number): Promise<TrackBlock> {
     if (!validId(id) || !Number.isSafeInteger(index) || index < 0) throw Error('无效片段')
-    const { parts, work } =
+    const { parts, work, native } =
       this.cache?.work.id === id ? this.cache : (this.cache = await scan(this.root, id))
     const start = index * blockFrames,
       end = Math.min(start + blockFrames, work.frames)
@@ -167,9 +195,15 @@ export class Archive {
     const path = join(dir, dataFile)
     if (!(await lstat(path)).isFile()) throw Error('音频文件无效')
     const file = await open(path, 'r')
+    const primary = new Uint8Array(end - start)
+    for (const window of native) {
+      if (window.from >= end || window.until <= start) continue
+      primary.fill(1, Math.max(0, window.from - start), Math.min(end, window.until) - start)
+    }
     const out: TrackBlock = {
       lead: new Float32Array((end - start) * 2),
       band: new Float32Array((end - start) * 2),
+      voice: work.voiceRate ? new Float32Array((end - start) * 2) : undefined,
     }
     try {
       for (const part of parts) {
@@ -197,10 +231,12 @@ export class Archive {
           (Math.min(end, next) - part.start) * stride,
         )
         if (part.media) {
+          const track = part.voice ? out.voice! : out.band
           let j = (begin - start) * 2
           for (let i = 0; i < data.length; i += stride, j += 2) {
-            out.band[j] = out.band[j]! + data[i]!
-            out.band[j + 1] = out.band[j + 1]! + data[i + stride - 1]!
+            if (!part.voice && primary[j / 2]) continue
+            track[j] = data[i]!
+            track[j + 1] = data[i + stride - 1]!
           }
         } else decode(data, part.lead, part.band, out, begin - start)
       }

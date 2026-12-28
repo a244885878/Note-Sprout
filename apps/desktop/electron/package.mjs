@@ -58,6 +58,7 @@ function macBundle(target, app) {
   rmSync(join(res, 'electron.icns'), { force: true })
   const plist = join(contents, 'Info.plist')
   const values = {
+    NSMicrophoneUsageDescription: '仅在你选择录制人声时使用麦克风。录音会单独保存在这台电脑上。',
     CFBundleName: '音芽',
     CFBundleDisplayName: '音芽',
     CFBundleExecutable: '音芽',

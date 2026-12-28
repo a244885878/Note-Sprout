@@ -107,7 +107,13 @@ class Writer {
     const packed = channels === 2 ? samples : samples.filter((_, i) => i % 2 === 0)
     await this.audio.writeFile(packed)
     await this.log.writeFile(
-      line({ layer: 'media', start: Math.max(0, start), frames, channels, crc: crc32(packed) }),
+      line({
+        layer: block.voice ? 'voice' : 'media',
+        start: Math.max(0, start),
+        frames,
+        channels,
+        crc: crc32(packed),
+      }),
     )
   }
   async finish(reason: Reason, missingMedia?: boolean) {

@@ -15,6 +15,7 @@ import { timbres } from './timbres.mjs'
 import { capture } from './capture.mjs'
 import { record } from './record.mjs'
 import { media } from './media.mjs'
+import { microphone } from './microphone.mjs'
 import { guitar } from './guitar.mjs'
 import { singing } from './singing.mjs'
 import { whole } from './whole.mjs'
@@ -393,6 +394,7 @@ else if (process.argv[2] === '--timbres') await desktop(timbres)
 else if (process.argv[2] === '--capture') await desktop(capture)
 else if (process.argv[2] === '--record') await desktop(record)
 else if (process.argv[2] === '--media') await desktop(media)
+else if (process.argv[2] === '--microphone') await desktop(microphone)
 else if (process.argv[2] === '--guitar') await desktop(guitar)
 else if (process.argv[2] === '--singing-live')
   await desktop((page, app) => singingLive(page, app, process.argv.slice(3)))

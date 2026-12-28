@@ -43,7 +43,7 @@ class FrameTap extends AudioWorkletProcessor {
 registerProcessor('sprout-frames',FrameTap)
 `
 const modules = new WeakMap<AudioContext, Promise<void>>()
-function install(context: AudioContext) {
+export function install(context: AudioContext) {
   let ready = modules.get(context)
   if (ready) return ready
   const url = URL.createObjectURL(new Blob([processor], { type: 'text/javascript' }))
@@ -61,7 +61,7 @@ type Input = { start: () => void; stop: () => Promise<void> }
 const inputs = new Set<Input>()
 let armed = false
 
-export function listen(context: AudioContext, source: AudioNode, api: Studio) {
+export function listen(context: AudioContext, source: AudioNode, api: Studio, voice = false) {
   let current: AudioWorkletNode | undefined
   let revision = 0
   const endpoint: Input = {
@@ -78,7 +78,7 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio) {
           current = node
           let anchor: number | undefined
           let last = -1
-          node.onprocessorerror = () => api.takes.media(null)
+          node.onprocessorerror = () => (voice ? api.takes.lostInput() : api.takes.media(null))
           node.port.onmessage = ({ data }) => {
             if (!data) return
             // 先把处理器的帧时钟映射到原生时钟，连续信号按实际帧数推进，
@@ -87,13 +87,16 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio) {
             if (anchor === undefined || frame - last > 4800)
               anchor = Math.round((api.time() - context.currentTime) * 48000)
             last = frame + samples.length / 2
-            api.takes.media({ at: anchor + frame, samples })
+            api.takes.media({ at: anchor + frame, samples, voice })
           }
           source.connect(node)
           node.connect(context.destination)
         })
         .catch(() => {
-          if (id === revision) api.takes.media(null)
+          if (id === revision) {
+            if (voice) api.takes.lostInput()
+            else api.takes.media(null)
+          }
         })
     },
     async stop() {

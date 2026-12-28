@@ -43,6 +43,7 @@ function band(
   const graph = context()
   const media = recordedBand(player, eighth, graph)
   let routed = false
+  let nativeAfter = 0
   let pitch = 0,
     first = 0,
     playing = false,
@@ -50,7 +51,11 @@ function band(
   const cancel = () => {
     if (playing) api.send({ type: 'stopBacking' })
     playing = false
-    if (routed) stopMedia(player)
+    if (routed) {
+      stopMedia(player)
+      // 给监听通路的 5 毫秒淡出留一个设备块，切回原速时跳到同一个分轨位置。
+      nativeAfter = api.time() + 0.008
+    }
     routed = false
     media.cancel()
   }
@@ -75,7 +80,9 @@ function band(
       const limit = Math.min(samples.byteLength / 4 / 22050, (until ?? Infinity) * eighth)
       if (from >= limit || (playing && end === limit)) return
       if (!playing) cancel()
-      api.send({ type: 'backing', at: now, from, until: limit })
+      const skip = Math.max(0, nativeAfter - now)
+      if (from + skip >= limit) return
+      api.send({ type: 'backing', at: now + skip, from: from + skip, until: limit })
       playing = true
       end = limit
     },

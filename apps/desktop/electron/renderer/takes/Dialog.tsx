@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Flex, Modal, Select, Slider } from 'antd'
+import { Alert, Button, Flex, Modal, Select, Slider, Checkbox } from 'antd'
 import { DeleteOutlined, PauseOutlined, CaretRightOutlined, SoundOutlined } from '@ant-design/icons'
 import type { TakeAPI, Work } from '../../host/takes/model'
 import { elapsed, size } from './time'
@@ -19,7 +19,7 @@ const messages = {
 type Props = {
   api: TakeAPI
   volume: number
-  begin: () => Promise<boolean>
+  begin: (voice: boolean, signal: AbortSignal) => Promise<boolean>
   close: () => void
 }
 export default function Dialog({ api, volume, begin, close }: Props) {
@@ -30,6 +30,8 @@ export default function Dialog({ api, volume, begin, close }: Props) {
   const [list, setList] = useState<Work[]>()
   const [id, select] = useState<string>()
   const [error, report] = useState('')
+  const [voice, setVoice] = useState(false)
+  const request = useRef<AbortController | null>(null)
   const [starting, setStarting] = useState(false)
   const current = list?.find((w) => w.id === id) ?? list?.[0]
   const player = useReplay(api, current, volume)
@@ -47,18 +49,28 @@ export default function Dialog({ api, volume, begin, close }: Props) {
     void refresh()
   }, [])
   function leave() {
-    if (starting) return
+    request.current?.abort()
     player.pause()
     setOpen(false)
   }
   async function record() {
     player.pause()
+    const controller = new AbortController()
+    request.current = controller
     setStarting(true)
+    report('')
     try {
-      if (!(await begin())) throw Error()
-      setOpen(false)
+      const ok = await begin(voice, controller.signal)
+      if (ok) setOpen(false)
+      else report('未能开始录音，请检查输出设备和可用空间后重试。')
     } catch {
-      report('未能开始录音，请检查输出设备和可用空间后重试。')
+      if (controller.signal.aborted) return
+      if (voice) {
+        report('麦克风不可用或未获授权，已切回仅录演奏。可检查系统权限后重试。')
+        setVoice(false)
+      } else report('录音未能开始，请重试。')
+    } finally {
+      request.current = null
       setStarting(false)
     }
   }
@@ -104,7 +116,21 @@ export default function Dialog({ api, volume, begin, close }: Props) {
         <div className="take-intro">
           <div>
             <strong>录下演奏</strong>
-            <p>乐器和伴奏分轨保存到本机，无需开麦。</p>
+            <p>
+              {voice
+                ? '开始时请求麦克风。建议戴耳机，人声只保存在本机。'
+                : '乐器和伴奏分轨保存到本机，无需开麦。'}
+            </p>
+            <Checkbox
+              checked={voice}
+              disabled={starting}
+              onChange={(e) => {
+                setVoice(e.target.checked)
+                report('')
+              }}
+            >
+              同时录人声
+            </Checkbox>
           </div>
           <Button
             type="primary"
@@ -113,7 +139,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
             loading={starting}
             onClick={() => void record()}
           >
-            开始录音
+            {starting && voice ? '正在打开麦克风…' : '开始录音'}
           </Button>
         </div>
         {error && (
@@ -168,18 +194,14 @@ export default function Dialog({ api, volume, begin, close }: Props) {
               <span>变速 {current.speeds}</span>
             </div>
             {current.missingMedia && (
-              <Alert
-                showIcon
-                type="warning"
-                title="录音时部分伴奏未能写入。已保存的乐器和伴奏仍可试听。"
-              />
+              <Alert showIcon type="warning" title="部分音频未能写入，已保存的片段仍可试听。" />
             )}
             {!!messages[current.reason] && (
               <Alert showIcon type="warning" title={messages[current.reason]} />
             )}
             <div className="take-grid">
-              {['乐器', '伴奏'].map((name, i) => {
-                const available = i ? current.band : current.lead
+              {(current.voiceRate ? ['乐器', '伴奏', '人声'] : ['乐器', '伴奏']).map((name, i) => {
+                const available = i === 2 ? current.voice : i ? current.band : current.lead
                 const isolated = player.solo === i
                 const silent = player.solo >= 0 && !isolated
                 return (
@@ -217,7 +239,10 @@ export default function Dialog({ api, volume, begin, close }: Props) {
                 shape="circle"
                 icon={player.playing ? <PauseOutlined /> : <CaretRightOutlined />}
                 disabled={
-                  starting || !volume || !current.frames || (!current.lead && !current.band)
+                  starting ||
+                  !volume ||
+                  !current.frames ||
+                  (!current.lead && !current.band && !current.voice)
                 }
                 onClick={player.toggle}
               />

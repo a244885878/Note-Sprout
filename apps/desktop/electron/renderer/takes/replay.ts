@@ -7,7 +7,7 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
   const player = useRef<ReturnType<typeof playTracks> | null>(null)
   const [playing, play] = useState(false)
   const [position, seek] = useState(0)
-  const [levels, setLevels] = useState([100, 100])
+  const [levels, setLevels] = useState([100, 100, 100])
   const [solo, select] = useState(-1)
   const [error, setError] = useState(false)
   const seq = useRef(0)
@@ -27,7 +27,7 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
       player.current = null
     }
     seek(0)
-    setLevels([100, 100])
+    setLevels([100, 100, 100])
     select(-1)
     setError(false)
     play(false)
@@ -55,11 +55,14 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
     try {
       const audio = (player.current ??= playTracks(
         work.frames,
-        2,
+        work.voiceRate ? 3 : 2,
         volume,
         async (index) => {
           const result = await api.read(work.id, index)
-          return result ? [result.lead, result.band] : null
+          if (!result) return null
+          return result.voice
+            ? [result.lead, result.band, result.voice]
+            : [result.lead, result.band]
         },
         () => {
           play(false)

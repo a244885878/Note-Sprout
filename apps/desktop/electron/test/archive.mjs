@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkPermission } from './permission.mjs'
 import {
   mkdtemp,
   rm,
@@ -20,6 +21,7 @@ const directory = process.argv[2]
   ? resolve(process.argv[2])
   : fileURLToPath(new URL('../dist/' + system, import.meta.url))
 const load = createRequire(join(directory, 'main.js'))
+checkPermission(load)
 const { Archive } = load('./takes/archive.js')
 const { createWriter, logFile, dataFile } = load('./takes/writer.js')
 const { Recorder } = load('./takes/recorder.js')
@@ -183,6 +185,42 @@ try {
   assert.equal(second.lead[2], leadOnly.samples[4])
   await archive.remove(mixed.id)
 
+  // 原生伴奏实际生效的窗口里，以设备音频为准，包括音轨里的静音采样。
+  const overlap = await createWriter(root, source)
+  const base = make(100, 3)
+  base.events = Float64Array.of(
+    0,
+    5,
+    0,
+    0,
+    0,
+    0,
+    721 / rate,
+    1,
+    0,
+    0,
+    0,
+    -1,
+    40,
+    6,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    -1,
+  )
+  await overlap.append(base, [])
+  await overlap.appendMedia(701, { at: 701, samples: new Float32Array(200).fill(0.25) })
+  await overlap.finish('saved')
+  const switched = await archive.read(overlap.id, 0)
+  for (let i = 0; i < 100; i++)
+    assert.equal(switched.band[i * 2], i >= 20 && i < 40 ? base.samples[i * 4 + 2] : 0.25)
+  await archive.remove(overlap.id)
   // 六分钟静音等待只占用时间索引。首尾各 250 毫秒的测试信号必须保持帧对齐。
   const long = await createWriter(root, source)
   const signal = make(rate / 4, 8)
