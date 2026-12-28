@@ -61,7 +61,14 @@ type Input = { start: () => void; stop: () => Promise<void> }
 const inputs = new Set<Input>()
 let armed = false
 
-export function listen(context: AudioContext, source: AudioNode, api: Studio, voice = false) {
+export type Trial = { receive: (at: number, data: Float32Array) => void; lost: () => void }
+export function listen(
+  context: AudioContext,
+  source: AudioNode,
+  api: Studio,
+  voice = false,
+  trial?: Trial,
+) {
   let current: AudioWorkletNode | undefined
   let revision = 0
   const endpoint: Input = {
@@ -69,7 +76,7 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio, vo
       const id = ++revision
       void install(context)
         .then(() => {
-          if (id !== revision || !armed) return
+          if (id !== revision || (!armed && !trial)) return
           const node = new AudioWorkletNode(context, 'sprout-frames', {
             numberOfInputs: 1,
             numberOfOutputs: 1,
@@ -78,7 +85,8 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio, vo
           current = node
           let anchor: number | undefined
           let last = -1
-          node.onprocessorerror = () => (voice ? api.takes.lostInput() : api.takes.media(null))
+          node.onprocessorerror = () =>
+            trial ? trial.lost() : voice ? api.takes.lostInput() : api.takes.media(null)
           node.port.onmessage = ({ data }) => {
             if (!data) return
             // 先把处理器的帧时钟映射到原生时钟，连续信号按实际帧数推进，
@@ -87,14 +95,16 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio, vo
             if (anchor === undefined || frame - last > 4800)
               anchor = Math.round((api.time() - context.currentTime) * 48000)
             last = frame + samples.length / 2
-            api.takes.media({ at: anchor + frame, samples, voice })
+            if (trial) trial.receive(anchor + frame, samples)
+            else api.takes.media({ at: anchor + frame, samples, voice })
           }
           source.connect(node)
           node.connect(context.destination)
         })
         .catch(() => {
           if (id === revision) {
-            if (voice) api.takes.lostInput()
+            if (trial) trial.lost()
+            else if (voice) api.takes.lostInput()
             else api.takes.media(null)
           }
         })
@@ -123,8 +133,8 @@ export function listen(context: AudioContext, source: AudioNode, api: Studio, vo
       node.disconnect()
     },
   }
-  inputs.add(endpoint)
-  if (armed) endpoint.start()
+  if (!trial) inputs.add(endpoint)
+  if (armed || trial) endpoint.start()
   return () => {
     inputs.delete(endpoint)
     void endpoint.stop()

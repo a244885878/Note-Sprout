@@ -1,8 +1,8 @@
 import type { Studio } from '../../host/bridge'
-import { install, listen } from './tap'
+import { install, listen, type Trial } from './tap'
 
 // 设备仅供采集。既不把麦克风连接到监听通路，也不保留设备名称和标识。
-export async function openMicrophone(api: Studio, signal: AbortSignal) {
+export async function openMicrophone(api: Studio, signal: AbortSignal, trial?: Trial) {
   const input = navigator.mediaDevices
   if (!input?.getUserMedia || !(await api.takes.armMicrophone())) throw Error('无法请求麦克风')
   let stream: MediaStream | undefined
@@ -12,7 +12,8 @@ export async function openMicrophone(api: Studio, signal: AbortSignal) {
   const lost = () => {
     if (stopped) return
     stop()
-    api.takes.lostInput()
+    if (trial) trial.lost()
+    else api.takes.lostInput()
   }
   function stop() {
     stopped = true
@@ -56,7 +57,7 @@ export async function openMicrophone(api: Studio, signal: AbortSignal) {
     await install(context)
     if (stopped || signal.aborted || context.state !== 'running') throw Error('输入设备已停止')
     const source = context.createMediaStreamSource(stream)
-    detach = listen(context, source, api, true)
+    detach = listen(context, source, api, true, trial)
     return {
       rate: track.getSettings().sampleRate ?? context.sampleRate,
       stop,

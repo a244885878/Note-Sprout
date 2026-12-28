@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Button, Tooltip, message } from 'antd'
 import type { Piano } from '../DesktopTools'
+import type { Calibration } from '../media/calibrate'
 import { openMicrophone, type Microphone } from '../media/microphone'
 import { beginMedia, endMedia } from '../media/tap'
 import { studio } from '../audio'
@@ -105,7 +106,7 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
   useEffect(() => {
     if (state) api?.mark(JSON.parse(state))
   }, [api, state])
-  async function begin(voice: boolean, signal: AbortSignal) {
+  async function begin(voice: boolean, signal: AbortSignal, calibration?: Calibration) {
     if (!api || !audio) return false
     const pending = new AbortController()
     request.current = pending
@@ -124,6 +125,10 @@ export function useTake(piano: Piano, guitar: boolean, hidden: boolean) {
         pending.signal.throwIfAborted()
         mic.current = input
         info.voiceRate = input.rate
+        if (calibration && input.rate === calibration.inputRate)
+          info.voiceOffsetMs = calibration.offsetMs
+        else if (calibration)
+          void notice.warning('输入采样率已变化，已忽略校准值。可在作品中手动对齐。')
       }
       pending.signal.throwIfAborted()
       if (!(await api.start(info))) return false

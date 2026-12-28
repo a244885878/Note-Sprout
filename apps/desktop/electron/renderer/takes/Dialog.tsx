@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, Modal, Select, Slider, Checkbox } from 'antd'
+import type { Calibration } from '../media/calibrate'
+import { studio } from '../audio'
+import CalibrationDialog from './CalibrationDialog'
 import AlignmentDialog from './AlignmentDialog'
 import ExportDialog from './ExportDialog'
 import {
@@ -27,7 +30,7 @@ const messages = {
 type Props = {
   api: TakeAPI
   volume: number
-  begin: (voice: boolean, signal: AbortSignal) => Promise<boolean>
+  begin: (voice: boolean, signal: AbortSignal, calibration?: Calibration) => Promise<boolean>
   close: () => void
 }
 export default function Dialog({ api, volume, begin, close }: Props) {
@@ -42,6 +45,17 @@ export default function Dialog({ api, volume, begin, close }: Props) {
   const [saving, savingMix] = useState(false)
   const [mixError, failedMix] = useState(false)
   const [exporting, exportMix] = useState(false)
+  const [calibrating, test] = useState(false)
+  const [calibration, apply] = useState<Calibration>()
+  useEffect(() => {
+    const clear = () => apply(undefined)
+    const off = studio()?.onInterrupt(clear)
+    navigator.mediaDevices?.addEventListener('devicechange', clear)
+    return () => {
+      off?.()
+      navigator.mediaDevices?.removeEventListener('devicechange', clear)
+    }
+  }, [])
   const [voice, setVoice] = useState(false)
   const request = useRef<AbortController | null>(null)
   const [starting, setStarting] = useState(false)
@@ -90,7 +104,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
     setStarting(true)
     report('')
     try {
-      const ok = await begin(voice, controller.signal)
+      const ok = await begin(voice, controller.signal, voice ? calibration : undefined)
       if (ok) setOpen(false)
       else report('未能开始录音，请检查输出设备和可用空间后重试。')
     } catch {
@@ -98,6 +112,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
       if (voice) {
         report('麦克风不可用或未获授权，已切回仅录演奏。可检查系统权限后重试。')
         setVoice(false)
+        apply(undefined)
       } else report('录音未能开始，请重试。')
     } finally {
       request.current = null
@@ -142,6 +157,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
       width="min(40rem,94vw)"
     >
       {holder}
+      {calibrating && <CalibrationDialog volume={volume} apply={apply} close={() => test(false)} />}
       {aligning && current && (
         <AlignmentDialog
           api={api}
@@ -174,12 +190,32 @@ export default function Dialog({ api, volume, begin, close }: Props) {
               checked={voice}
               disabled={starting}
               onChange={(e) => {
+                apply(undefined)
                 setVoice(e.target.checked)
                 report('')
               }}
             >
               同时录人声
             </Checkbox>
+            {voice && (
+              <Button
+                type="link"
+                size="small"
+                aria-label="录音校准"
+                disabled={starting}
+                onClick={() => {
+                  player.pause()
+                  test(true)
+                }}
+              >
+                {calibration ? '提前 ' + Math.abs(calibration.offsetMs) + ' ms' : '录音校准'}
+              </Button>
+            )}
+            {voice && calibration && (
+              <Button size="small" type="text" disabled={starting} onClick={() => apply(undefined)}>
+                取消校准
+              </Button>
+            )}
           </div>
           <Button
             type="primary"

@@ -153,6 +153,8 @@ async function scan(root: string, id: string): Promise<Index> {
       parts.push(p)
     }
   await readMix(dir, work)
+  if (work.voice && input.voiceOffsetMs !== undefined && !work.mix && !work.invalidMix)
+    work.mix = { levels: [100, 100, 100], alignment: { offsetMs: input.voiceOffsetMs, driftMs: 0 } }
   return { work, parts, native }
 }
 

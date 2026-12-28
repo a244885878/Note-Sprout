@@ -132,6 +132,9 @@ export function selectSample(
 
 // 演奏室与独立六弦面板共享一个输出设备，声部编号在同一页面内唯一。
 let seq = 0
+export function scheduleProbe(api: Studio, note: Omit<Strike, 'manual' | 'id'>) {
+  api.send({ type: 'strike', note: { ...note, id: ++seq, manual: false } })
+}
 export function createNative(api: Studio, tone: Tone): NativeEngine {
   let level = 0.65
   let media: AudioContext | undefined

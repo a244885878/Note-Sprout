@@ -15,6 +15,7 @@ export type Source = {
   name: string
   revision: string
   voiceRate?: number
+  voiceOffsetMs?: number
   settings: Snapshot
 }
 export type Mark = { frame: number; settings: Snapshot }
@@ -94,5 +95,17 @@ export function source(x: Source): Source | null {
     (!Number.isSafeInteger(voiceRate) || !finite(voiceRate, 8000, 384000))
   )
     return null
-  return { name: x.name, revision: x.revision, settings, voiceRate }
+  const voiceOffsetMs = x.voiceOffsetMs
+  if (
+    voiceOffsetMs !== undefined &&
+    (!voiceRate || !Number.isInteger(voiceOffsetMs) || !finite(voiceOffsetMs, -400, 0))
+  )
+    return null
+  return {
+    name: x.name,
+    revision: x.revision,
+    settings,
+    voiceRate,
+    ...(voiceOffsetMs !== undefined ? { voiceOffsetMs } : {}),
+  }
 }

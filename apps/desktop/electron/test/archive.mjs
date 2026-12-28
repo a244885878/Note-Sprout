@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkCalibration } from './calibration.mjs'
 import { checkAlignment } from './alignment.mjs'
 import { checkWave } from './wav.mjs'
 import { checkPermission } from './permission.mjs'
@@ -19,9 +20,8 @@ import { fileURLToPath } from 'node:url'
 
 const system =
   process.platform === 'darwin' ? '音芽.app/Contents/Resources/app' : '音芽/resources/app'
-const directory = process.argv[2]
-  ? resolve(process.argv[2])
-  : fileURLToPath(new URL('../dist/' + system, import.meta.url))
+const packaged = fileURLToPath(new URL('../dist/' + system, import.meta.url))
+const directory = process.argv[2] ? resolve(process.argv[2]) : packaged
 const load = createRequire(join(directory, 'main.js'))
 checkPermission(load)
 const { Archive } = load('./takes/archive.js')
@@ -240,6 +240,7 @@ try {
   await archive.remove(six.id)
   await checkWave(load, temp, root, source)
   await checkAlignment(load, temp, root, source)
+  await checkCalibration(load, packaged, root, source)
   assert.deepEqual(await readdir(root), [])
   console.log(
     '通过九种声道布局、无损回读、空间节省、越界拒绝、损坏检测、尾部恢复、磁盘不足、中断保存和六分钟首尾对齐',
