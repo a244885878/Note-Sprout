@@ -118,3 +118,17 @@ it('对照截取对齐毫秒，预滚保留连续音，短谱保留尾音并缩�
   expect(() => plan(score, 7, 2)).toThrow(/没有主奏/)
   expect(plan(sprout, 0).events.length).toBeGreaterThan(10)
 })
+
+it('踏板深度共用一份试音计划，保留同一键、力度和松键时刻', async () => {
+  const { pedalKeys } = await import('../electron/renderer/compare/render')
+  const { depths, subjects } = await import('../electron/renderer/compare/subjects')
+  const { events, frames, touches } = pedalKeys(69)
+  expect(events.map((n) => [n.midi, n.duration])).toEqual(
+    Array.from({ length: 3 }, () => [69, 0.4]),
+  )
+  expect(touches).toEqual([72, 72, 72])
+  expect(subjects.filter((item) => item.label === '踏板深度')).toHaveLength(1)
+  expect(depths.map((d) => profile(d.value))).toEqual([8, 16, 24])
+  for (const { value } of depths)
+    expect(isPreview({ frames, notes: events, piano: value })).toBe(true)
+})

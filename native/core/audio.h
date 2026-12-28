@@ -19,7 +19,9 @@ typedef enum {
     NS_PROFILE
 } ns_op;
 // NS_PROFILE 的 zone 使用以下位，0 保留最初的采样器。只影响后续触键。
-enum { NS_TUNE = 1, NS_DECAY = 2 };
+enum { NS_TUNE = 1, NS_DECAY = 2, NS_SHALLOW = 8, NS_HALF = 16, NS_DEEP = 24 };
+// NS_PEDAL 的 manual 表示踩下，velocity 可指定 0 到 1 的踏板深度。
+// 踩下且未指定深度（0）时采用当前预设，原声默认全踏。
 // 仅传给 ns_swap_bank。每键一份最多 350 毫秒的独立松键录音。
 enum { NS_KEY_UP = 4 };
 typedef struct {

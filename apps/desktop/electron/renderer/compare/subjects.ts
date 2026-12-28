@@ -12,7 +12,40 @@ export const experiments = {
   recorded: '内置与实录',
   rotate: '同键轮换',
   keyUp: '独立松键声',
+  pedal25: '浅踏板',
+  pedal50: '半踏板',
+  pedal75: '深踏板',
 } satisfies Record<Subject, string>
+
+export const depths = [
+  { value: 'pedal25', label: '浅踏 25%' },
+  { value: 'pedal50', label: '半踏 50%' },
+  { value: 'pedal75', label: '深踏 75%' },
+] as const
+
+export function isPedal(value: Subject) {
+  return depths.some((option) => option.value === value)
+}
+
+export const subjects = Object.entries(experiments).flatMap(([value, label]) => {
+  if (value === 'pedal50') return [{ value, label: '踏板深度' }]
+  return isPedal(value as Subject) ? [] : [{ value, label }]
+})
+
+export function keyLabel(name: Subject) {
+  if (isPedal(name)) return '踏板试音'
+  if (name === 'keyUp') return '松键试音'
+  if (name === 'rotate') return '同键连击'
+  return withSamples(name) ? '力度试键' : '长按试键'
+}
+
+export function keyHelp(name: Subject) {
+  if (isPedal(name)) return '短按三次，听松开后琴声能延续多久。'
+  if (name === 'keyUp') return '依次短按、轻停和长按，留意松开时的余响。'
+  return withSamples(name)
+    ? '同一琴键由轻到重，连续弹奏六次。'
+    : '同一琴键长按 5 秒，留意后半段的变化。'
+}
 
 export function withSamples(piano: Subject): piano is BankMode | 'recorded' {
   return piano === 'layers' || piano === 'recorded' || piano === 'rotate' || piano === 'keyUp'
@@ -26,6 +59,7 @@ export const descriptions = {
 }
 
 export function versionsFor(name: Subject) {
+  if (isPedal(name)) return ['原有收音', experiments[name]]
   switch (name) {
     case 'original':
       return ['网页版', '桌面原生']

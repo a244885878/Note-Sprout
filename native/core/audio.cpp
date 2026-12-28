@@ -68,6 +68,7 @@ struct Voice {
     piano::Sustain sustain;
     const Bank *bank = nullptr;
     KeyUp release;
+    piano::Damper damper;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -110,7 +111,7 @@ struct ns_engine {
     std::array<Voice, 160> voices{};
     uint64_t cursor = 0;
     float volume = 0.65f, target = 0.65f;
-    bool pedal = false;
+    float pedal = 0;
     int profile = 0;
     std::atomic<uint64_t> frames{0}, started{0}, dropped{0}, backingFrames{0};
     std::atomic<unsigned> active{0}, peakVoices{0};
@@ -138,6 +139,7 @@ struct ns_engine {
             return;
         }
         v.sustained = false;
+        v.damper.loss = 0;
         v.fade = std::max(v.fade, 1.f / (rate * (fast ? 0.006f : 0.11f)));
         if (fast) {
             // 暂停、取消预排或失焦不产生松键声。已开始的噪声快速淡出。
@@ -147,8 +149,32 @@ struct ns_engine {
                 v.release.stop = std::max(v.release.stop, v.release.level / (rate * 0.006f));
         }
     }
+    float depth() const {
+        return static_cast<float>(profile & NS_DEEP) / 32.f;
+    }
+    void sustain(Voice &v) {
+        if (pedal <= 0) {
+            // 短触键和抬踏板可能在一次设备回调前一起送达。
+            if (v.hand && v.start == cursor) {
+                v.sustained = false;
+                v.end = cursor + rate / 100;
+            } else
+                off(v, false);
+            return;
+        }
+        v.sustained = true;
+        if (v.zone >= local || !zones[v.zone].isPiano || (v.release.sample && v.release.phase))
+            return;
+        if (!v.gain && pedal < 1) {
+            v.end = cursor + rate / 100;
+            return;
+        }
+        if (pedal >= 1)
+            v.end = UINT64_MAX;
+        v.damper.release(pedal, rate, v.fade);
+    }
     void clear() {
-        pedal = false;
+        pedal = 0;
         until = 0;
         for (auto &v : voices)
             if (v.id)
@@ -193,7 +219,8 @@ struct ns_engine {
                   0,
                   {},
                   source,
-                  {}};
+                  {},
+                  {z.isPiano ? depth() : 0.f}};
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -210,7 +237,7 @@ struct ns_engine {
                     if (c.op == NS_RETIME)
                         v.end = frame(c.at);
                     else if (v.hand && pedal)
-                        v.sustained = true;
+                        sustain(v);
                     else if (v.hand && v.start == cursor)
                         v.end = cursor + rate / 100;
                     else
@@ -218,11 +245,13 @@ struct ns_engine {
                 }
             break;
         case NS_PEDAL:
-            pedal = c.manual != 0;
-            if (!pedal)
-                for (auto &v : voices)
-                    if (v.id && v.sustained)
-                        off(v, false);
+            pedal = !c.manual        ? 0.f
+                    : c.velocity > 0 ? static_cast<float>(c.velocity)
+                    : depth()        ? depth()
+                                     : 1.f;
+            for (auto &v : voices)
+                if (v.id && v.sustained)
+                    sustain(v);
             break;
         case NS_GAIN:
             target = static_cast<float>(c.velocity);
@@ -298,7 +327,7 @@ uint64_t ns_collect(ns_engine *e) {
     return e->bytes + e->staging.bytes;
 }
 int ns_swap_bank(ns_engine *e, int profile) {
-    if (!e || (profile != NS_KEY_UP && (profile & ~(NS_TUNE | NS_DECAY))))
+    if (!e || (profile != NS_KEY_UP && (profile & ~(NS_TUNE | NS_DECAY | NS_DEEP))))
         return 0;
     ns_collect(e);
     if (e->banks.size() >= 8 && (e->staging.bytes || !e->banks.back().bytes))
@@ -326,7 +355,9 @@ int ns_send(ns_engine *e, ns_command c) {
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
         return 0;
-    if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY)))
+    if (c.op == NS_PEDAL && c.velocity > 1)
+        return 0;
+    if (c.op == NS_PROFILE && (c.zone & ~(NS_TUNE | NS_DECAY | NS_DEEP)))
         return 0;
     if (c.op == NS_NOTE) {
         if (c.zone < 0 || c.midi < 0 || c.midi > 127 || !c.id || !c.length)
@@ -390,8 +421,10 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
         }
         const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
         for (unsigned i = first; i < frames; ++i) {
-            if (e->cursor + i >= v.end && !v.fade)
-                v.fade = 1.f / (e->rate * 0.11f);
+            if (e->cursor + i >= v.end && !v.fade) {
+                const float amount = v.hand ? (v.sustained ? e->pedal : 0) : v.damper.depth;
+                v.damper.release(amount, e->rate, v.fade);
+            }
             if (v.fade) {
                 auto &up = v.release;
                 if (up.sample) {
@@ -403,14 +436,14 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     if (up.phase >= up.sample->frames || up.level <= 0)
                         up.sample = nullptr;
                 }
-                v.gain -= v.fade;
+                v.gain -= v.fade + v.damper.loss * v.gain;
                 if (v.gain <= 0) {
                     if (up.sample)
                         continue;
                     v.id = 0;
                     break;
                 }
-            } else {
+            } else if (!v.damper.caught) {
                 v.gain = std::min(1.f, v.gain + 500.f / e->rate);
             }
             if (v.phase >= z.frames) {

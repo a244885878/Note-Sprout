@@ -99,7 +99,70 @@ static void keyUp() {
     std::puts("PASS: independent key-up timing, pedal, cutoff, other instruments, bank lifetime");
 }
 
+static void halfPedal() {
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    std::vector<int16_t> pcm(2400, 12000);
+    CHECK(ns_zone(e, pcm.data(), pcm.size(), 1, 1200, 440) == 0);
+    CHECK(ns_piano(e, 0, nullptr, 0));
+    auto block = [&](int frames) {
+        std::vector<float> out(frames * 2);
+        ns_render(e, out.data(), frames);
+        return out;
+    };
+    auto duration = [&](int profile, bool hand) {
+        CHECK(ns_send(e, {NS_PROFILE, 0, profile}));
+        CHECK(ns_send(e, {NS_NOTE, 1, 0, 69, hand, 0, hand ? 10. : 0.05, 0, 90}));
+        block(2400);
+        if (hand) {
+            CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+            CHECK(ns_send(e, {NS_RELEASE, 1}));
+        }
+        auto samples = block(72000);
+        int i = 0;
+        while (i < 72000 && samples[i * 2] > 0)
+            ++i;
+        CHECK(ns_send(e, {NS_PEDAL}));
+        block(6400);
+        CHECK(ns_read(e).voices == 0);
+        return i;
+    };
+    CHECK(!ns_send(e, {NS_PEDAL, 0, 0, 0, 1, 0, 0, 0, 1.1}));
+    CHECK(duration(0, true) == 72000);
+    CHECK(std::abs(duration(0, false) - 5280) < 3);
+    for (auto preset : {NS_SHALLOW, NS_HALF, NS_DEEP}) {
+        const auto n = duration(preset, true);
+        CHECK(duration(preset, false) == n);
+        const double d = static_cast<double>(preset) / 32;
+        CHECK(std::abs(n - 48000 * (.11 + .38 * d / (1 - d))) < 6);
+        std::printf("damper %.0f%%: %d frames\n", d * 100, n);
+    }
+    CHECK(ns_send(e, {NS_NOTE, 2, 0, 69, 1, 0, 10, 0, 90}));
+    block(2400);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1, 0, 0, 0, 0.5}));
+    CHECK(ns_send(e, {NS_RELEASE, 2}));
+    const auto first = block(13000);
+    CHECK(first[0] > first.back() && first.back() > 0);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1, 0, 0, 0, 1}));
+    const auto held = block(48000);
+    CHECK(held[0] <= first.back() && held[0] == held.back() && held[0] > 0);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1, 0, 0, 0, .25}));
+    CHECK(block(128).back() < held.back());
+    CHECK(ns_send(e, {NS_SILENCE}));
+    block(480);
+    CHECK(!ns_read(e).voices && !ns_read(e).dropped);
+    CHECK(ns_send(e, {NS_PEDAL, 0, 0, 0, 1}));
+    CHECK(ns_send(e, {NS_NOTE, 3, 0, 69, 1, 0, 10, 0, 90}));
+    CHECK(ns_send(e, {NS_RELEASE, 3}));
+    CHECK(ns_send(e, {NS_PEDAL}));
+    CHECK(block(128)[0] > 0);
+    block(6000);
+    CHECK(!ns_read(e).voices);
+    ns_destroy(e);
+    std::puts("PASS: half pedal, continuous damper, catch without retrigger, fast silence");
+}
+
 int main() {
+    halfPedal();
     keyUp();
     banks();
     CHECK(!ns_create(0, 48000));

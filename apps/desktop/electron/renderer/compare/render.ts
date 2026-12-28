@@ -6,7 +6,7 @@ import { createPlayer } from '../../../src/piano/sound'
 import type { PreviewNote } from '../../host/previewRequest'
 import type { Piano } from '../../host/piano'
 import { selectSample, studio } from '../audio'
-import { withSamples, type Subject } from './subjects'
+import { isPedal, withSamples, type Subject } from './subjects'
 import { layered, type Bank } from '../samples/bank'
 import { accompaniment, ClipError, match, rate } from './levels'
 
@@ -101,6 +101,17 @@ export function releaseKeys(midi: number): ReturnType<typeof plan> {
   return { frames: 6 * rate, skip: 0, events, indexes: [], touches: [70, 70, 70] }
 }
 
+export function pedalKeys(midi: number): ReturnType<typeof plan> {
+  const events = [0.2, 1.95, 3.7].map((at) => ({
+    ...selectSample('piano', midi, 72, undefined, undefined, true),
+    midi,
+    at,
+    duration: 0.4,
+    offset: 0,
+  }))
+  return { frames: 6 * rate, skip: 0, events, indexes: [], touches: [72, 72, 72] }
+}
+
 async function webReference(
   song: Song,
   interval: ReturnType<typeof plan>,
@@ -161,6 +172,7 @@ export async function prepareClip(
   let interval: ReturnType<typeof plan>
   if (!testKey) interval = plan(song, start)
   else if (keyUp) interval = releaseKeys(key)
+  else if (isPedal(piano)) interval = pedalKeys(key)
   else if (withSamples(piano)) interval = velocityKeys(key, piano === 'rotate' ? repeat : undefined)
   else interval = heldKey(key)
   const { frames, skip, events, touches } = interval

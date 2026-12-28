@@ -3,6 +3,11 @@
 #include <vector>
 
 namespace piano {
+struct Damper {
+    float depth = 0, loss = 0;
+    bool caught = false;
+    void release(float position, unsigned rate, float &fade);
+};
 // 以 24 kHz 录音的原始帧为自变量。phase 是播放速率对原始帧的积分，
 // 跳转时可直接恢复同一位置，不用从头运行振荡器或逐次累加循环次数。
 struct Point {

@@ -18,7 +18,7 @@ export type Command =
   | { type: 'strike'; note: Strike }
   | { type: 'release'; id: number }
   | { type: 'retime'; id: number; end: number }
-  | { type: 'pedal'; down: boolean }
+  | { type: 'pedal'; down: boolean; depth?: number }
   | { type: 'gain'; value: number }
   | { type: 'backing'; at: number; from: number; until: number }
   | { type: 'stopBacking' | 'silence' | 'beginTake' }

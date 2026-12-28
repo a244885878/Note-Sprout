@@ -156,7 +156,11 @@ export function openAudio(mode: 'live' | 'muted' | 'offline', recordings?: Recor
           send(2, event.id, 0, 0, 0, event.end)
         )
       case 'pedal':
-        return typeof event.down === 'boolean' && send(3, 0, 0, 0, Number(event.down))
+        return (
+          typeof event.down === 'boolean' &&
+          (event.depth === undefined || range(event.depth, 0, 1)) &&
+          send(3, 0, 0, 0, Number(event.down), 0, 0, 0, event.depth ?? 0)
+        )
       case 'gain':
         return range(event.value, 0, 1) && send(4, 0, 0, 0, 0, 0, 0, 0, event.value)
       case 'backing':

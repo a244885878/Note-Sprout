@@ -4,6 +4,26 @@
 #include <cmath>
 
 namespace piano {
+void Damper::release(float position, unsigned rate, float &fade) {
+    if (position >= 1) {
+        // 从半踏加深到全踏时保留当前余量，不能重新出现音头。
+        caught = caught || fade > 0;
+        fade = loss = 0;
+        return;
+    }
+    if (position <= 0) {
+        fade = 1.f / (rate * 0.11f);
+        loss = 0;
+        return;
+    }
+    // 踏板越深，阻尼越小。常量项让末端在有限时间内归零，比例项
+    // 保留先快后慢的收音。每次变动只重新计算系数，不重置振幅。
+    const double p = std::clamp(static_cast<double>(position), 0.001, 0.95);
+    const double duration = 0.11 + 0.38 * p / (1 - p);
+    const double slope = 2 * p;
+    loss = static_cast<float>(slope / (duration * rate));
+    fade = static_cast<float>(loss / std::expm1(slope));
+}
 bool Sample::setup(const double *pairs, int count, const int16_t *data, int frames, int channels,
                    int loop) {
     if (count < 0 || count > 64 || (count && !pairs))

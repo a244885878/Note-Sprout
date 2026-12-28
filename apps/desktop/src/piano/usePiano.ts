@@ -292,7 +292,7 @@ export function usePiano() {
         )
       ) {
         event.preventDefault()
-        studio()?.send({ type: 'pedal', down: true })
+        studio()?.send({ type: 'pedal', down: true, depth: event.shiftKey ? 1 : undefined })
         return
       }
       const direction = { Digit1: -1, Digit4: 0, Digit8: 1 }[event.code]
