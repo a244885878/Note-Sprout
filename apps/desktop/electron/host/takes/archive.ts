@@ -1,8 +1,19 @@
 import { lstat, open, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
+import { readMix, writeMix } from './mix'
+import { validateTiming, voiceWindow } from './alignment'
 import { decode } from './codec'
-import { blockFrames, rate, snapshot, source, type Work, type TrackBlock } from './model'
+import {
+  blockFrames,
+  rate,
+  snapshot,
+  source,
+  type Work,
+  type TrackBlock,
+  type Alignment,
+  type Mix,
+} from './model'
 import { dataFile, erase, folder, logFile, validId, type Entry } from './writer'
 
 type Part = Pick<Entry, 'start' | 'frames' | 'lead' | 'band' | 'crc'> & {
@@ -141,11 +152,13 @@ async function scan(root: string, id: string): Promise<Index> {
       else work.band = true
       parts.push(p)
     }
+  await readMix(dir, work)
   return { work, parts, native }
 }
 
 export class Archive {
   private cache?: Index
+  private editing = new Set<string>()
   constructor(readonly root: string) {}
   async list(exclude?: string) {
     let dirs
@@ -181,21 +194,43 @@ export class Archive {
     return works.sort((a, b) => b.date - a.date)
   }
   async remove(id: string) {
-    if (this.cache?.work.id === id) this.cache = undefined
-    await erase(this.root, id)
+    if (this.editing.has(id)) throw Error('作品正在保存')
+    this.editing.add(id)
+    try {
+      if (this.cache?.work.id === id) this.cache = undefined
+      await erase(this.root, id)
+    } finally {
+      this.editing.delete(id)
+    }
+  }
+  async saveMix(value: Mix) {
+    if (!validId(value?.id) || this.editing.has(value.id)) throw Error('无效作品或作品正在编辑')
+    this.editing.add(value.id)
+    try {
+      const work = await this.describe(value.id)
+      await writeMix(await folder(this.root, value.id), work, value)
+      if (this.cache?.work.id === value.id) this.cache = undefined
+    } finally {
+      this.editing.delete(value.id)
+    }
   }
   async describe(id: string) {
     if (!validId(id)) throw Error('无效作品')
     if (this.cache?.work.id !== id) this.cache = await scan(this.root, id)
     return this.cache.work
   }
-  async read(id: string, index: number): Promise<TrackBlock> {
+  async read(id: string, index: number, alignment?: Alignment): Promise<TrackBlock> {
     if (!validId(id) || !Number.isSafeInteger(index) || index < 0) throw Error('无效片段')
     const { parts, work, native } =
       this.cache?.work.id === id ? this.cache : (this.cache = await scan(this.root, id))
     const start = index * blockFrames,
       end = Math.min(start + blockFrames, work.frames)
     if (end <= start) throw Error('片段超出范围')
+    const timing = validateTiming(alignment, work.frames, !!work.voice)
+    const adjusted =
+      timing.offsetMs === 0 && timing.driftMs === 0
+        ? undefined
+        : voiceWindow(start, end, work.frames, timing)
     const dir = await folder(this.root, id)
     const path = join(dir, dataFile)
     if (!(await lstat(path)).isFile()) throw Error('音频文件无效')
@@ -212,10 +247,13 @@ export class Archive {
     }
     try {
       for (const part of parts) {
-        if (part.start >= end) continue
+        const shift = part.voice ? adjusted : undefined
+        const from = shift?.from ?? start,
+          until = shift?.until ?? end
+        if (part.start >= until || until <= from) continue
         const next = part.start + part.frames
         const stride = part.lead + part.band
-        if (next <= start || !stride) continue
+        if (next <= from || !stride) continue
         const packed = new Float32Array(stride * part.frames)
         const target = Buffer.from(packed.buffer)
         let at = 0
@@ -230,14 +268,14 @@ export class Archive {
           at += bytesRead
         }
         if (crc32(packed) !== part.crc) throw Error('录音校验失败')
-        const begin = Math.max(start, part.start)
+        const begin = Math.max(from, part.start)
         const data = packed.subarray(
           (begin - part.start) * stride,
-          (Math.min(end, next) - part.start) * stride,
+          (Math.min(until, next) - part.start) * stride,
         )
         if (part.media) {
-          const track = part.voice ? out.voice! : out.band
-          let j = (begin - start) * 2
+          const track = part.voice ? (shift?.data ?? out.voice!) : out.band
+          let j = (begin - from) * 2
           for (let i = 0; i < data.length; i += stride, j += 2) {
             if (!part.voice && primary[j / 2]) continue
             track[j] = data[i]!
@@ -245,6 +283,7 @@ export class Archive {
           }
         } else decode(data, part.lead, part.band, out, begin - start)
       }
+      if (adjusted) adjusted.apply(out.voice!)
       return out
     } finally {
       await file.close()

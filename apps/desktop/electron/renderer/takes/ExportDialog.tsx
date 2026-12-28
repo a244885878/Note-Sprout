@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { Alert, Button, Flex, Modal, Progress } from 'antd'
 import { DownloadOutlined } from '@ant-design/icons'
-import type { ExportResult, Work, TakeAPI } from '../../host/takes/model'
+import type { ExportResult, Work, TakeAPI, Alignment } from '../../host/takes/model'
 import { elapsed, size } from './time'
-type Props = { api: TakeAPI; work: Work; levels: number[]; close: () => void }
+type Props = { api: TakeAPI; work: Work; levels: number[]; alignment: Alignment; close: () => void }
 
-export default function ExportDialog({ api, work, levels, close }: Props) {
+export default function ExportDialog({ api, work, levels, alignment, close }: Props) {
   const [open, show] = useState(false)
   useLayoutEffect(() => show(true), [])
   const [percent, update] = useState(0)
@@ -21,7 +21,7 @@ export default function ExportDialog({ api, work, levels, close }: Props) {
     set(undefined)
     busy(true)
     try {
-      set(await api.saveWave({ id: work.id, levels: selected }))
+      set(await api.saveWave({ id: work.id, levels: selected, alignment }))
     } catch {
       set({ status: 'failed' })
     } finally {
@@ -53,6 +53,11 @@ export default function ExportDialog({ api, work, levels, close }: Props) {
             {size(44 + Math.round((work.frames * 147) / 160) * 4)}
           </span>
           <span>{tracks.join('　') || '没有可导出的声部'}</span>
+          {!!selected[2] && (alignment.offsetMs !== 0 || alignment.driftMs !== 0) && (
+            <span>
+              人声起点 {alignment.offsetMs} ms · 末尾另调 {alignment.driftMs} ms
+            </span>
+          )}
         </div>
         <p className="take-empty">
           按当前滑杆混合并保护峰值。单听和演奏室音量只影响试听。源分轨为 48 kHz 浮点

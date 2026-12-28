@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { rate, type TakeAPI, type Work } from '../../host/takes/model'
+import { aligned } from '../../host/takes/alignment'
+import { rate, type TakeAPI, type Work, type Alignment } from '../../host/takes/model'
 import { studio } from '../audio'
 import { playTracks } from '../playTracks'
 
@@ -7,7 +8,10 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
   const player = useRef<ReturnType<typeof playTracks> | null>(null)
   const [playing, play] = useState(false)
   const [position, seek] = useState(0)
-  const [levels, setLevels] = useState([100, 100, 100])
+  const saved = work?.mix?.alignment ?? aligned
+  const [alignment, apply] = useState<Alignment>(saved)
+  const timing = useRef(alignment)
+  const [levels, setLevels] = useState(work?.mix?.levels ?? [100, 100, 100])
   const [solo, select] = useState(-1)
   const [error, setError] = useState(false)
   const seq = useRef(0)
@@ -16,7 +20,8 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
   }
   function pause() {
     seq.current++
-    seek(player.current?.pause() ?? 0)
+    const at = player.current?.pause()
+    if (at !== undefined) seek(at)
     play(false)
   }
   useEffect(() => {
@@ -27,7 +32,9 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
       player.current = null
     }
     seek(0)
-    setLevels([100, 100, 100])
+    setLevels(work?.mix?.levels ?? [100, 100, 100])
+    timing.current = saved
+    apply(saved)
     select(-1)
     setError(false)
     play(false)
@@ -58,7 +65,7 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
         work.voiceRate ? 3 : 2,
         volume,
         async (index) => {
-          const result = await api.read(work.id, index)
+          const result = await api.read(work.id, index, timing.current)
           if (!result) return null
           return result.voice
             ? [result.lead, result.band, result.voice]
@@ -83,6 +90,18 @@ export function useReplay(api: TakeAPI, work: Work | undefined, volume: number) 
     position,
     levels,
     setLevels,
+    alignment,
+    dirty:
+      !!work?.invalidMix ||
+      levels.some((v, k) => v !== (work?.mix?.levels[k] ?? 100)) ||
+      alignment.offsetMs !== saved.offsetMs ||
+      alignment.driftMs !== saved.driftMs,
+    adjust(next: Alignment) {
+      pause()
+      timing.current = next
+      apply(next)
+    },
+    resume,
     solo,
     select,
     error,

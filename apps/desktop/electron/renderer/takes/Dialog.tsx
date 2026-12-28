@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, Modal, Select, Slider, Checkbox } from 'antd'
+import AlignmentDialog from './AlignmentDialog'
 import ExportDialog from './ExportDialog'
 import {
   DownloadOutlined,
@@ -37,12 +38,33 @@ export default function Dialog({ api, volume, begin, close }: Props) {
   const [list, setList] = useState<Work[]>()
   const [id, select] = useState<string>()
   const [error, report] = useState('')
+  const [aligning, align] = useState(false)
+  const [saving, savingMix] = useState(false)
+  const [mixError, failedMix] = useState(false)
   const [exporting, exportMix] = useState(false)
   const [voice, setVoice] = useState(false)
   const request = useRef<AbortController | null>(null)
   const [starting, setStarting] = useState(false)
   const current = list?.find((w) => w.id === id) ?? list?.[0]
   const player = useReplay(api, current, volume)
+  useEffect(() => failedMix(false), [current?.id])
+  async function saveMix() {
+    if (!current || saving) return
+    const mix = { levels: player.levels, alignment: player.alignment }
+    savingMix(true)
+    failedMix(false)
+    try {
+      const ok = await api.saveMix({ id: current.id, ...mix })
+      if (!ok) throw Error()
+      setList((rows) =>
+        rows?.map((w) => (w.id === current.id ? { ...w, mix, invalidMix: false } : w)),
+      )
+    } catch {
+      failedMix(true)
+    } finally {
+      savingMix(false)
+    }
+  }
   async function refresh() {
     try {
       const rows = await api.list()
@@ -120,11 +142,22 @@ export default function Dialog({ api, volume, begin, close }: Props) {
       width="min(40rem,94vw)"
     >
       {holder}
+      {aligning && current && (
+        <AlignmentDialog
+          api={api}
+          work={current}
+          volume={volume}
+          mix={{ levels: player.levels, alignment: player.alignment }}
+          apply={player.adjust}
+          close={() => align(false)}
+        />
+      )}
       {exporting && current && (
         <ExportDialog
           api={api}
           work={current}
           levels={player.levels}
+          alignment={player.alignment}
           close={() => exportMix(false)}
         />
       )}
@@ -176,6 +209,15 @@ export default function Dialog({ api, volume, begin, close }: Props) {
             <Flex gap={6} align="center">
               <Button
                 size="small"
+                onClick={() => void saveMix()}
+                disabled={!player.dirty || starting || !current.frames}
+                loading={saving}
+                aria-label="保存混音"
+              >
+                {!player.dirty && current.mix ? '混音已保存' : '保存混音'}
+              </Button>
+              <Button
+                size="small"
                 aria-label="导出 WAV"
                 icon={<DownloadOutlined aria-hidden />}
                 disabled={
@@ -193,7 +235,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
                 danger
                 aria-label="删除这次录音"
                 icon={<DeleteOutlined />}
-                disabled={starting}
+                disabled={starting || saving}
                 onClick={() => remove(current)}
               >
                 删除
@@ -215,7 +257,7 @@ export default function Dialog({ api, volume, begin, close }: Props) {
               aria-label="选择录音作品"
               value={current.id}
               onChange={select}
-              disabled={starting}
+              disabled={starting || saving}
               options={list?.map((w) => ({ value: w.id, label: w.name + ' · ' + date(w.date) }))}
             />
             <div className="take-summary">
@@ -224,7 +266,35 @@ export default function Dialog({ api, volume, begin, close }: Props) {
               <span>踏板 {current.pedals}</span>
               <span>暂停 {current.pauses}</span>
               <span>变速 {current.speeds}</span>
+              {current.voice && (
+                <Button
+                  size="small"
+                  aria-label="人声对齐"
+                  disabled={starting || saving}
+                  onClick={() => {
+                    player.pause()
+                    align(true)
+                  }}
+                >
+                  人声对齐
+                  {(player.alignment.offsetMs !== 0 || player.alignment.driftMs !== 0) && ' · 已调'}
+                </Button>
+              )}
             </div>
+            {current.invalidMix && (
+              <Alert
+                type="warning"
+                showIcon
+                title="混音设置损坏，已按原始分轨打开。可重新调整并保存。"
+              />
+            )}
+            {mixError && (
+              <Alert
+                type="error"
+                showIcon
+                title="混音没能保存。请检查本机空间后重试，原始分轨仍保留。"
+              />
+            )}
             {current.missingMedia && (
               <Alert showIcon type="warning" title="部分音频未能写入，已保存的片段仍可试听。" />
             )}

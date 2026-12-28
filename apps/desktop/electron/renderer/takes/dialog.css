@@ -116,3 +116,23 @@
   color: var(--muted);
   font-size: 0.93rem;
 }
+
+.alignment-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 7rem;
+  align-items: center;
+  gap: 1rem;
+}
+.alignment-field .ant-input-number {
+  width: 100%;
+}
+.alignment-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.take-summary .ant-btn {
+  margin-left: auto;
+}

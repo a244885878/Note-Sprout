@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { publishWave } from './publishWave'
-import { validMix } from './wav'
+import { validMix, balance } from './mix'
 import type { Recorder } from './recorder'
 import type { Mix, ExportResult } from './model'
 
@@ -69,7 +69,7 @@ export function saveWave(
   background: boolean,
 ): Promise<ExportResult> {
   if (!validMix(value) || recorder.busy || current) return Promise.resolve({ status: 'failed' })
-  const mix: Mix = { id: value.id, levels: Array.from(value.levels) }
+  const mix: Mix = { id: value.id, levels: Array.from(value.levels), alignment: value.alignment }
   const controller = new AbortController()
   const task = save(window, recorder, mix, background, controller.signal)
     .catch((error): ExportResult => ({
@@ -94,6 +94,7 @@ async function save(
   signal: AbortSignal,
 ): Promise<ExportResult> {
   const work = await recorder.archive.describe(mix.id)
+  mix = { id: work.id, ...balance(work, mix) }
   const available = [work.lead, work.band, work.voice]
   if (!mix.levels.some((level, k) => level && available[k])) return { status: 'silent' }
   let output: string

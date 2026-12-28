@@ -21,6 +21,7 @@ ipcRenderer.on('studio:interrupt', (_, failed: boolean) => {
 const studio: Studio = {
   native,
   takes: {
+    saveMix: (mix) => ipcRenderer.invoke('take:save-mix', mix),
     saveWave: (mix) => ipcRenderer.invoke('take:wave', mix),
     cancelWave: () => ipcRenderer.send('take:cancel-wave'),
     onProgress(callback) {
@@ -38,7 +39,7 @@ const studio: Studio = {
     mark: (data) => ipcRenderer.send('take:mark', data),
     stop: () => ipcRenderer.invoke('take:stop'),
     list: () => ipcRenderer.invoke('take:list'),
-    read: (id, index) => ipcRenderer.invoke('take:read', id, index),
+    read: (id, index, alignment) => ipcRenderer.invoke('take:read', id, index, alignment),
     remove: (id) => ipcRenderer.invoke('take:remove', id),
     onEnd(callback) {
       const listener = (_event: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) =>

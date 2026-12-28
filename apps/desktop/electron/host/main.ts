@@ -69,6 +69,15 @@ function recover() {
   if (failed) interrupt(true)
 }
 function listen() {
+  ipcMain.handle('take:save-mix', async (e, value) => {
+    if (!trusted(e) || !recorder || recorder.busy || exporting()) return false
+    try {
+      await recorder.archive.saveMix(value)
+      return true
+    } catch {
+      return false
+    }
+  })
   ipcMain.handle('take:wave', (e, mix) =>
     trusted(e) && win && recorder ? saveWave(win, recorder, mix, background) : { status: 'failed' },
   )
@@ -103,9 +112,9 @@ function listen() {
   ipcMain.handle('take:list', (e) =>
     trusted(e) && recorder ? recorder.archive.list(recorder.current).catch(() => null) : null,
   )
-  ipcMain.handle('take:read', (e, id, index) =>
+  ipcMain.handle('take:read', (e, id, index, alignment) =>
     trusted(e) && recorder && !recorder.busy
-      ? recorder.archive.read(id, index).catch(() => null)
+      ? recorder.archive.read(id, index, alignment).catch(() => null)
       : null,
   )
   ipcMain.handle('take:remove', async (e, id) => {

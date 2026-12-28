@@ -1,21 +1,12 @@
 import { open } from 'node:fs/promises'
 import { Archive } from './archive'
 import { blockFrames, rate, type Mix, type WaveInfo } from './model'
-import { validId } from './writer'
+import { validMix, balance } from './mix'
 
 export const outputRate = 44100
 const radius = 64
 const width = radius * 2
 const perBlock = (blockFrames * 147) / 160
-export function validMix(mix: Mix) {
-  return (
-    !!mix &&
-    validId(mix.id) &&
-    Array.isArray(mix.levels) &&
-    mix.levels.length === 3 &&
-    Array.from(mix.levels).every((n) => Number.isInteger(n) && n >= 0 && n <= 100)
-  )
-}
 function header(frames: number) {
   const bytes = frames * 4
   if (frames < 1 || !Number.isInteger(frames) || bytes + 36 > 0xffffffff)
@@ -82,7 +73,7 @@ async function* chunks(archive: Archive, mix: Mix, total: number) {
   const coeff = makeKernel()
   async function read(index: number) {
     if (index >= count) return new Float32Array()
-    const { lead, band, voice } = await archive.read(mix.id, index)
+    const { lead, band, voice } = await archive.read(mix.id, index, mix.alignment)
     const out = new Float32Array(lead.length)
     for (let i = 0; i < out.length; ++i)
       out[i] = a * lead[i]! + b * band[i]! + c * (voice?.[i] ?? 0)
@@ -113,6 +104,7 @@ export async function encodeWave(
   if (!validMix(mix)) throw Error('无效音量')
   const archive = new Archive(root)
   const work = await archive.describe(mix.id)
+  mix = { id: work.id, ...balance(work, mix) }
   const frames = Math.round((work.frames * 147) / 160)
   const head = header(frames)
   let peak = 0,

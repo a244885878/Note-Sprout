@@ -6,6 +6,8 @@ import { encode } from './codec'
 import { rate, type MediaBlock, type Mark, type Source, type Reason } from './model'
 import type { CaptureBlock } from '../audio'
 
+export const mixFile = 'mix.json'
+export const pendingMix = 'mix.pending'
 export const logFile = 'events.jsonl'
 export const dataFile = 'audio.f32'
 export const validId = (id: string) =>
@@ -22,7 +24,7 @@ export async function folder(root: string, id: string) {
 export async function erase(root: string, id: string) {
   const dir = await folder(root, id)
   // 不递归删除，不跟随链接，只处理这个作品的已知文件。
-  for (const file of [dataFile, logFile]) {
+  for (const file of [mixFile, pendingMix, dataFile, logFile]) {
     try {
       await unlink(join(dir, file))
     } catch (e) {
