@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createNative } from '../electron/renderer/audio'
 import { backingLevel, phraseTarget, prepareMix } from '../electron/renderer/demoMix'
-import type { Command, Studio } from '../electron/host/bridge'
+import { finishRelease } from '../electron/renderer/phraseRelease'
+import { linePoints, type Command, type LeadLine, type Studio } from '../electron/host/bridge'
 import { toneLabels, type Tone } from '../src/piano/timbres'
 import type { DemoEvent } from '../src/library/phrasing'
 
@@ -34,7 +35,7 @@ function bed(first = 2400, last = first) {
   return pcm
 }
 
-function play(samples: DataView, run: DemoEvent[], tone: Tone = 'piano') {
+function play(samples: DataView, run: DemoEvent[], tone: Tone = 'piano', speed = 1, offset = 0) {
   vi.stubGlobal('AudioContext', class {})
   const queue: Command[] = []
   const studio = {
@@ -45,8 +46,8 @@ function play(samples: DataView, run: DemoEvent[], tone: Tone = 'piano') {
   const engine = createNative(studio, tone)
   engine.beginTake()
   engine.nativeBand({ paused: true, pause() {} } as HTMLAudioElement, 0.25, samples, true)
-  const track = engine.prepareDemo(run, 1)
-  for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+  const track = engine.prepareDemo(run, speed)
+  for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start, offset, speed)
   return queue.flatMap((c) => (c.type === 'strike' ? [c.note] : []))
 }
 
@@ -68,6 +69,80 @@ it('全部音色按整句字头起伏，保持原有时间、力度分区和可�
     expect(notes.map((n) => n.leadRms)).toEqual(play(pcm, track, tone).map((n) => n.leadRms))
   }
   expect(track).toEqual(original)
+})
+
+it('句末明确收弱时按乐器轻收，留住起音和原谱时值，续播沿用同一段收声', () => {
+  const pcm = bed()
+  const tail = phrase().slice(-1)
+  const soft = structuredClone(tail)
+  soft[0]!.expression!.levels.fill(0.65, -9).fill(0.2, -5)
+  const weight = new Map<Tone, number>()
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const plain = play(pcm, tail, tone)[0]!
+    const note = play(pcm, soft, tone)[0]!
+    const old = (plain.contour ?? plain.line)!
+    const end = (note.contour ?? note.line)!
+    expect(old.breath, tone).toBeUndefined()
+    expect(end.breath?.dropDb, tone).toBeGreaterThan(3)
+    expect(end.breath!.dropDb).toBeLessThanOrEqual(9)
+    expect(end.breath!.seconds).toBeLessThanOrEqual(note.duration - 0.14)
+    expect(end.after).toBeLessThan(old.after)
+    expect(end.before).toBeGreaterThan(0)
+    expect(end.before).toBeLessThanOrEqual(0.05)
+    expect(note.leadRms).toBe(plain.leadRms)
+    expect(note.at).toBe(plain.at)
+    expect(note.duration).toBe(plain.duration)
+    const resumed = play(pcm, soft, tone, 1, 0.23)[0]!
+    expect(resumed.contour ?? resumed.line).toEqual(end)
+    const slow = play(pcm, soft, tone, 0.5)[0]!
+    const scaled = (slow.contour ?? slow.line)!
+    expect(scaled.breath!.seconds).toBeCloseTo(2 * end.breath!.seconds)
+    weight.set(tone, end.breath!.dropDb)
+  }
+  expect(weight.get('marimba')!).toBeLessThan(weight.get('piano')!)
+  expect(weight.get('flute')!).toBeLessThan(weight.get('organ')!)
+})
+
+it('句尾要有持续收弱的依据，保留弱音、延音、重新起声和改谱边界', () => {
+  const pcm = bed()
+  const first = phrase()[0]!
+  const c = first.expression!
+  const next = { ...phrase()[1]!, start: 0.6 }
+  const end = () => play(pcm, [first, next])[0]!.contour!
+  c.levels.fill(0.25)
+  expect(end().breath).toBeUndefined()
+  c.levels.fill(1).fill(0.1, -2)
+  expect(end().breath).toBeUndefined()
+  c.levels.fill(1).fill(0.2, -8, -2)
+  expect(end().breath).toBeUndefined()
+  c.levels.fill(1).fill(0.2, -8)
+  expect(end().breath!.dropDb).toBeGreaterThan(3)
+  next.expression = undefined
+  expect(end().breath).toBeUndefined()
+  c.brightness = undefined
+  expect(play(pcm, [first])[0]!.contour!.breath).toBeUndefined()
+})
+
+it('收弓不会重复扣除已有的气息渐弱，也不把滑音当作音量变化', () => {
+  function loss(cents: number, db: number) {
+    const motion = Float32Array.from({ length: 2 * linePoints }, (_, i) =>
+      i % 2 ? (db * Math.floor(i / 2)) / (linePoints - 1) : cents,
+    )
+    const line: LeadLine = {
+      entry: 0,
+      attack: 0.005,
+      before: 0,
+      after: 0.085,
+      endDb: 0,
+      motion,
+    }
+    const result = finishRelease('violin', line, { depth: 0.6, seconds: 0.09, duration: 0.22 })
+    expect(result.motion).toBe(motion)
+    return result.breath!.dropDb
+  }
+  expect(loss(-50, -6)).toBeLessThan(loss(-50, 0) - 2)
+  expect(loss(50, -6)).toBeCloseTo(loss(-50, -6))
+  expect(loss(0, 2)).toBeCloseTo(loss(0, 0))
 })
 
 it('伴奏渐弱时主奏可以渐强，力度有界且短暂的强伴奏不主导乐句', () => {

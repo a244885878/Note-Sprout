@@ -1,4 +1,5 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
+import { finishRelease, phraseRelease } from './phraseRelease'
 import { vocalLine } from './vocalLine'
 import { expressionOffset } from './vocalTiming'
 import type { Tone } from '../../src/piano/timbres'
@@ -119,6 +120,7 @@ function phraseEnd(n: DemoEvent) {
 }
 
 type LeadPlan = {
+  ending: ReturnType<typeof phraseRelease>
   contour: LeadContour
   piano: LeadContour
   line: (tone: Tone) => LeadLine
@@ -227,24 +229,28 @@ function lighter(breath: Breath | undefined, scale: number) {
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
 export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const base = plan.contour
-  if (tone === 'piano') return plan.piano
-  if (tone === 'epiano') return base
+  if (tone === 'piano') return finishRelease(tone, plan.piano, plan.ending)
+  if (tone === 'epiano') return finishRelease(tone, base, plan.ending)
   const ringing = tone === 'box' || tone === 'vibraphone'
   // 金属余响在不同音高之间容易盖住新音，已有空隙不计入叠音。重复或句尾保留余响。
   const gap = ringing ? plan.changeGap : undefined
   const limit = gap === undefined ? 0.11 : Math.min(0.11, gap + 0.048)
   const amount = ringing ? 0.14 : tone === 'marimba' ? 0.48 : 0.8
-  return {
-    ...base,
-    breath: lighter(base.breath, tone === 'marimba' ? 0.52 : ringing ? 0.9 : 0.76),
-    warmth:
-      base.warmth === undefined
-        ? undefined
-        : base.warmth * (ringing ? 0.52 : tone === 'marimba' ? 0.72 : 0.86),
-    softness: base.softness * amount,
-    before: gap === undefined ? base.before * (ringing ? 0.5 : 0.85) : 0,
-    after: Math.min(limit, base.after + (ringing ? 0.032 : 0.009)),
-  }
+  return finishRelease(
+    tone,
+    {
+      ...base,
+      breath: lighter(base.breath, tone === 'marimba' ? 0.52 : ringing ? 0.9 : 0.76),
+      warmth:
+        base.warmth === undefined
+          ? undefined
+          : base.warmth * (ringing ? 0.52 : tone === 'marimba' ? 0.72 : 0.86),
+      softness: base.softness * amount,
+      before: gap === undefined ? base.before * (ringing ? 0.5 : 0.85) : 0,
+      after: Math.min(limit, base.after + (ringing ? 0.032 : 0.009)),
+    },
+    plan.ending,
+  )
 }
 
 export function leadTouch(
@@ -264,6 +270,7 @@ export function leadTouch(
   const touch = Math.max(n.legatoTouch ?? 0, n.repeatTouch ?? 0, n.restrike?.touch ?? 0)
   const warmth = touchColor(n, link, touch)
   const breath = breathAtEnd(n, next, speed)
+  const ending = phraseRelease(n, next, speed)
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
   const { support: masked, gain, drop } = balance(prev, n, next, head, pcm)
@@ -283,6 +290,7 @@ export function leadTouch(
   const ease = prev && Math.abs(prev.midi - n.midi) === 1 ? drop : 0
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
+    ending,
     piano: {
       breath: lighter(breath, 0.86),
       warmth,
@@ -294,7 +302,12 @@ export function leadTouch(
     gain: target === undefined ? gain : 10 ** (boostDb / 20),
     target,
     speed,
-    line: (tone: Tone) => vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
+    line: (tone: Tone) =>
+      finishRelease(
+        tone,
+        vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
+        ending,
+      ),
     contour: { breath, warmth, softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。
