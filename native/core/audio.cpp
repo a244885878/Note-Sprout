@@ -44,14 +44,17 @@ struct Zone {
             maximum = std::max(maximum, std::abs(int(s)));
         peak = maximum / 32768.;
     }
-    double demoLevel(double level, double target, double seconds) const {
+    double demoLevel(double level, double target, double seconds, bool sustained) const {
         if (target <= 0 || rms < 1e-6)
             return level;
         // 弱起的短音可能在渐强前就已松键。只补偿缺少的起音能量，最多约 3 dB。
         const double shortfall = std::clamp(1. - seconds / .25, 0., 1.);
         const double lift = 1. + shortfall * std::clamp(1. - attack / rms, 0., .4);
         const double gain = std::max(level, target / rms);
-        return std::min({gain * lift, level * 12. * lift, .58 / strength, .8 * lift / peak});
+        // 慢起音的高峰已经被稳定段包络收住，原先按未处理峰值限定的最大补偿相应折算。
+        const double ceiling = sustained ? response.heldPeak : peak;
+        const double room = sustained ? std::clamp(peak / ceiling, 1., 1.5) : 1.;
+        return std::min({gain * lift, level * 12. * lift * room, .58 / strength, .8 * lift / ceiling});
     }
 };
 struct Track {
@@ -95,6 +98,7 @@ struct Message {
     capture::Tap *start = nullptr;
     bool stop = false;
     ns_contour shape{};
+    ns_line line{};
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -298,7 +302,18 @@ struct ns_engine {
             v->band = message.band;
             // 分区和力度已确定。只调整示范本音的增益，恢复播放时按原音长度计算。
             if (message.leadRms > 0)
-                v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz);
+                v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz,
+                                       message.line.attack > 0);
+            if (message.line.attack) {
+                v->phase += message.line.entry * 24000;
+                v->envelope.connect(z.response, message.line, rate, v->phase, v->step, frame(c.offset),
+                                    frame(c.length));
+                // 留出乐句末尾的渐强空间，包括原始采样的循环段。
+                if (z.response.heldPeak > 0)
+                    v->level = std::min(v->level, .86 / (z.response.heldPeak *
+                                                         std::max(1.f, 1 + v->envelope.endChange)));
+                v->end += v->envelope.tail;
+            }
             if (message.shape.after && !profile && !source && !(bank && bank->keyUp)) {
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
                 v->end += v->envelope.tail;
@@ -332,7 +347,10 @@ struct ns_engine {
                         ((v.hand && v.start <= cursor) || c.op == NS_RETIME))
                         continue;
                     if (c.op == NS_RETIME) {
-                        v.end = frame(c.at) + v.envelope.tail;
+                        const auto stop = frame(c.at);
+                        const auto current = std::max(cursor, v.start);
+                        v.envelope.retime(stop > current ? stop - current : 0);
+                        v.end = stop + v.envelope.tail;
                         if (v.pluck.kind == NS_GUITAR)
                             v.end = std::min(v.end, v.pluck.limit);
                         if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
@@ -395,7 +413,9 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
         (channels != 1 && channels != 2) || loop < 0 || loop >= frames || !(hz > 1 && hz < 24000))
         return -1;
     e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz, {}});
-    e->zones.back().measure();
+    auto &z = e->zones.back();
+    z.measure();
+    z.response.measure(z.samples.data(), z.frames, z.channels, z.loop);
     return static_cast<int>(e->zones.size() - 1);
 }
 int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
@@ -405,7 +425,6 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     if (z.pluck || (!z.isPiano && !z.sample.curve.empty()) ||
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
         return 0;
-    z.response.measure(z.samples.data(), z.frames, z.channels);
     z.isPiano = true;
     return 1;
 }
@@ -480,7 +499,7 @@ uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
 static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0,
-                    ns_contour shape = {}) {
+                    ns_contour shape = {}, ns_line line = {}) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -504,7 +523,10 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
         return 0;
     if (shape.after && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
+    if (line.attack && (c.zone >= local || e->zones[c.zone].isPiano || e->zones[c.zone].pluck))
+        return 0;
     Message message{c, nullptr, nullptr, tailDepth, band, leadRms};
+    message.line = line;
     message.shape = shape;
     return e->push(message);
 }
@@ -532,6 +554,14 @@ int ns_send_lead(ns_engine *e, ns_command c, double rms, ns_contour shape) {
           shape.after >= .01 && shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
         return 0;
     return sendNote(e, c, -1, false, static_cast<float>(rms), shape);
+}
+int ns_send_line(ns_engine *e, ns_command c, double rms, ns_line line) {
+    if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
+        !(line.entry >= 0 && line.entry <= .16 && line.attack >= .002 && line.attack <= .05 &&
+          line.before >= 0 && line.before <= .05 && line.after >= .01 && line.after <= .11 &&
+          line.end_db >= -4 && line.end_db <= 2))
+        return 0;
+    return sendNote(e, c, -1, false, static_cast<float>(rms), {}, line);
 }
 int ns_send_band(ns_engine *e, ns_command c) {
     if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||

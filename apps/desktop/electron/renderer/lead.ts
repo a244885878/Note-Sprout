@@ -1,5 +1,5 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
-import type { LeadContour } from '../host/bridge'
+import type { LeadContour, LeadLine } from '../host/bridge'
 import { backingLevel, leadTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
@@ -62,13 +62,51 @@ function balance(
   }
 }
 
-export function pianoTouch(
+// 同一对音的出音和接音共享交接时间，在快句里最多占下一音的三分之一。
+function handover(left: DemoEvent | undefined, right: DemoEvent | undefined, speed: number) {
+  const separate = { entry: 0, attack: 0.005, before: 0, after: 0.085 }
+  if (
+    !left ||
+    !right ||
+    left.expression?.backingDb === undefined ||
+    right.expression?.backingDb === undefined
+  )
+    return separate
+  const gap = Math.max(0, noteGap(left, right) / speed)
+  if (gap >= 0.08) return separate
+  const amount = contact(left, right)
+  const repeat = left.midi === right.midi
+  const width = Math.max(0.008, Math.min(repeat ? 0.019 : 0.032, right.seconds / speed / 3))
+  const entry = amount > 0.12 ? 0.072 + 0.05 * amount : 0
+  const before = Math.min((left.seconds / speed) * 0.2, 0.014 * (1 - amount) + (repeat ? 0.005 : 0))
+  const attack = entry ? width : 0.005
+  const after = Math.min(0.1, Math.max(0.01, width + 0.012 * (1 - amount) + Math.min(gap, 0.052)))
+  return { entry, attack, before, after }
+}
+
+// 提取持续音前后两段的平均强弱，忽略瞬时抖动。只取轻微的渐强、渐弱，不复刻人声的音高摆动。
+function phraseEnd(n: DemoEvent) {
+  if (!n.expression || n.seconds < 0.15) return 0
+  const { levels } = n.expression
+  const count = Math.floor(levels.length / 3)
+  if (!count) return 0
+  let first = 0,
+    last = 0
+  for (let i = 0; i < count; ++i) {
+    first += levels[i]! ** 2
+    last += levels[levels.length - 1 - i]! ** 2
+  }
+  const change = 10 * Math.log10((last + 0.01) / (first + 0.01))
+  return Math.max(-3.5, Math.min(1.5, 0.45 * change)) * unit((n.seconds - 0.15) / 0.24)
+}
+
+export function leadTouch(
   track: readonly DemoEvent[],
   index: number,
   head: number,
   speed: number,
   pcm?: DataView,
-): { contour: LeadContour; gain: number } | undefined {
+): { contour: LeadContour; line: LeadLine; gain: number; speed: number } | undefined {
   const n = track[index]!
   const curve = n.expression
   if (curve?.backingDb === undefined) return
@@ -79,8 +117,19 @@ export function pianoTouch(
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
   const { support, gain } = balance(prev, n, next, head, pcm)
+  const incoming = handover(prev, n, speed)
+  const outgoing = handover(n, next, speed)
+  const line = {
+    entry: incoming.entry,
+    attack: incoming.attack,
+    before: outgoing.before,
+    after: outgoing.after,
+    endDb: phraseEnd(n),
+  }
   const result = (before: number, after: number) => ({
     gain,
+    speed,
+    line,
     contour: { softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。

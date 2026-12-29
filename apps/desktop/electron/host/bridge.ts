@@ -11,6 +11,27 @@ export const demoBackingGain = 0.71
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
 // 纯演奏参数。before、after 分别为谱面终点前后的制音秒数，support 是琴身补偿上限（dB）。
 export type LeadContour = { softness: number; before: number; after: number; support: number }
+// 弓弦与管乐的采样接入点、换气和收声。entry 用录音秒数，其余时长用实际演奏秒数。
+export type LeadLine = {
+  entry: number
+  attack: number
+  before: number
+  after: number
+  endDb: number
+}
+export const sustainedTones: ReadonlySet<string> = new Set([
+  'violin',
+  'cello',
+  'erhu',
+  'flute',
+  'dizi',
+  'clarinet',
+  'saxophone',
+  'trumpet',
+  'horn',
+  'trombone',
+  'organ',
+])
 export type Strike = {
   id: number
   tone: string
@@ -21,6 +42,7 @@ export type Strike = {
   velocity: number
   leadRms?: number
   contour?: LeadContour
+  line?: LeadLine
   touch?: number
   manual: boolean
   accompaniment?: boolean

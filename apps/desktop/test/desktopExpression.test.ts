@@ -86,7 +86,9 @@ it('只在长音后半程增加被掩盖的琴身，立体声反相不抵消，�
   expect(notes[0]!.contour!.support).toBe(0)
   expect(notes[0]!.leadRms).toBe(notes[1]!.leadRms)
   expect(notes[1]!.contour).toEqual(notes[2]!.contour)
-  expect(notes[2]!.offset).toBe(0.3)
+  // 以半速播放到谱面 300 ms 时，琴弦已实际振动 600 ms。
+  expect(notes[2]!.offset).toBeCloseTo(0.3 / 0.5)
+  expect(notes[2]!.offset + notes[2]!.duration).toBeCloseTo(0.92 / 0.5)
   resumed.retime!(0.2, 0.4, 1.5)
   expect(commands.at(-1)).toMatchObject({
     type: 'retime',
@@ -136,4 +138,57 @@ it('按切换后的音色重新预排，保留手弹、无表情音符、独奏�
   engine.playDemo(track, 0, 0)
   expect(notes).toHaveLength(4)
   for (const n of notes) expect(n.contour).toBeUndefined()
+})
+
+it('弓弦与管乐连句时从稳定段接入，重起和换气处保留真实起音', () => {
+  const { engine, notes } = setup()
+  const pair = (gap: number, dip: number) => {
+    const track = [note(0, 60, 0.22, dip), note(0.22 + gap, 62, 0.19)]
+    for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+    return notes.slice(-2)
+  }
+  for (const tone of [
+    'violin',
+    'cello',
+    'erhu',
+    'flute',
+    'dizi',
+    'saxophone',
+    'clarinet',
+    'trumpet',
+    'trombone',
+    'horn',
+    'organ',
+  ] as const) {
+    engine.changeTone(tone)
+    const [left, right] = pair(0, 0)
+    expect(left!.line!.entry).toBe(0)
+    expect(left!.line!.after).toBeLessThan(0.05)
+    expect(right!.line!.entry).toBeGreaterThan(0.06)
+    expect(right!.line!.attack).toBeLessThanOrEqual(left!.line!.after)
+    expect(right!.contour).toBeUndefined()
+    expect(right).toMatchObject({ at: 0.22, duration: 0.19, offset: 0, midi: 62, tone })
+    expect(pair(0, 10)[1]!.line!.entry).toBe(0)
+    expect(pair(0.18, 0)[1]!.line!.entry).toBe(0)
+  }
+})
+
+it('使用原有强弱曲线塑造持续音，不添加新事件、不移动原谱，极短音和变速仍有界', () => {
+  const { engine, notes } = setup()
+  engine.changeTone('violin')
+  const long = note(0, 60, 0.8)
+  long.expression!.levels.fill(0.2, 52)
+  const track = [long, note(0.8, 62, 0.03), note(0.83, 63, 0.09)]
+  const snapshot = structuredClone(track)
+  for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start / 1.5, 0, 1.5)
+  expect(notes).toHaveLength(3)
+  expect(track).toEqual(snapshot)
+  expect(notes[0]!.line!.endDb).toBeLessThan(-1)
+  expect(notes[1]!.line!.attack).toBeLessThanOrEqual(0.012)
+  engine.playDemo(track, 0, 0, 0.46, 1.5)
+  expect(notes.at(-1)!.offset).toBeCloseTo(0.46 / 1.5)
+  expect(notes.at(-1)!.duration + notes.at(-1)!.offset).toBeCloseTo(0.8 / 1.5)
+  engine.beginTake()
+  engine.playDemo(track, 1, 0)
+  expect(notes.at(-1)!.line).toBeUndefined()
 })

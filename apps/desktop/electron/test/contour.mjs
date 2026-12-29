@@ -78,3 +78,135 @@ export function verifyContour(openAudio) {
     engine.close()
   }
 }
+
+// 分别渲染相邻两颗音，避免仅看混合响度时把拖着的旧音当成已经奏响的新音。
+export function verifyHandover(openAudio) {
+  const tones = [
+    'violin',
+    'cello',
+    'erhu',
+    'flute',
+    'dizi',
+    'clarinet',
+    'saxophone',
+    'horn',
+    'trumpet',
+    'trombone',
+    'organ',
+  ]
+  const engine = openAudio('offline', undefined, new Set(tones))
+  let id = 0
+  const line = { entry: 0.12, attack: 0.032, before: 0, after: 0.032, endDb: -2.5 }
+  const render = (tone, change = {}, block = rate) => {
+    const note = {
+      tone,
+      midi: 64,
+      velocity: 72,
+      manual: false,
+      id: ++id,
+      at: engine.poll().seconds,
+      duration: 0.4,
+      offset: 0,
+      leadRms: 0.085,
+      ...change,
+    }
+    assert.ok(engine.command({ type: 'strike', note }))
+    const out = new Float32Array(rate * 2)
+    for (let i = 0; i < rate; i += block) out.set(engine.render(Math.min(rate - i, block)), i * 2)
+    assert.equal(engine.poll().voices, 0)
+    return out
+  }
+  try {
+    for (const tone of tones) {
+      const plain = render(tone)
+      const end = render(tone, { line: { ...line, entry: 0, attack: 0.005 } })
+      const start = render(tone, { line })
+      assert.ok(power(plain, 440, 480) > 0)
+      assert.ok(power(end, 400, 417) > 0)
+      assert.equal(power(end, 433, 480), 0, tone + ' 旧音拖进下一音')
+      assert.ok(power(start, 32, 68) > 0.00004, tone + ' 换音过轻')
+      assert.ok(power(start, 0, 5) < power(start, 22, 47), tone + ' 接入突跳')
+      assert.deepEqual(start, render(tone, { line }, 163))
+      const resumed = render(tone, { line, offset: 0.15, duration: 0.25 })
+      for (let i = 300; i < 43000; i++) assert.ok(Math.abs(resumed[i] - start[i + 14400]) < 0.00001)
+    }
+    // 慢起音分区即使轻奏也要有清楚的琴身；最强的句尾渐强仍须留有余量。
+    assert.ok(engine.command({ type: 'gain', value: 1 }))
+    engine.render(4800)
+    for (const midi of [49, 57, 67, 73]) {
+      const soft = render('cello', {
+        midi,
+        velocity: 25,
+        duration: 0.6,
+        leadRms: 0.118,
+        line: { ...line, entry: 0.11, endDb: -1 },
+      })
+      assert.ok(10 * Math.log10(power(soft, 0, 200)) > -23, '大提琴轻触被压得过低')
+      const strong = render('cello', {
+        midi,
+        velocity: 118,
+        duration: 0.94,
+        leadRms: 0.18,
+        line: { ...line, endDb: 1.5 },
+      })
+      assert.ok(
+        strong.every((x) => Math.abs(x) < 0.9),
+        '大提琴渐强缺少峰值余量',
+      )
+    }
+    // 延长正在收声的长音，变速发生的第一帧仍须接续原来的强弱，而非跳回较响的音头。
+    const ref = render('violin', { line })
+    const at = engine.poll().seconds
+    assert.ok(
+      engine.command({
+        type: 'strike',
+        note: {
+          id: ++id,
+          tone: 'violin',
+          midi: 64,
+          velocity: 72,
+          manual: false,
+          at,
+          duration: 0.4,
+          offset: 0,
+          leadRms: 0.085,
+          line,
+        },
+      }),
+    )
+    engine.render(14400)
+    assert.ok(engine.command({ type: 'retime', id, end: at + 0.8 }))
+    const changed = engine.render(36000)
+    assert.ok(Math.abs(changed[0] - ref[28800]) < 0.00001, '变速导致音量突跳')
+    assert.equal(engine.poll().voices, 0)
+    for (const change of [
+      { manual: true },
+      { tone: 'piano' },
+      { tone: 'acoustic' },
+      { leadRms: undefined },
+      { line: null },
+      { line: { ...line, attack: 0 } },
+      { line: { ...line, entry: 0.5 } },
+      { line: { ...line, endDb: 3 } },
+    ]) {
+      const note = {
+        tone: 'violin',
+        midi: 64,
+        id: ++id,
+        at: 0,
+        velocity: 70,
+        manual: false,
+        duration: 0.3,
+        offset: 0,
+        leadRms: 0.08,
+        line,
+        ...change,
+      }
+      assert.equal(engine.command({ type: 'strike', note }), false)
+    }
+    assert.equal(engine.poll().dropped, 0)
+    console.log('通过弓弦和管乐换音、续播、声部隔离与参数边界', tones.length)
+  } finally {
+    engine.close()
+  }
+}

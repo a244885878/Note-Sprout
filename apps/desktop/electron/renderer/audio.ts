@@ -1,6 +1,6 @@
-import { demoBackingGain, type Studio, type Strike } from '../host/bridge'
+import { demoBackingGain, sustainedTones, type Studio, type Strike } from '../host/bridge'
 import { backingLevel, leadTarget } from './demoMix'
-import { pianoTouch } from './lead'
+import { leadTouch } from './lead'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
@@ -184,7 +184,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     written?: number,
     dynamics?: { gain: number; lift: number; speed: number; tail?: number },
     backingDb?: number,
-    piano?: ReturnType<typeof pianoTouch>,
+    plan?: ReturnType<typeof leadTouch>,
   ): Release {
     let id = 0
     let lift = 0,
@@ -215,9 +215,12 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       if (backingDb !== undefined) {
         const touch = (note.velocity * 1.35) / timbres[tone].gain
         note.leadRms = leadTarget(backingDb, touch)
-        if (tone === 'piano' && piano) {
-          note.contour = piano.contour
-          note.leadRms = Math.min(0.18, note.leadRms * piano.gain)
+        if (plan && (tone === 'piano' || sustainedTones.has(tone))) {
+          // offset 是原谱秒数；采样实际振动时间与剩余时长一样随演奏速度换算。
+          note.offset = offset / plan.speed
+          if (tone === 'piano') note.contour = plan.contour
+          else note.line = plan.line
+          note.leadRms = Math.min(0.18, note.leadRms * plan.gain)
         }
       }
       id = note.id
@@ -319,7 +322,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         n.seconds,
         shape ? { ...phrasedTouch(shape, index), speed } : undefined,
         head,
-        head !== undefined && !shape ? pianoTouch(track, index, head, speed, cached) : undefined,
+        head !== undefined && !shape ? leadTouch(track, index, head, speed, cached) : undefined,
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

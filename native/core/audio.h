@@ -69,6 +69,11 @@ typedef struct {
     double softness, before, after, support;
 } ns_contour;
 int ns_send_lead(ns_engine *, ns_command command, double rms, ns_contour shape);
+// 连奏使用录音中已进入稳定发声的片段，entry 为录音秒数，attack 为输入淡入秒数。
+typedef struct {
+    double entry, attack, before, after, end_db;
+} ns_line;
+int ns_send_line(ns_engine *, ns_command command, double rms, ns_line line);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);
 void ns_render(ns_engine *, float *stereo, unsigned frames);

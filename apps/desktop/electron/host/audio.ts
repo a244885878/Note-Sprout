@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { demoBackingGain, type Command } from './bridge'
+import { demoBackingGain, sustainedTones, type Command } from './bridge'
 import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
@@ -21,6 +21,16 @@ export type CaptureBlock = {
   samples: Float32Array
   events: Float64Array
 }
+type LeadArgs = [
+  id: number,
+  zone: number,
+  midi: number,
+  at: number,
+  duration: number,
+  offset: number,
+  velocity: number,
+  rms: number,
+]
 type Addon = {
   phrasing(beatUs: number, line: Int32Array): Int32Array
   init(version: number): number
@@ -36,18 +46,17 @@ type Addon = {
   status(): Status
   send(...args: number[]): number
   lead(
-    id: number,
-    zone: number,
-    midi: number,
-    at: number,
-    duration: number,
-    offset: number,
-    velocity: number,
-    rms: number,
-    softness: number,
-    before: number,
-    after: number,
-    support: number,
+    ...args: [...LeadArgs, softness: number, before: number, after: number, support: number]
+  ): number
+  line(
+    ...args: [
+      ...LeadArgs,
+      entry: number,
+      attack: number,
+      before: number,
+      after: number,
+      endDb: number,
+    ]
   ): number
   band(...args: number[]): number
   beginCapture(): number
@@ -177,6 +186,17 @@ export function openAudio(
           !range(n.velocity, 0, 127) ||
           (n.leadRms !== undefined &&
             (n.manual || n.accompaniment || !range(n.leadRms, 0, 0.18))) ||
+          (n.line !== undefined &&
+            (!n.line ||
+              !n.leadRms ||
+              n.contour !== undefined ||
+              n.tail !== undefined ||
+              !sustainedTones.has(n.tone) ||
+              !range(n.line.entry, 0, 0.16) ||
+              !range(n.line.attack, 0.002, 0.05) ||
+              !range(n.line.before, 0, 0.05) ||
+              !range(n.line.after, 0.01, 0.11) ||
+              !range(n.line.endDb, -4, 2))) ||
           (n.contour !== undefined &&
             (!n.contour ||
               !n.leadRms ||
@@ -207,9 +227,8 @@ export function openAudio(
           local ??
           bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
             .index
-        if (n.contour && n.leadRms && local === undefined) {
-          const { softness, before, after, support } = n.contour
-          return !!addon.lead(
+        if (n.leadRms && local === undefined && (n.line || n.contour)) {
+          const args: LeadArgs = [
             n.id,
             zone,
             n.midi,
@@ -218,11 +237,13 @@ export function openAudio(
             n.offset,
             n.velocity,
             n.leadRms,
-            softness,
-            before,
-            after,
-            support,
-          )
+          ]
+          if (n.line) {
+            const { entry, attack, before, after, endDb } = n.line
+            return !!addon.line(...args, entry, attack, before, after, endDb)
+          }
+          const { softness, before, after, support } = n.contour!
+          return !!addon.lead(...args, softness, before, after, support)
         }
         if (n.leadRms !== undefined)
           return !!addon.send(
