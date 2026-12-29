@@ -156,6 +156,7 @@ void stabilize(piano::Sample &result, const int16_t *pcm, int frames, int loop, 
         measure(pcm, n, hz, order, windows.data());
 
     std::array<double, maxPoints> original{}, residual{};
+    std::array<bool, maxPoints> reliable{};
     int valid = 0, left = 0;
     for (int i = 0; i < n; ++i) {
         const double t = (radius + i * hop) / double(rate);
@@ -167,11 +168,34 @@ void stabilize(piano::Sample &result, const int16_t *pcm, int frames, int loop, 
         double offset;
         if (windows[i].offset(offset)) {
             ++valid;
+            reliable[i] = true;
             residual[i] = offset + original[i];
         }
     }
     if (valid < 5 || valid * 2 < n)
         return;
+    // 乐器的基音和泛音短暂分歧时，校音量突然归零会让长音晃一下。
+    // 只填补一到两窗，两侧偏向一致且中间的基音也支持时才延续校音。
+    for (int i = 1; i < n - 1; ++i) {
+        if (reliable[i])
+            continue;
+        const int left = i - 1;
+        while (i < n && !reliable[i])
+            ++i;
+        if (i == n || i - left > 3 || residual[left] * residual[i] <= 0)
+            continue;
+        for (int j = left + 1; j < i; ++j) {
+            const auto &w = windows[j];
+            const auto base = w.partials[0];
+            const auto heard = base.cents + original[j];
+            if (w.peak < 1.e-5 || base.power < w.peak * .5 || std::abs(base.cents) > 80 ||
+                heard * residual[left] <= 0)
+                continue;
+            const double amount = double(j - left) / (i - left);
+            const double center = residual[left] + amount * (residual[i] - residual[left]);
+            residual[j] = std::clamp(heard, std::min(0., center - 6), std::max(0., center + 6));
+        }
+    }
     std::array<double, 2 * maxPoints> points{};
     for (int i = 0; i < n; ++i) {
         // 相邻帧不支持的孤立偏差最多再保留 5 音分。单次校正不超过 12.6 音分。

@@ -66,6 +66,7 @@ export function verifyIntonation(openAudio) {
     }
     verifyHammer(engine)
     verifySteadyLine(engine)
+    verifyCelloBody(engine)
     assert.equal(engine.poll().dropped, 0)
     console.log('乐队示范持续音偏差（音分）', errors)
     for (const [tone, cents] of Object.entries(errors))
@@ -135,6 +136,43 @@ function verifySteadyLine(engine) {
       tone + ' 回环段没有收住重复的摆动或丢失自然变化',
     )
     assert.deepEqual(drift(), raw, '非人声曲线不应复用局部修正')
+  }
+}
+
+// 同一大提琴采样移至三个相邻键。泛音强弱交替时，基音不应突然偏离。
+function verifyCelloBody(engine) {
+  let id = 800
+  for (const midi of [57, 58, 59]) {
+    for (const entry of [0, 0.1]) {
+      const note = {
+        id: ++id,
+        tone: 'cello',
+        midi,
+        velocity: 68,
+        at: engine.poll().seconds,
+        manual: false,
+        duration: 0.94,
+        offset: 0,
+        leadRms: 0.08,
+        line: {
+          entry,
+          attack: 0.006,
+          before: 0,
+          after: 0.04,
+          endDb: 0,
+          motion: new Float32Array(50),
+        },
+      }
+      assert.ok(engine.command({ type: 'strike', note }))
+      const pcm = engine.render(48000)
+      const hz = 440 * 2 ** ((midi - 69) / 12)
+      let peak = 0
+      for (let start = 310; start < 895; start += 5) {
+        const drift = phaseDrift(pcm, hz, 0, start + 40, start)
+        peak = Math.max(peak, Math.abs(1200 * Math.log2(1 + drift / (2 * Math.PI * hz * 0.04))))
+      }
+      assert.ok(peak < 25, '大提琴琴身音高突然偏离 ' + peak + ' 音分')
+    }
   }
 }
 

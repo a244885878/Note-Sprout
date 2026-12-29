@@ -501,6 +501,51 @@ it('跨音区重新运弓时连续发声仍能保留支撑，真正换气时允�
   expect(notes[0]!.line!.motion!.at(-1)!).toBeGreaterThan(notes[2]!.line!.motion!.at(-1)! + 2)
 })
 
+it('弓弦和管乐在唱稳时抑制微小偏差，短暂回到本音时仍有收放', () => {
+  const { engine, notes } = setup()
+  const n = note(0, 64, 0.48)
+  const curve = n.expression!
+  curve.brightness = Array(48).fill(40)
+  const play = (tone: Tone) => {
+    engine.changeTone(tone)
+    engine.playDemo([n], 0, 0)
+    return notes.at(-1)!.line!.motion!
+  }
+  for (const tone of [
+    'violin',
+    'cello',
+    'erhu',
+    'flute',
+    'dizi',
+    'clarinet',
+    'saxophone',
+    'trumpet',
+    'trombone',
+    'horn',
+  ] as const) {
+    curve.cents.fill(0).fill(10, 0, 7)
+    expect(Math.abs(play(tone)[0]!), tone).toBeLessThan(3)
+    for (const sign of [-1, 1]) {
+      curve.cents.fill(36 * sign).fill(0, 21, 27)
+      const motion = play(tone)
+      expect(sign * motion[20]!, tone).toBeGreaterThan(6)
+      expect(motion[24]).toBe(0)
+      expect(sign * motion[28]!, tone).toBeGreaterThan(6)
+      expect(Math.abs(motion[8]!)).toBeLessThan(0.01)
+      expect(motion.every((x, i) => i % 2 || Math.abs(x) <= 65)).toBe(true)
+    }
+  }
+  expect(play('organ').every((v, i) => i % 2 || v === 0)).toBe(true)
+  curve.cents.fill(36).fill(0, 21, 27)
+  curve.levels.fill(0.08, 19, 27)
+  const breath = play('violin')
+  expect(Math.abs(breath[18]!)).toBeLessThan(0.01)
+  expect(Math.abs(breath[28]!)).toBeLessThan(0.01)
+  curve.levels.fill(1)
+  curve.cents.fill(36)
+  expect(play('violin').every((v, i) => i % 2 || v === 0)).toBe(true)
+})
+
 it('滑音速率限制只缩小突出点，不把滑音拖进已经唱准的中段', () => {
   const { engine, notes } = setup()
   engine.changeTone('violin')
