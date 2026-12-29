@@ -109,6 +109,31 @@ export function verifyContour(openAudio) {
   }
 }
 
+// 同一个键用两档力度、三种连奏切入位置，与独立起音分别比较。
+// 分乐器检查，避免多个采样分区的轻重偏差互相抵消。
+function checkEntries(tones, render) {
+  for (const tone of tones) {
+    const differences = []
+    for (const midi of [48, 53, 57, 60, 63, 67, 71, 74, 78, 82]) {
+      for (const leadRms of [0.08, 0.14]) {
+        const test = (entry, attack) => {
+          const line = { entry, attack, before: 0, after: 0.04, endDb: 0 }
+          const pcm = render(tone, { midi, velocity: 68, leadRms, line })
+          return 10 * Math.log10(power(pcm, 10, 140))
+        }
+        const single = test(0, 0.005)
+        for (const joined of [test(0.08, 0.032), test(0.105, 0.032), test(0.122, 0.019)]) {
+          const delta = Math.abs(single - joined)
+          assert.ok(delta < 1.25, `${tone} ${midi} 同力度接音落差 ${delta} dB`)
+          differences.push(delta)
+        }
+      }
+    }
+    const mean = differences.reduce((a, b) => a + b, 0) / differences.length
+    assert.ok(mean < 0.55, tone + ' 独立起音与连奏平均落差过大')
+  }
+}
+
 // 分别渲染相邻两颗音，避免仅看混合响度时把拖着的旧音当成已经奏响的新音。
 export function verifyHandover(openAudio) {
   const tones = [
@@ -163,6 +188,7 @@ export function verifyHandover(openAudio) {
     // 慢起音分区即使轻奏也要有清楚的琴身；最强的句尾渐强仍须留有余量。
     assert.ok(engine.command({ type: 'gain', value: 1 }))
     engine.render(4800)
+    checkEntries(tones, render)
     for (const midi of [49, 57, 67, 73]) {
       const soft = render('cello', {
         midi,

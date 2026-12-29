@@ -23,10 +23,17 @@ struct Attack {
 struct Response {
     static constexpr int last = 16;
     std::array<float, last + 1> level{}, masked{}, held{};
-    double heldPeak = 0;
+    double heldPeak = 0, openingPeak = 0;
     int onset = 0;
     float strikeLift = 0;
+    // 起音后 480 ms 内的累计功率，每 5 ms 一个点，已计入持续音包络。
+    static constexpr int block = 120, blocks = 96, earlyBlocks = 80;
+    std::array<float, blocks + 1> opening{};
     void measure(const int16_t *samples, int frames, int channels, int loop);
+    double lineGain(double entry, double ratio, double seconds, double limit) const;
+
+  private:
+    void measureOpening(const int16_t *samples, int frames, int channels, double head);
 };
 
 // 控制线程把原唱曲线转换为速率与线性增益，随指令复制。音频线程不持有
@@ -79,7 +86,7 @@ struct Envelope {
     float soft = 0, support = 0, remaining = 1;
     void begin(const Response &response, ns_contour shape, unsigned rate, double phase, double advance);
     uint64_t age = 0, attack = 0;
-    float endChange = 0;
+    float endChange = 0, opening = 0, relax = 0;
     double progress = 0, increment = 0, ratio = 1;
     Motion motion;
     Breath breath;
@@ -127,11 +134,14 @@ struct Envelope {
             return gain * remaining;
 
         // 单声部内按功率交接，短暂重叠不叠加出两份满幅琴声。渐弱只读原谱的大致走向。
-        const float opening = age >= attack ? 1.f : ease(static_cast<float>(age) / attack);
+        // 字头修正只管前 120 ms，随后 120 ms 内平滑交回原来的运弓和气息。
+        if (opening)
+            gain *= 1 + opening * ease(std::clamp(2.f - age * relax, 0.f, 1.f));
+        const float fade = age >= attack ? 1.f : ease(static_cast<float>(age) / attack);
         const float contour = ease(std::clamp((static_cast<float>(progress) - .23f) / .7f, 0.f, 1.f));
         progress = std::min(1., progress + increment);
         ++age;
-        return gain * std::sqrt(opening * remaining) * (1 + endChange * contour);
+        return gain * std::sqrt(fade * remaining) * (1 + endChange * contour);
     }
 };
 } // namespace lead

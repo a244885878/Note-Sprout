@@ -111,7 +111,6 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
     if (head > 1 && frames >= 4800) {
         double early = 0;
         bool found = false;
-        constexpr int block = 120; // 5 ms
         for (int start = 0; start < 1200; start += block) {
             double power = 0;
             for (int ch = 0; ch < channels; ++ch)
@@ -153,6 +152,72 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
             }
         heldPeak = std::max(heldPeak, gain * peak / 32768.);
     }
+    measureOpening(samples, frames, channels, head);
+}
+
+// 采样首段的强弱并不代表连奏切入时的音量。加载时按实际包络累计，
+// 只统计录音第一遍，循环从录音末尾才跳回 loop。短采样不推断缺失的稳定段。
+void Response::measureOpening(const int16_t *samples, int frames, int channels, double head) {
+    constexpr int stride = 2400;
+    opening.fill(0);
+    openingPeak = 0;
+    if (head <= 1)
+        return;
+    const int count = std::min(blocks, frames / block);
+    const auto levelAt = [&](double t) {
+        const int n = static_cast<int>(t);
+        return held[n] + (held[n + 1] - held[n]) * (t - n);
+    };
+    double sum = 0;
+    for (int i = 0; i < count; ++i) {
+        const int j = i * block / stride;
+        int peak = 0;
+        const double delta = (held[j + 1] - held[j]) / stride;
+        for (int k = i * block; k < (i + 1) * block; ++k) {
+            const double gain = held[j] + (k - j * stride) * delta;
+            for (int ch = 0; ch < channels; ++ch) {
+                const int sample = samples[frames * ch + k];
+                peak = std::max(peak, std::abs(sample));
+                const double value = sample * gain;
+                sum += value * value;
+            }
+        }
+        opening[i + 1] = static_cast<float>(sum / (head * channels * block));
+        if (count >= earlyBlocks && i < earlyBlocks) {
+            // 校音最多 100 音分，采样位置与包络进度相差不超过 7%。包含插值的
+            // 相邻帧及这个区间内的包络折点，不使用几百毫秒后才到达的峰值。
+            const auto from = std::max(0., (i * block - 1) * .93 / stride);
+            const auto to = (i + 1) * block * 1.07 / stride;
+            auto high = std::max(levelAt(from), levelAt(to));
+            if (std::ceil(from) <= to)
+                high = std::max(high, levelAt(std::ceil(from)));
+            openingPeak = std::max(openingPeak, high * peak / 32768.);
+        }
+    }
+}
+
+double Response::lineGain(double entry, double ratio, double seconds, double limit) const {
+    // 以原始音长和录音位置查询，暂停恢复不随偏移量重新校准。
+    const auto at = entry ? entry * 200 : double(onset) / block;
+    const auto begin = at + 2 * ratio;
+    const auto end = at + std::clamp(seconds, .08, .14) * 200 * ratio;
+    if (end > blocks || !opening[static_cast<int>(std::ceil(end))])
+        return 1;
+    const auto power = [&](double p) {
+        const auto i = std::min(blocks - 1, static_cast<int>(p));
+        return opening[i] + (opening[i + 1] - opening[i]) * (p - i);
+    };
+    const auto mean = (power(end) - power(begin)) / (end - begin);
+    if (mean < 1e-5)
+        return 1;
+    // 以开头两个 100 ms 中更饱满的一段为参照，最多保留约 0.5 dB 的实音。
+    const double ref = std::clamp(std::max(opening[20], opening[40] - opening[20]) / 20., 1., 1.12);
+    const double adjust = std::clamp(1. + .86 * (std::sqrt(ref / mean) - 1.), .77, 1.3);
+    // 240 ms 的修正段即使叠加 65 音分滑音、校音和插值仍在前 400 ms 内，
+    // 才允许按起音段本身的峰值留余量。其余情况沿用整段上限。
+    const bool early = openingPeak > 0 && (at + 50 * ratio) * 1.07 + .2 < earlyBlocks;
+    const auto peak = early ? std::min(heldPeak, openingPeak) : heldPeak;
+    return std::min(adjust, limit / peak);
 }
 
 bool Motion::set(const float *pairs, int length) {
@@ -204,6 +269,7 @@ void Envelope::connect(const Response &response, ns_line line, unsigned rate, do
                        double advance, uint64_t offset, uint64_t length) {
     begin(response, {0, line.before, line.after, 0}, rate, phase, advance);
     age = offset;
+    relax = 1.f / (.12f * rate);
     attack = std::llround(line.attack * rate);
     progress = static_cast<double>(offset) / std::max<uint64_t>(1, offset + length);
     retime(length);

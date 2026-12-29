@@ -339,9 +339,18 @@ struct ns_engine {
                 v->envelope.connect(z.response, message.line, rate, v->phase, v->step, frame(c.offset),
                                     frame(c.length));
                 // 留出乐句末尾的渐强空间，包括原始采样的循环段。
-                if (z.response.heldPeak > 0)
-                    v->level = std::min(v->level, .86 / (z.response.heldPeak * message.motion.peak *
-                                                         std::max(1.f, 1 + v->envelope.endChange)));
+                if (z.response.heldPeak > 0 && v->level > 0) {
+                    const auto peak = message.motion.peak * std::max(1.f, 1 + v->envelope.endChange);
+                    const auto limit = std::min(.8, .86 / peak);
+                    v->level = std::min(v->level, limit / z.response.heldPeak);
+                    auto gain = z.response.lineGain(message.line.entry, pitch / z.hz,
+                                                    c.offset + c.length, limit / v->level);
+                    // 已经受采样峰值或触键力度约束时，不把同一份衰减再扣一次。
+                    if (gain < 1 && z.rms > 1e-6)
+                        gain = std::min(1., gain * std::max(1., message.leadRms / (z.rms * v->level)));
+                    if (std::abs(gain - 1) > .01)
+                        v->envelope.opening = static_cast<float>(gain - 1);
+                }
                 v->end += v->envelope.tail;
             }
             if (message.shape.after && !source &&

@@ -558,14 +558,20 @@ static void plucked() {
     std::puts("PASS: music box strike, guitar response, bounded decay and panic, 88 voices x5 rates");
 }
 
-// 固定频率的校验信号，无乐曲数据。前者含 30 ms 空白，后者具有高峰均比。
+// 固定频率的校验信号，依次测试开头空白、高峰均比、慢起弓及短促强起。
 static void leadAttacks() {
     constexpr int frames = 12000;
     std::vector<int16_t> wave(frames);
-    for (int kind : {0, 1}) {
+    for (int kind : {0, 1, 2, 3}) {
         for (int i = 0; i < frames; ++i) {
             const double angle = 6.283185307179586 * 200 * i / 24000;
-            const double env = kind ? (i % 24 == 0 ? 6.2 : 1.) : std::clamp((i - 720.) / 1480., 0., 1.);
+            double env = std::clamp((i - 720.) / 1480., 0., 1.);
+            if (kind == 1)
+                env = i % 24 == 0 ? 6.2 : 1.;
+            if (kind == 2)
+                env = .15 + .85 * std::clamp(i / 3500., 0., 1.);
+            if (kind == 3)
+                env = 1.45 - .68 * std::clamp((i - 1500.) / 1700., 0., 1.);
             wave[i] = std::lround(4000 * env * std::cos(angle));
         }
         for (int rate : {32000, 44100, 48000, 96000}) {
@@ -590,9 +596,9 @@ static void leadAttacks() {
                     CHECK(start < rate * .019);
                 return power;
             };
-            if (!kind) {
+            if (kind != 1) {
                 const double onset = play(.08, 0, 1), linked = play(.08, .12, 2);
-                CHECK(onset > linked * .62 && onset < linked * 1.25);
+                CHECK(onset > linked * .79 && onset < linked * 1.26);
             } else {
                 const double light = play(.11, 0, 1), heavy = play(.15, 0, 2);
                 CHECK(heavy > light * 1.26);
