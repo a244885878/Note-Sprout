@@ -253,6 +253,7 @@ export function leadTouch(
   head: number,
   speed: number,
   pcm?: DataView,
+  boostDb = 0,
 ): LeadPlan | undefined {
   const n = track[index]!
   const curve = n.expression
@@ -290,7 +291,7 @@ export function leadTouch(
       after: pianoAfter,
       support,
     },
-    gain: target === undefined ? gain : 1,
+    gain: target === undefined ? gain : 10 ** (boostDb / 20),
     target,
     speed,
     line: (tone: Tone) => vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),

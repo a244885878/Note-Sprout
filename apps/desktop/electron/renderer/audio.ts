@@ -5,7 +5,7 @@ import {
   type Studio,
   type Strike,
 } from '../host/bridge'
-import { backingLevel, leadTarget } from './demoMix'
+import { backingLevel, leadTarget, prepareMix } from './demoMix'
 import { vocalTiming } from './vocalTiming'
 import { leadTouch, struckContour } from './lead'
 import type { createSynth, Tone } from '../../src/piano/sound'
@@ -154,6 +154,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
   let media: AudioContext | undefined
   let cached: DataView | undefined
   let balanceDemo = false
+  let mix: ReturnType<typeof prepareMix>
   const scheduled = new Map<number, { start: number; replace: () => void }>()
   const time = () => api.time()
   const context = {
@@ -288,15 +289,21 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       for (const item of scheduled.values()) item.replace()
     },
     prepareDemo(track, speed) {
-      return balanceDemo && !selectedShape(track) ? vocalTiming(track, tone, speed) : track
+      mix = undefined
+      if (!balanceDemo || selectedShape(track)) return track
+      const played = vocalTiming(track, tone, speed)
+      mix = prepareMix(played, cached)
+      return played
     },
     beginTake() {
       balanceDemo = false
+      mix = undefined
       prune()
       api.send({ type: 'beginTake' })
     },
     nativeBand(player, eighth, samples, vocalDemo = false) {
       balanceDemo = vocalDemo
+      mix = undefined
       if (cached !== samples) {
         api.load(
           samples
@@ -321,6 +328,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       const n = track[index]!
       const shape = selectedShape(track)
       const head = balanceDemo ? backingLevel(n, cached) : undefined
+      const boost = mix?.track === track ? mix.boost[index] : 0
       return voice(
         n.midi,
         at,
@@ -334,7 +342,9 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         n.seconds,
         shape ? { ...phrasedTouch(shape, index), speed } : undefined,
         head,
-        head !== undefined && !shape ? leadTouch(track, index, head, speed, cached) : undefined,
+        head !== undefined && !shape
+          ? leadTouch(track, index, head, speed, cached, boost)
+          : undefined,
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

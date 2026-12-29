@@ -1,19 +1,41 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
+import { demoBackingGain } from '../host/bridge'
 
-// 分开累计左右声道，避免宽声像的伴奏相互抵消。仅在排入播放队列时测量。
-export function windowLevel(pcm: DataView, from: number, until: number) {
-  const first = Math.max(0, from)
-  const end = Math.min(Math.floor(pcm.byteLength / 4), until)
+// 分开累计左右声道，避免宽声像的伴奏相互抵消。
+function power(pcm: DataView, from: number, end: number) {
   let energy = 0
-  for (let i = first * 4; i < end * 4; i += 2) {
+  for (let i = from * 4; i < end * 4; i += 2) {
     const sample = pcm.getInt16(i, true) / 32768
     energy += sample * sample
   }
-  if (end > first) return 10 * Math.log10(Math.max(1e-10, energy / (2 * (end - first))))
+  return energy
+}
+
+// 相邻音的乐句窗口大量重合。预排时每 128 帧记一次累计功率，端点仍精确到单帧。
+// 六分钟的临时表不足 0.5 MiB，预排结束后即可释放。
+function indexPower(pcm: DataView) {
+  const stride = 128
+  const sums = new Float64Array(1 + Math.floor(pcm.byteLength / (stride * 4)))
+  for (let i = 1; i < sums.length; i++)
+    sums[i] = sums[i - 1]! + power(pcm, (i - 1) * stride, i * stride)
+  function sum(frame: number) {
+    const k = Math.floor(frame / stride)
+    return sums[k]! + power(pcm, k * stride, frame)
+  }
+  return { byteLength: pcm.byteLength, sum }
+}
+
+type Source = DataView | ReturnType<typeof indexPower>
+export function windowLevel(pcm: Source, from: number, until: number) {
+  const first = Math.max(0, from)
+  const end = Math.min(Math.floor(pcm.byteLength / 4), until)
+  if (end <= first) return
+  const energy = 'sum' in pcm ? pcm.sum(end) - pcm.sum(first) : power(pcm, first, end)
+  return 10 * Math.log10(Math.max(1e-10, energy / (2 * (end - first))))
 }
 
 // 在原始时间线上取约 250 毫秒内的伴奏响度，不随播放速度或恢复位置改变。
-export function backingLevel(note: DemoEvent, pcm?: DataView) {
+export function backingLevel(note: DemoEvent, pcm?: Source) {
   if (pcm) {
     const at = Math.round(note.start * 22050)
     const db = windowLevel(pcm, at - 1102, at + 4410)
@@ -32,13 +54,15 @@ export function leadTarget(backingDb: number, velocity: number) {
   return Math.min(0.18, 10 ** (level / 20) * dynamic)
 }
 
+const maxReduction = 4.2
+
 // 先按一小句的伴奏确定主奏位置，再用原唱的字头作轻重。只看当前音附近
 // 的鼓点，连唱中较轻的字反而会比重音响。无分轨时沿用谱内的长窗测量。
 export function phraseTarget(
   track: readonly DemoEvent[],
   index: number,
   head: number,
-  pcm?: DataView,
+  pcm?: Source,
 ) {
   const note = track[index]!
   const curve = note.expression
@@ -71,5 +95,70 @@ export function phraseTarget(
   const room = Math.max(-3, Math.min(7.5, change))
   const accent = 0.14 * (note.velocity - 70) + 0.7 * (curve.pianoAccentDb ?? 0)
   const emphasis = Math.max(-3.9, Math.min(3.5, accent))
-  return local * 10 ** (Math.max(-4.2, room + emphasis) / 20)
+  return local * 10 ** (Math.max(-maxReduction, room + emphasis) / 20)
+}
+
+// 要有两个相隔至少约 30 毫秒的窗口都强才算遮蔽。中间跳过一窗，
+// 避免刚好落在分界上的单次鼓点同时抬高两窗。
+// 在准备播放时做一次，续播和变速沿用原时间线，伴奏本身不改音量。
+function sustainedBed(note: DemoEvent, pcm: Source) {
+  const count = Math.min(6, Math.floor(note.seconds / 0.03))
+  const at = (i: number) => Math.round((note.start + (note.seconds * i) / count) * 22050)
+  let earlier = -100,
+    previous = -100,
+    confirmed = -100
+  for (let i = 0; i < count; i++) {
+    const db = windowLevel(pcm, at(i), at(i + 1)) ?? -100
+    confirmed = Math.max(confirmed, Math.min(earlier, db))
+    earlier = previous
+    previous = db
+  }
+  return confirmed + 20 * Math.log10(demoBackingGain)
+}
+
+export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
+  if (!samples || track.length < 2) return
+  const margin = 6.5
+  const boost = new Float64Array(track.length)
+  let masked = false
+  const measured = (n: DemoEvent) =>
+    n.expression?.backingDb !== undefined && !!n.expression.brightness && n.expression.step <= 0.02
+  if (!track.some(measured)) return
+  // 曲谱稀疏时，直接测量需要的窗口比扫描整曲更省。
+  const pcm = track.length * 22050 * 4 > samples.byteLength ? indexPower(samples) : samples
+  for (const [i, n] of track.entries()) {
+    if (!measured(n) || n.seconds < 0.1) continue
+    const bed = sustainedBed(n, pcm)
+    const head = backingLevel(n, pcm)
+    // 即使按最轻触键也不会被盖住时，略过较长的乐句窗口。
+    if (bed <= 20 * Math.log10(leadTarget(head, 70)) - maxReduction + margin) continue
+    const target = phraseTarget(track, i, head, pcm)
+    if (!target) continue
+    const shortfall = bed - 20 * Math.log10(target) - margin
+    if (shortfall <= 0) continue
+    boost[i] = Math.min(2.25, shortfall * 0.6)
+    masked = true
+  }
+  if (!masked) return
+  // 向两侧逐步回落，避免独自抬高弱音而变成重音。遇到休止、气口或改谱即停。
+  for (const direction of [1, -1]) {
+    for (let k = 1; k < track.length; k++) {
+      const i = direction > 0 ? k : track.length - 1 - k
+      const j = i - direction
+      if (!boost[j]) continue
+      const left = track[Math.min(i, j)]!,
+        right = track[Math.max(i, j)]!
+      const gap = noteGap(left, right)
+      if (
+        gap > 0.065 ||
+        !measured(left) ||
+        !measured(right) ||
+        (left.expression?.pianoDipDb ?? 0) > 6
+      )
+        continue
+      const step = Math.max(0.22, Math.min(0.48, 0.65 * (left.seconds + right.seconds)))
+      boost[i] = Math.max(boost[i]!, boost[j]! - step - 3 * Math.max(0, gap))
+    }
+  }
+  return { track, boost }
 }
