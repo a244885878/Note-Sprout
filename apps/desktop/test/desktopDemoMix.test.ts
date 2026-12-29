@@ -176,3 +176,13 @@ it('累计功率与直接测量一致，强伴奏补偿有上限且不跨换气�
   run[2]!.expression!.step = 0.04
   expect(prepareMix(run, short)).toBeUndefined()
 })
+
+it('长音后段的安静不会掩盖字头连续遇到的强伴奏', () => {
+  const { band, boosts } = mixProbe()
+  const run = quietRun().slice(0, 3)
+  run[2]!.seconds = 0.6
+  band(0.12)
+  expect(boosts(run)[2]).toBeGreaterThan(0.5)
+  band(0.026, 0.447, 30000)
+  expect(boosts(run)[2]).toBe(0)
+})

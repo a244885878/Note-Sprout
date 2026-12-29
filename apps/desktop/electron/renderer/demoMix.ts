@@ -1,5 +1,6 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import { demoBackingGain } from '../host/bridge'
+import { shapePhrases } from './phraseDynamics'
 
 // 分开累计左右声道，避免宽声像的伴奏相互抵消。
 function power(pcm: DataView, from: number, end: number) {
@@ -101,9 +102,9 @@ export function phraseTarget(
 // 要有两个相隔至少约 30 毫秒的窗口都强才算遮蔽。中间跳过一窗，
 // 避免刚好落在分界上的单次鼓点同时抬高两窗。
 // 在准备播放时做一次，续播和变速沿用原时间线，伴奏本身不改音量。
-function sustainedBed(note: DemoEvent, pcm: Source) {
-  const count = Math.min(6, Math.floor(note.seconds / 0.03))
-  const at = (i: number) => Math.round((note.start + (note.seconds * i) / count) * 22050)
+function sustainedBed(note: DemoEvent, pcm: Source, seconds = note.seconds) {
+  const count = Math.min(6, Math.floor(seconds / 0.03))
+  const at = (i: number) => Math.round((note.start + (seconds * i) / count) * 22050)
   let earlier = -100,
     previous = -100,
     confirmed = -100
@@ -120,6 +121,8 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   if (!samples || track.length < 2) return
   const margin = 6.5
   const boost = new Float64Array(track.length)
+  const targets = new Float64Array(track.length)
+  const floor = new Float64Array(track.length)
   let masked = false
   const measured = (n: DemoEvent) =>
     n.expression?.backingDb !== undefined && !!n.expression.brightness && n.expression.step <= 0.02
@@ -127,19 +130,30 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   // 曲谱稀疏时，直接测量需要的窗口比扫描整曲更省。
   const pcm = track.length * 22050 * 4 > samples.byteLength ? indexPower(samples) : samples
   for (const [i, n] of track.entries()) {
-    if (!measured(n) || n.seconds < 0.1) continue
-    const bed = sustainedBed(n, pcm)
+    if (!measured(n)) continue
     const head = backingLevel(n, pcm)
-    // 即使按最轻触键也不会被盖住时，略过较长的乐句窗口。
-    if (bed <= 20 * Math.log10(leadTarget(head, 70)) - maxReduction + margin) continue
     const target = phraseTarget(track, i, head, pcm)
     if (!target) continue
+    targets[i] = target
+    // 收弱时给长音的自然衰减留出余量。字头和整音分别听得见才允许再轻。
+    const start = Math.round(n.start * 22050)
+    const end = Math.round((n.start + n.seconds) * 22050)
+    const attack = windowLevel(pcm, start + 221, Math.min(end, start + 3087)) ?? head
+    const whole = windowLevel(pcm, start, end) ?? head
+    const decay = Math.max(0, Math.min(2.7, (n.seconds - 0.35) / 0.175))
+    floor[i] = Math.max(whole + decay, attack - 0.4) + 20 * Math.log10(demoBackingGain) - 5.5
+    if (n.seconds < 0.1) continue
+    // 长音的后半段很安静时，整音可能漏掉开头持续一百多毫秒的遮蔽。
+    // 同样要求两窗确认，短窗的阈值再提高 0.5 dB。
+    const bed = Math.max(
+      sustainedBed(n, pcm),
+      n.seconds > 0.18 ? sustainedBed(n, pcm, 0.18) - 0.5 : -100,
+    )
     const shortfall = bed - 20 * Math.log10(target) - margin
     if (shortfall <= 0) continue
     boost[i] = Math.min(2.25, shortfall * 0.6)
     masked = true
   }
-  if (!masked) return
   // 向两侧逐步回落，避免独自抬高弱音而变成重音。遇到休止、气口或改谱即停。
   for (const direction of [1, -1]) {
     for (let k = 1; k < track.length; k++) {
@@ -160,5 +174,6 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
       boost[i] = Math.max(boost[i]!, boost[j]! - step - 3 * Math.max(0, gap))
     }
   }
-  return { track, boost }
+  const shaped = shapePhrases(track, targets, floor, boost)
+  if (masked || shaped) return { track, boost }
 }
