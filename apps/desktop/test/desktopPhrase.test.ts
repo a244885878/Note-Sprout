@@ -71,6 +71,79 @@ it('全部音色按整句字头起伏，保持原有时间、力度分区和可�
   expect(track).toEqual(original)
 })
 
+function linkedPair() {
+  const track = phrase().slice(2, 4)
+  const left = track[0]!.expression!
+  left.pianoDipDb = 2.8
+  left.levels.fill(0.76, -3)
+  track[1]!.midi = 62
+  return track
+}
+
+it('轻收与换气分别处理，保留全部音色的时值、重音、续播和变速位置', () => {
+  const pcm = bed()
+  const pair = linkedPair()
+  const original = structuredClone(pair)
+  const joined = linkedPair()
+  joined[0]!.expression!.levels.fill(1)
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const plain = play(pcm, joined, tone)[0]!
+    const note = play(pcm, pair, tone)[0]!
+    const shape = (note.line ?? note.contour)!
+    expect(shape.breath?.dropDb, tone).toBeGreaterThan(0)
+    expect(shape.breath!.dropDb).toBeLessThanOrEqual(3.6)
+    expect(shape.breath!.seconds).toBeLessThan(0.06)
+    expect(note.duration).toBe(plain.duration)
+    expect(note.at).toBe(plain.at)
+    expect(note.leadRms).toBe(plain.leadRms)
+    const resumed = play(pcm, pair, tone, 1, 0.26)[0]!
+    expect(resumed.line ?? resumed.contour).toEqual(shape)
+    const slow = play(pcm, pair, tone, 0.5)[0]!
+    expect((slow.line ?? slow.contour)!.breath!.seconds).toBeCloseTo(2 * shape.breath!.seconds, 6)
+  }
+  expect(pair).toEqual(original)
+})
+
+it('低谷和两侧元音必须同时可靠，单帧噪声、改谱和休止不加制音', () => {
+  const pcm = bed()
+  const pair = linkedPair()
+  const left = pair[0]!.expression!
+  const right = pair[1]!
+  const breath = () => play(pcm, pair, 'violin')[0]!.line!.breath
+  const light = breath()!
+  right.velocity += 18
+  expect(breath()!.dropDb).toBeLessThan(light.dropDb)
+  right.velocity -= 18
+  left.levels.fill(1).fill(0.1, -1)
+  expect(breath()).toBeUndefined()
+  left.levels.fill(0.62, -3).fill(1, -1)
+  expect(breath()).toBeUndefined()
+  left.levels.fill(0.76, -3)
+  left.pianoDipDb = 0
+  expect(breath()).toBeUndefined()
+  left.pianoDipDb = 2.8
+  right.start += 0.05
+  expect(breath()).toBeUndefined()
+  right.start -= 0.05
+  right.expression!.levels.fill(0.28)
+  expect(breath()).toBeUndefined()
+  right.expression = undefined
+  expect(breath()).toBeUndefined()
+})
+
+it('扣除同键抬指已有的制音，重奏仍允许真正换气', () => {
+  const pcm = bed()
+  const pair = linkedPair()
+  const release = () => play(pcm, pair)[0]!.contour!.breath
+  const light = release()!
+  pair[1]!.midi = pair[0]!.midi
+  expect(release()).toBeUndefined()
+  pair[0]!.expression!.levels.fill(0.22, -7)
+  const deep = release()!
+  expect(deep.seconds).toBeGreaterThan(light.seconds)
+  expect(deep.dropDb).toBeGreaterThan(3.6)
+})
+
 it('句末明确收弱时按乐器轻收，留住起音和原谱时值，续播沿用同一段收声', () => {
   const pcm = bed()
   const tail = phrase().slice(-1)

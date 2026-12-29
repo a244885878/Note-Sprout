@@ -1,5 +1,5 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
-import { finishRelease, phraseRelease } from './phraseRelease'
+import { finishRelease, lightRelease, phraseRelease } from './phraseRelease'
 import { vocalLine } from './vocalLine'
 import { breathLink, contact, strikeTouch } from './touch'
 import { dampStrings } from './stringDamping'
@@ -101,7 +101,7 @@ function phraseEnd(n: DemoEvent) {
 }
 
 type LeadPlan = {
-  damp: (shape: LeadContour) => LeadContour
+  damp: (tone: string, shape: LeadContour) => LeadContour
   ending: ReturnType<typeof phraseRelease>
   contour: LeadContour
   piano: LeadContour
@@ -195,7 +195,7 @@ function lighter(breath: Breath | undefined, scale: number) {
 
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
 export function struckContour(tone: string, plan: LeadPlan): LeadContour {
-  return plan.damp(touchShape(tone, plan))
+  return plan.damp(tone, touchShape(tone, plan))
 }
 
 function touchShape(tone: string, plan: LeadPlan): LeadContour {
@@ -259,7 +259,8 @@ export function leadTouch(
   const ease = prev && Math.abs(prev.midi - n.midi) === 1 ? drop : 0
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
-    damp: (shape: LeadContour) => dampStrings(shape, n, next, speed),
+    damp: (tone: string, shape: LeadContour) =>
+      lightRelease(tone, dampStrings(shape, n, next, speed), n, next, speed),
     ending,
     piano: {
       breath: lighter(breath, 0.86),
@@ -272,12 +273,10 @@ export function leadTouch(
     gain: target === undefined ? gain : 10 ** (boostDb / 20),
     target,
     speed,
-    line: (tone: Tone) =>
-      finishRelease(
-        tone,
-        vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next), masked),
-        ending,
-      ),
+    line: (tone: Tone) => {
+      const shaped = vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next), masked)
+      return lightRelease(tone, finishRelease(tone, shaped, ending), n, next, speed)
+    },
     contour: { breath, warmth, softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。
