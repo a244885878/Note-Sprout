@@ -69,6 +69,24 @@ type Addon = {
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
 
+// 最初的拨弦噪声与木片敲击会使短窗偏调。只在紧邻的第二个校音点与它分歧较大时，
+// 让稳定段主导起音，后面的校音点不变。采样文件、手弹和伴奏仍用原声。
+function leadTuning(name: string, tuning: [number, number][]) {
+  const points = new Float64Array(tuning.flat())
+  const [attack, body] = tuning
+  if (
+    (name === 'harp' || name === 'marimba') &&
+    attack &&
+    body &&
+    attack[0] < 0.035 &&
+    body[0] < 0.08 &&
+    Math.abs(attack[1] - body[1]) > 5
+  ) {
+    points[1] = 0.2 * attack[1] + 0.8 * body[1]
+  }
+  return points
+}
+
 export function openAudio(
   mode: 'live' | 'muted' | 'offline',
   recordings?: Recording[],
@@ -102,7 +120,7 @@ export function openAudio(
           } else if (name === 'acoustic' || name === 'box') {
             if (!addon.pluck(index, name === 'acoustic' ? 1 : 2))
               throw new Error('拨弦采样配置无效')
-          } else if (tuning.length && !addon.tuning(index, new Float64Array(tuning.flat()))) {
+          } else if (tuning.length && !addon.tuning(index, leadTuning(name, tuning))) {
             throw new Error('乐器采样校音数据损坏')
           }
           return { key, index }

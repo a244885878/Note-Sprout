@@ -44,7 +44,7 @@ export function verifyIntonation(openAudio) {
     ['guzheng', 50],
     ['flute', 74],
   ])
-  const engine = openAudio('offline', undefined, new Set(probes.keys()))
+  const engine = openAudio('offline', undefined, new Set([...probes.keys(), 'harp', 'marimba']))
   const errors = {}
   let id = 0
   try {
@@ -75,7 +75,7 @@ export function verifyIntonation(openAudio) {
 }
 
 // 测量相对目标频率的相位漂移。分开检查基频、二次泛音和两个声道。
-function phaseDrift(pcm, hz, ch) {
+function phaseDrift(pcm, hz, ch, end = 112) {
   function angle(ms) {
     let re = 0,
       im = 0
@@ -89,7 +89,7 @@ function phaseDrift(pcm, hz, ch) {
     assert.ok(Math.hypot(re, im) > 1, '不能通过消掉基频来校音')
     return Math.atan2(im, re)
   }
-  const shift = angle(112) - angle(26)
+  const shift = angle(end) - angle(26)
   return Math.atan2(Math.sin(shift), Math.cos(shift))
 }
 
@@ -110,6 +110,18 @@ function verifyHammer(engine) {
     }
     assert.ok(engine.command({ type: 'strike', note }))
     return engine.render(24000)
+  }
+  // 击弦噪声过后的 60 ms 中检查基频，避免把很短的噪声误当成整次拨弦的偏调。
+  for (const [tone, keys] of Object.entries({ harp: [56, 63, 68], marimba: [60, 66] })) {
+    for (const midi of keys) {
+      const hz = 440 * 2 ** ((midi - 69) / 12)
+      const slip = phaseDrift(render(tone, midi, true), hz, 0, 86)
+      const cents = 1200 * Math.log2(1 + slip / (2 * Math.PI * hz * 0.06))
+      assert.ok(
+        Math.abs(cents) < (tone === 'harp' ? 4.5 : 2),
+        tone + ' ' + midi + ' 起音偏移 ' + cents.toFixed(2) + ' 音分',
+      )
+    }
   }
   for (const tone of ['normal', 'gentle', 'firm']) {
     for (const midi of [57, 61]) {

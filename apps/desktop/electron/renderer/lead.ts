@@ -109,21 +109,30 @@ function phraseEnd(n: DemoEvent) {
   return Math.max(-3.5, Math.min(1.5, 0.45 * change)) * unit((n.seconds - 0.15) / 0.24)
 }
 
+type LeadPlan = {
+  contour: LeadContour
+  piano: LeadContour
+  line: LeadLine
+  gain: number
+  speed: number
+  changeGap?: number
+}
+
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
-export function struckContour(
-  tone: string,
-  plan: { contour: LeadContour; piano: LeadContour },
-): LeadContour {
+export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const base = plan.contour
   if (tone === 'piano') return plan.piano
   if (tone === 'epiano') return base
   const ringing = tone === 'box' || tone === 'vibraphone'
-  const amount = ringing ? 0.28 : tone === 'marimba' ? 0.48 : 0.8
+  // 金属余响在不同音高之间容易盖住新音，已有空隙不计入叠音。重复或句尾保留余响。
+  const gap = ringing ? plan.changeGap : undefined
+  const limit = gap === undefined ? 0.11 : Math.min(0.11, gap + 0.048)
+  const amount = ringing ? 0.14 : tone === 'marimba' ? 0.48 : 0.8
   return {
     ...base,
     softness: base.softness * amount,
-    before: base.before * (ringing ? 0.5 : 0.85),
-    after: Math.min(0.11, base.after + (ringing ? 0.032 : 0.009)),
+    before: gap === undefined ? base.before * (ringing ? 0.5 : 0.85) : 0,
+    after: Math.min(limit, base.after + (ringing ? 0.032 : 0.009)),
   }
 }
 
@@ -133,9 +142,7 @@ export function leadTouch(
   head: number,
   speed: number,
   pcm?: DataView,
-):
-  | { contour: LeadContour; piano: LeadContour; line: LeadLine; gain: number; speed: number }
-  | undefined {
+): LeadPlan | undefined {
   const n = track[index]!
   const curve = n.expression
   if (curve?.backingDb === undefined) return
@@ -157,7 +164,8 @@ export function leadTouch(
   }
   // 前一键按半音关系收短时，避免在伴奏骤弱的地方再次压低新键。
   const ease = prev && Math.abs(prev.midi - n.midi) === 1 ? drop : 0
-  const result = (before: number, after: number, pianoAfter = after) => ({
+  const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
+    changeGap,
     piano: {
       softness: softness * (1 - 0.75 * ease),
       before: before * (pianoAfter / after) ** 2,
@@ -186,5 +194,10 @@ export function leadTouch(
   )
   // 钢琴半音相邻时，旧弦和新弦的基频靠得很近。给新键让出起音，已有间隔不再扣除。
   const adjacent = Math.abs(n.midi - next.midi) === 1 ? unit((0.8 - span) / 0.28) : 0
-  return result(before, after, after - adjacent * Math.max(0, after - gap - 0.04))
+  return result(
+    before,
+    after,
+    after - adjacent * Math.max(0, after - gap - 0.04),
+    repeat ? undefined : gap,
+  )
 }

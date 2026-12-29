@@ -256,7 +256,12 @@ export function verifyDecay(openAudio) {
       const plain = render()
       const shaped = render({ contour })
       assert.ok(power(shaped, 0, 55) > 0.5 * power(plain, 0, 55), tone + ' 原始起音过弱')
-      assert.ok(power(shaped, 0, 55) < power(plain, 0, 55), tone + ' 连句没有调整起音')
+      if (tone === 'box') {
+        assert.ok(power(shaped, 0, 8) < power(plain, 0, 8), '保留簧片最初的轻触')
+        const early = power(shaped, 20, 35) / power(plain, 20, 35)
+        assert.ok(early > 1.1 && early < 1.9, '慢起的簧片应在余响离开前接住新音')
+        assert.ok(power(shaped, 65, 78) < power(plain, 65, 78), '补偿不能延伸到稳定段')
+      } else assert.ok(power(shaped, 0, 55) < power(plain, 0, 55), tone + ' 连句没有调整起音')
       assert.ok(power(shaped, 440, 620) >= 0.99 * power(plain, 440, 620), tone + ' 长音过早消失')
       if (['box', 'acoustic', 'guzheng', 'harp', 'marimba'].includes(tone)) {
         assert.ok(power(shaped, 440, 620) < power(shaped, 40, 180), tone + ' 衰减逆转')

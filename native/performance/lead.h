@@ -10,6 +10,7 @@ struct Response {
     static constexpr int last = 16;
     std::array<float, last + 1> level{}, masked{}, held{};
     double heldPeak = 0;
+    float strikeLift = 0;
     void measure(const int16_t *samples, int frames, int channels, int loop);
 };
 
@@ -43,8 +44,14 @@ struct Envelope {
         float gain = point(i);
         if (i < Response::last)
             gain += static_cast<float>(position - i) * (point(i + 1) - gain);
-        if (i == 0)
+        if (i == 0) {
             gain *= 1 - soft * static_cast<float>((1 - position) * (1 - position));
+            // 保留开头 8 ms 的金属瞬态，基音站稳前补足慢起的簧片。按录音位置计算，跳转不重触发。
+            if (source->strikeLift > 0 && position > .08 && position < .56) {
+                const auto mix = std::min({1., (position - .08) / .12, (.56 - position) / .22});
+                gain *= 1 + source->strikeLift * ease(static_cast<float>(mix));
+            }
+        }
         position = std::min<double>(Response::last, position + step);
         if (now + span > end) {
             const float ratio = static_cast<float>(end - now) / span;

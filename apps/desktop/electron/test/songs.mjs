@@ -28,13 +28,13 @@ const profiles = [
 const rate = 48000
 const frame = (seconds) => Math.round(seconds * rate)
 
-function measure(openAudio, events, backing, name) {
+function measure(openAudio, events, backing, name, band) {
   const start = performance.now()
-  const audio = openAudio('offline')
+  const audio = openAudio('offline', undefined, band && new Set([band.tone]))
   try {
     const seconds = backing.byteLength / 4 / 22050
     assert.ok(audio.setPiano(name) && audio.pcm(backing), '未能加载钢琴或伴奏')
-    assert.ok(audio.command({ type: 'backing', at: 0, from: 0, until: seconds }))
+    assert.ok(audio.command(band?.backing ?? { type: 'backing', at: 0, from: 0, until: seconds }))
     const end = Math.max(
       seconds,
       events.reduce((n, e) => Math.max(n, e.at + e.duration), 0),
@@ -81,7 +81,7 @@ function measure(openAudio, events, backing, name) {
     assert.equal(status.voices, 0)
     assert.ok(peak > 0 && peak === status.peak)
     return {
-      版本: name,
+      版本: band?.label ?? name,
       起音: status.started,
       伴奏帧: status.backingFrames,
       峰值: peak.toFixed(4),
@@ -100,7 +100,64 @@ function read(path, limit) {
   return readFileSync(path)
 }
 
-async function verify(paths) {
+// 复用播放示范的音色选择、实际伴奏时间线与逐音参数。只给离线环境补一个空媒体上下文，
+// 一旦误入网页媒体播放路径就会失败。每个音色单独加载，输出仅含整曲统计。
+async function verifyBand(modules, openAudio, song, pcm, fixture) {
+  const { createNative } = await modules.ssrLoadModule('/electron/renderer/audio.ts')
+  const { toneLabels } = await modules.ssrLoadModule('/src/piano/timbres.ts')
+  const { sustainedTones } = await modules.ssrLoadModule('/electron/host/bridge.ts')
+  const { demo, eighth, instrumental, picking } = song.solo
+  assert.ok(demo?.length && !instrumental && !picking, '请使用带人声主旋律的示范曲谱')
+  // 仅内置的时序练习补上测试用的表情，用户输入原样交给播放逻辑。
+  const track = fixture
+    ? demo.map((n) => ({
+        ...n,
+        expression: { step: 0.01, levels: [1, 1, 1], cents: [0, 0, 0], backingDb: -20 },
+      }))
+    : demo
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  const previous = globalThis.AudioContext
+  try {
+    globalThis.AudioContext = class {}
+    const results = []
+    for (const [tone, label] of Object.entries(toneLabels)) {
+      const commands = []
+      const engine = createNative({ send: (c) => commands.push(c), time: () => 0, load() {} }, tone)
+      engine.beginTake()
+      const player = { paused: true, pause() {} }
+      engine.nativeBand(player, eighth, view, true).schedule(0, 0, eighth)
+      const backing = commands.find((c) => c.type === 'backing')
+      assert.ok(
+        backing?.vocalDemo &&
+          backing.at === 0 &&
+          backing.from === 0 &&
+          backing.until === pcm.length / 88200,
+      )
+      for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+      const events = commands.filter((c) => c.type === 'strike').map((c) => c.note)
+      assert.equal(events.length, track.length)
+      for (const [i, note] of events.entries()) {
+        assert.equal(frame(note.at), frame(track[i].start))
+        assert.equal(note.midi, track[i].midi)
+        assert.equal(frame(note.duration), frame(track[i].seconds))
+        if (track[i].expression?.backingDb !== undefined) {
+          assert.ok(note.leadRms > 0 && note.leadRms <= 0.18, label + ' 主奏电平异常')
+          assert.ok(
+            sustainedTones.has(tone) ? note.line && !note.contour : note.contour && !note.line,
+            label + ' 主奏包络缺失',
+          )
+        }
+      }
+      results.push(measure(openAudio, events, pcm, 'original', { tone, label, backing }))
+    }
+    console.table(results)
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext
+    else globalThis.AudioContext = previous
+  }
+}
+
+async function verify(paths, band) {
   assert.ok(paths.length % 2 === 0, '请成对传入本机 JSON 曲谱和去人声 WAV')
   assert.equal(load('./package.json').version, version, '请先重新构建应用')
   verifyPlucked(load)
@@ -134,6 +191,10 @@ async function verify(paths) {
       const wav = new File([bytes], '本机伴奏.wav')
       const start = performance.now()
       const { preview: song } = await readPair(file, wav, new AbortController().signal)
+      if (band) {
+        await verifyBand(modules, openAudio, song, bytes.subarray(44), !paths.length)
+        continue
+      }
       const { events, indexes } = plan(song, 0, 360)
       const expected = song.solo.demo ?? song.solo.notes.filter((n) => !n.rest)
       assert.equal(events.length, expected.length, '存在未覆盖的主奏事件或超出六分钟')
@@ -302,7 +363,8 @@ async function verify(paths) {
 }
 
 try {
-  await verify(process.argv.slice(2))
+  const band = process.argv[2] === '--band'
+  await verify(process.argv.slice(band ? 3 : 2), band)
 } catch (error) {
   // 私人资料路径和文件内容不进入测试日志。
   const message =

@@ -451,6 +451,16 @@ int ns_pluck(ns_engine *e, int zone, int kind) {
     if (z.channels != 1 || z.isPiano || z.pluck || !z.sample.curve.empty())
         return 0;
     z.pluck = kind;
+    if (kind == NS_MUSIC_BOX && z.frames >= 2400 && z.attack > 0) {
+        // 各音区的簧片起振速度不同。用 10–35 ms 和前 100 ms 比较，仅补偿起振较慢的分区。
+        double sum = 0;
+        for (int i = 240; i < 840; ++i) {
+            const double x = z.samples[i] / 32768.;
+            sum += x * x;
+        }
+        const auto ratio = std::sqrt(sum / 600) / z.attack;
+        z.response.strikeLift = static_cast<float>(std::clamp(.9 - ratio, 0., .30));
+    }
     return 1;
 }
 int ns_stage(ns_engine *e, const int16_t *data, int frames, int channels, double hz) {

@@ -281,3 +281,22 @@ it('半音衔接保留新键的轻触，在乐队骤弱时避免重复压低，�
   expect(quiet[0]!.contour!.before).toBeLessThan(step[0]!.contour!.before)
   expect(play(59, 0.9)[0]!.contour).toEqual(play(62, 0.9)[0]!.contour)
 })
+
+it('相邻音为八音盒和颤音琴留出音头，同音、换气与句尾仍保留余响', () => {
+  const { engine, notes } = setup()
+  for (const tone of ['box', 'vibraphone'] as const) {
+    engine.changeTone(tone)
+    const play = (key: number, gap = 0, speed = 1) => {
+      const track = [note(0), note(0.2 + gap, key)]
+      for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start / speed, 0, speed)
+      return notes.slice(-2).map((n) => n.contour!)
+    }
+    const [linked, last] = play(62)
+    expect(linked!.after).toBeLessThanOrEqual(0.05)
+    expect(linked!.before).toBeLessThan(0.003)
+    expect(last!.after).toBe(0.11)
+    expect(play(60)[0]!.after).toBeGreaterThan(linked!.after)
+    expect(play(62, 0.017, 0.5)[0]!.after).toBeGreaterThan(play(62, 0.017, 1)[0]!.after)
+    expect(play(62, 0.18)[0]!.after).toBe(0.11)
+  }
+})
