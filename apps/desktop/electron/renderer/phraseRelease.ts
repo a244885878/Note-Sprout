@@ -18,7 +18,7 @@ export function phraseRelease(note: DemoEvent, next: DemoEvent | undefined, spee
   )
     return
   const { levels, step } = curve
-  if (levels.length * step < 0.16) return
+  if (levels.length * step < 0.16 || curve.brightness.length !== levels.length) return
   function db(from: number, to: number) {
     const start = levels.length - Math.round(from / step)
     const end = levels.length - Math.round(to / step)
@@ -29,22 +29,34 @@ export function phraseRelease(note: DemoEvent, next: DemoEvent | undefined, spee
   const base = db(0.16, 0.09)
   const turn = db(0.09, 0.05)
   const drop = base - db(0.05, 0)
+  const approach = db(0.05, 0.02)
   const last = db(0.02, 0)
   // 最后 50 ms 的前后都应变轻。只弱一两帧或末尾重新发声时留住原来的尾音。
   if (
     drop <= 1.65 ||
-    db(0.05, 0.02) > base - 1.1 ||
+    approach > base - 1.1 ||
     last > base - 1.25 ||
     (last > turn + 1.25 && last > base - 4)
   )
     return
 
-  // 前一段已经很轻时，余下的幅度更容易受底噪影响。短音优先保留字头。
-  const confidence = 0.22 + 0.78 * unit((base + 11) / 3)
-  const depth = confidence * unit((drop - 1.65) / 7) * unit((note.seconds - 0.15) / 0.08)
+  // 转谱时已经压低无基频的清辅音。尾段很亮，且前面已经很轻或最后有回升时，
+  // 少收一次。仍有明显元音的弱声则可以继续渐弱。
+  const tail = curve.brightness.slice(-Math.round(0.05 / step))
+  const brightness = tail.reduce((sum, value) => sum + value, 0) / tail.length
+  const air = unit((brightness - 60) / 30)
+  const quiet = unit((-base - 8) / 3)
+  const hiss = air * Math.max(quiet, unit((last - approach - 1) / 3))
+  const confidence = (1 - quiet * (0.3 + 0.55 * air)) * (1 - 0.5 * hiss)
+  // 缓慢收束的长音要等到琴身站稳才加深制音。短音保留原来的起落。
+  const held = unit((note.seconds - 0.25) / 0.25)
+  const gentle = unit((drop - 1.65) / 1.25) * unit((5.5 - drop) / 1.5)
+  const depth =
+    confidence * unit((drop - 1.65 + 0.75 * held * gentle) / 7) * unit((note.seconds - 0.15) / 0.08)
+  const steep = unit((drop - 9) / 5) * depth * (1 - air)
   const early = unit((base - turn - 0.5) / 5)
   const span = Math.min(note.seconds - 0.14, 0.08 + 0.04 * early + 0.015 * depth)
-  return { depth, seconds: Math.min(0.32, span / speed), duration: note.seconds }
+  return { depth, steep, held, seconds: Math.min(0.32, span / speed), duration: note.seconds }
 }
 
 // 比较前后测量窗口中心对应的弓压或气息。控制点交替存音分与分贝，
@@ -61,8 +73,9 @@ function existingDrop(motion: Float32Array, duration: number) {
 }
 
 // 木片和簧片有自己的衰减，额外制音要更轻。
-function damping(tone: string) {
-  if (tone === 'marimba') return 0.54
+function damping(tone: string, held = 0) {
+  // 木片的瞬态自行衰减，只有进入稳定余振后才需要更明显的制音。
+  if (tone === 'marimba') return 0.54 + 0.2 * held
   if (tone === 'box') return 0.72
   if (tone === 'acoustic' || tone === 'harp' || tone === 'guzheng') return 0.86
   if (tone === 'piano' || tone === 'electric' || tone === 'vibraphone') return 0.94
@@ -149,16 +162,17 @@ export function finishRelease<T extends LeadContour | LeadLine>(
   release: ReturnType<typeof phraseRelease>,
 ): T {
   if (!release) return shape
-  const { depth, seconds } = release
+  const { depth, steep, held, seconds } = release
   const dropDb =
     'motion' in shape && shape.motion
       ? Math.max(0, 9 * depth - 0.8 * existingDrop(shape.motion, release.duration))
-      : 9 * depth * damping(tone)
+      : 9 * depth * damping(tone, held)
   const ringing = tone === 'box' || tone === 'vibraphone' || tone === 'harp' || tone === 'guzheng'
   return {
     ...shape,
     breath: dropDb > 0 ? { seconds, dropDb } : undefined,
-    before: Math.min(0.041 * depth, 0.5 * seconds),
+    // 急收时至多提前 9 毫秒松弓或抬指，保留谱面终点后的余响。
+    before: Math.min(0.041 * depth + 0.009 * steep, 0.5 * seconds),
     after: shape.after * (1 - (ringing ? 0.22 : 0.37) * depth),
   }
 }

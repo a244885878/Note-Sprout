@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createNative } from '../electron/renderer/audio'
 import { backingLevel, phraseTarget, prepareMix } from '../electron/renderer/demoMix'
-import { finishRelease } from '../electron/renderer/phraseRelease'
+import { finishRelease, phraseRelease } from '../electron/renderer/phraseRelease'
 import { linePoints, type Command, type LeadLine, type Studio } from '../electron/host/bridge'
 import { toneLabels, type Tone } from '../src/piano/timbres'
 import type { DemoEvent } from '../src/library/phrasing'
@@ -196,6 +196,61 @@ it('句尾要有持续收弱的依据，保留弱音、延音、重新起声和�
   expect(play(pcm, [first])[0]!.contour!.breath).toBeUndefined()
 })
 
+it('已很轻的句尾遇到明亮气声时少收，正常元音仍可继续渐弱', () => {
+  const note = phrase()[2]!
+  const c = note.expression!
+  c.levels.fill(0.29, -16).fill(0.22, -9).fill(0.13, -5)
+  const ending = () => phraseRelease(note, undefined, 1)
+  const vowel = ending()!
+  c.brightness!.fill(95, -5)
+  const airy = ending()!
+  expect(vowel.depth).toBeGreaterThan(0.4)
+  expect(airy.depth).toBeLessThan(vowel.depth / 3)
+  expect(airy.depth).toBeGreaterThan(0)
+  c.brightness!.pop()
+  expect(ending()).toBeUndefined()
+})
+
+it('急收只提前松弓或抬指，保留明确的余响并遵守时长和制音上限', () => {
+  const pcm = bed()
+  const note = phrase()[2]!
+  note.start = 0
+  const c = note.expression!
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const ending = (level: number) => {
+      c.levels.fill(1).fill(0.65, -9).fill(level, -5)
+      const n = play(pcm, [note], tone)[0]!
+      return (n.line ?? n.contour)!
+    }
+    const firm = ending(0.35)
+    const steep = ending(0.15)
+    expect(steep.before, tone).toBeGreaterThan(firm.before)
+    expect(steep.before).toBeLessThanOrEqual(0.05)
+    expect(steep.after).toBeCloseTo(firm.after, 6)
+    expect(steep.after).toBeGreaterThan(0.05)
+    expect(steep.breath!.dropDb).toBeLessThanOrEqual(9)
+  }
+})
+
+it('轻收保留短音，进入稳定余振的马林巴长音可逐渐加深制音', () => {
+  const ending = (length: number) => {
+    const note = phrase()[2]!
+    note.start = 0
+    note.seconds = length / 100
+    const c = note.expression!
+    c.levels = Array(length).fill(1).fill(0.64, -5)
+    c.brightness = Array(length).fill(35)
+    c.cents = Array(length).fill(0)
+    const gain = (tone: Tone) => play(bed(), [note], tone)[0]!.contour!.breath!.dropDb
+    return { piano: gain('piano'), wood: gain('marimba') }
+  }
+  const short = ending(24)
+  const held = ending(65)
+  expect(held.piano).toBeGreaterThan(short.piano)
+  expect(held.wood / held.piano).toBeGreaterThan(short.wood / short.piano)
+  expect(held.wood).toBeLessThan(held.piano)
+})
+
 it('击弦后只跟随持续到末端的弱化，琴身制音与续播位置一致', () => {
   const sample = phrase()[2]!
   sample.start = 0
@@ -256,7 +311,13 @@ it('收弓不会重复扣除已有的气息渐弱，也不把滑音当作音量�
       endDb: 0,
       motion,
     }
-    const result = finishRelease('violin', line, { depth: 0.6, seconds: 0.09, duration: 0.22 })
+    const result = finishRelease('violin', line, {
+      depth: 0.6,
+      steep: 0,
+      held: 0,
+      seconds: 0.09,
+      duration: 0.22,
+    })
     expect(result.motion).toBe(motion)
     return result.breath!.dropDb
   }
