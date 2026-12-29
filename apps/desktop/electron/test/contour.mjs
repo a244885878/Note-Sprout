@@ -60,6 +60,31 @@ export function verifyContour(openAudio) {
     const resume = render({ contour: felt, offset: 0.04, duration: 0.71 })
     for (let i = 480; i < 96 * 125; i++)
       assert.ok(Math.abs(resume[i] - warm[i + 96 * 40]) < 0.00001)
+    const damping = Float32Array.from({ length: 25 }, (_, i) => Math.min(8, Math.max(0, i - 7)))
+    const released = { ...contour, damping }
+    const held = render({ contour: released })
+    assert.deepEqual(held.slice(0, 96 * 200), shaped.slice(0, 96 * 200))
+    assert.deepEqual(held, render({ contour: released }, 131))
+    const late = render({ contour: released, offset: 0.4, duration: 0.35 })
+    for (let i = 480; i < 96 * 350; i++)
+      assert.ok(Math.abs(late[i] - held[96 * 400 + i]) < 0.00001, '制音曲线续播不一致')
+    const damped = 10 * Math.log10(power(shaped, 470, 590) / power(held, 470, 590))
+    assert.ok(damped > 0.5 && damped <= 6.01, '实际制音必须扣除自然衰减且不能超过 6 dB')
+    const rebound = damping.slice()
+    rebound[17] = 6
+    for (const invalid of [
+      new Float32Array(24),
+      new Float64Array(damping),
+      damping.subarray(1),
+      new Float32Array(26).subarray(1),
+      damping.slice().fill(1, 0, 1),
+      damping.slice().fill(8.1, 22),
+      damping.slice().fill(NaN, 15, 16),
+      rebound,
+    ]) {
+      const note = { ...event, id: ++id, contour: { ...contour, damping: invalid } }
+      assert.equal(engine.command({ type: 'strike', note }), false)
+    }
     const closed = { ...felt, breath: { seconds: 0.12, dropDb: 6 } }
     const quiet = render({ contour: closed })
     assert.deepEqual(quiet.slice(0, 96 * 630), warm.slice(0, 96 * 630))

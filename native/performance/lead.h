@@ -22,7 +22,7 @@ struct Attack {
 // 每 100 ms 一个点，时间由录音本身决定。超过 1.6 秒不再增加补偿。
 struct Response {
     static constexpr int last = 16;
-    std::array<float, last + 1> level{}, masked{}, held{};
+    std::array<float, last + 1> level{}, masked{}, held{}, lossDb{};
     double heldPeak = 0, openingPeak = 0;
     int onset = 0;
     float strikeLift = 0;
@@ -55,6 +55,8 @@ struct Motion {
     std::array<float, NS_LINE_POINTS> rate{}, gain{};
     float peak = 1;
     bool set(const float *pairs, int length);
+    bool damp(const float *db, int length, const Response &response, double support,
+              double seconds, double ratio);
     bool active() const {
         return rate[0] > 0;
     }
@@ -104,9 +106,13 @@ struct Envelope {
     Breath breath;
     void connect(const Response &response, ns_line line, unsigned rate, double phase, double advance,
                  uint64_t offset, uint64_t length);
+    void follow(uint64_t offset, uint64_t length) {
+        progress = static_cast<double>(offset) / std::max<uint64_t>(1, offset + length);
+        retime(length);
+    }
     // 变速只改变剩余强弱曲线的斜率，当前振幅和起音进度保持不变。
     void retime(uint64_t length) {
-        if (attack)
+        if (attack || motion.active())
             increment = (1 - progress) / std::max<uint64_t>(1, length);
     }
     static float ease(float x) {
@@ -139,7 +145,10 @@ struct Envelope {
         if (motion.active()) {
             gain *= static_cast<float>(Motion::at(motion.gain, progress));
             // 以采样区间中点积分。变速只改变时间推进速度，不重置相位。
-            ratio = Motion::at(motion.rate, progress + increment * .5);
+            if (attack)
+                ratio = Motion::at(motion.rate, progress + increment * .5);
+            else
+                progress = std::min(1., progress + increment);
         }
         position = std::min<double>(Response::last, position + step * ratio);
         if (breath.reduction)

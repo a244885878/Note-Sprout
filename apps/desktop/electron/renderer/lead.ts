@@ -1,6 +1,7 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import { finishRelease, phraseRelease } from './phraseRelease'
 import { vocalLine } from './vocalLine'
+import { dampStrings } from './stringDamping'
 import { expressionOffset } from './vocalTiming'
 import type { Tone } from '../../src/piano/timbres'
 import type { Breath, LeadContour, LeadLine } from '../host/bridge'
@@ -120,6 +121,7 @@ function phraseEnd(n: DemoEvent) {
 }
 
 type LeadPlan = {
+  damp: (shape: LeadContour) => LeadContour
   ending: ReturnType<typeof phraseRelease>
   contour: LeadContour
   piano: LeadContour
@@ -216,10 +218,10 @@ function joinedBody(note: DemoEvent, next: DemoEvent | undefined, speed: number)
   )
     return 0
   const duration = unit((note.seconds / speed - 0.13) / 0.1)
-  const link = unit(1 - ((c.pianoDipDb ?? 3) - 1) / 4)
+  const link = 1 - unit(((c.pianoDipDb ?? 3) - 1.5) / 4.5) ** 2
   const tail = c.levels.slice(-Math.ceil(0.05 / c.step))
   const rms = Math.sqrt(tail.reduce((s, x) => s + x * x, 0) / tail.length)
-  return 6 * duration * link * unit((rms - 0.62) / 0.28)
+  return 6 * duration * link * unit((rms - 0.58) / 0.26)
 }
 
 function lighter(breath: Breath | undefined, scale: number) {
@@ -228,6 +230,10 @@ function lighter(breath: Breath | undefined, scale: number) {
 
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
 export function struckContour(tone: string, plan: LeadPlan): LeadContour {
+  return plan.damp(touchShape(tone, plan))
+}
+
+function touchShape(tone: string, plan: LeadPlan): LeadContour {
   const base = plan.contour
   if (tone === 'piano') return finishRelease(tone, plan.piano, plan.ending)
   if (tone === 'epiano') return finishRelease(tone, base, plan.ending)
@@ -290,6 +296,7 @@ export function leadTouch(
   const ease = prev && Math.abs(prev.midi - n.midi) === 1 ? drop : 0
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
+    damp: (shape: LeadContour) => dampStrings(shape, n, next, speed),
     ending,
     piano: {
       breath: lighter(breath, 0.86),

@@ -145,7 +145,7 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
         if (method == Lead || method == Line) {
             const bool full = a.size >= 15;
             if (method == Line ? (a.size < 13 || a.size > 16)
-                               : (a.size != 12 && a.size != 13 && a.size != 15))
+                               : (a.size != 12 && a.size != 13 && a.size != 15 && a.size != 16))
                 return number(env, 0);
             const ns_command c{NS_NOTE,
                                static_cast<uint32_t>(a.integer(0)),
@@ -161,20 +161,21 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                 phrase.breath = a.num(13);
                 phrase.drop_db = a.num(14);
             }
+            if (a.size == 14 || a.size == 16) {
+                napi_typedarray_type type;
+                void *data;
+                size_t length;
+                const size_t count = method == Lead ? NS_LINE_POINTS : 2 * NS_LINE_POINTS;
+                if (napi_get_typedarray_info(env, a.values[a.size - 1], &type, &length, &data, nullptr,
+                                             nullptr) != napi_ok ||
+                    type != napi_float32_array || length != count || !data ||
+                    reinterpret_cast<uintptr_t>(data) % alignof(float))
+                    return number(env, 0);
+                phrase.motion = static_cast<const float *>(data);
+                phrase.length = static_cast<int>(length);
+            }
             if (method == Line) {
                 phrase.line = {a.num(8), a.num(9), a.num(10), a.num(11), a.num(12)};
-                if (a.size == 14 || a.size == 16) {
-                    napi_typedarray_type type;
-                    void *data;
-                    size_t length;
-                    if (napi_get_typedarray_info(env, a.values[a.size - 1], &type, &length, &data,
-                                                 nullptr, nullptr) != napi_ok ||
-                        type != napi_float32_array || length != 2 * NS_LINE_POINTS || !data ||
-                        reinterpret_cast<uintptr_t>(data) % alignof(float))
-                        return number(env, 0);
-                    phrase.motion = static_cast<const float *>(data);
-                    phrase.length = static_cast<int>(length);
-                }
             } else {
                 phrase.struck = {a.num(8), a.num(9), a.num(10), a.num(11)};
                 if (a.size >= 13)

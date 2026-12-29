@@ -123,6 +123,53 @@ it('句尾要有持续收弱的依据，保留弱音、延音、重新起声和�
   expect(play(pcm, [first])[0]!.contour!.breath).toBeUndefined()
 })
 
+it('击弦后只跟随持续到末端的弱化，琴身制音与续播位置一致', () => {
+  const sample = phrase()[2]!
+  sample.start = 0
+  sample.seconds = 0.72
+  const c = sample.expression!
+  c.brightness = Array(72).fill(34)
+  c.cents = Array(72).fill(0)
+  c.levels = Array.from({ length: 72 }, (_, i) =>
+    i < 24 ? 1 : i < 39 ? 0.48 : i < 48 ? 0.85 : 0.35,
+  )
+  const original = structuredClone(sample)
+  const pcm = bed()
+  for (const tone of [
+    'piano',
+    'epiano',
+    'acoustic',
+    'electric',
+    'bass',
+    'harp',
+    'box',
+    'vibraphone',
+    'marimba',
+    'guzheng',
+  ] as const) {
+    const path = play(pcm, [sample], tone)[0]!.contour!.damping!
+    expect(path, tone).toHaveLength(linePoints)
+    expect(path[0]).toBe(0)
+    expect(path[5]).toBe(0)
+    expect(path.every((v, i) => v >= 0 && v <= 8 && (!i || v >= path[i - 1]!))).toBe(true)
+    expect(path[11]!).toBeLessThan(1.5)
+    expect(path[21]!).toBeGreaterThan(4)
+    expect(play(pcm, [sample], tone, 1, 0.4)[0]!.contour!.damping).toEqual(path)
+  }
+  expect(sample).toEqual(original)
+  const get = () => play(pcm, [sample])[0]!.contour!.damping
+  c.levels.fill(1, -14)
+  expect(get()).toBeUndefined()
+  c.levels.fill(0.22)
+  expect(get()).toBeUndefined()
+  c.levels.fill(1, 0, 22)
+  c.step = 0.04
+  expect(get()).toBeUndefined()
+  c.step = 0.01
+  const rest = { ...phrase()[0]!, start: 0.86, expression: undefined }
+  expect(play(pcm, [sample, rest])[0]!.contour!.damping).toBeUndefined()
+})
+
 it('收弓不会重复扣除已有的气息渐弱，也不把滑音当作音量变化', () => {
   function loss(cents: number, db: number) {
     const motion = Float32Array.from({ length: 2 * linePoints }, (_, i) =>

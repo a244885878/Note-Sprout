@@ -82,6 +82,7 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
             level[i] = level[i - 1];
             masked[i] = masked[i - 1];
             held[i] = held[i - 1];
+            lossDb[i] = lossDb[i - 1];
             continue;
         }
         double energy = 0;
@@ -93,13 +94,15 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
         const double power = energy / ((end - start) * channels);
         if (i == 1)
             head = power;
-        // 只偿还过快损失的部分，保留至少每秒 3.5 dB 的自然减弱（不再额外衰减慢音）。
+        // 基础琴身保留每秒至少 3.5 dB 自然减弱，连唱保留至少 2.2 dB。慢音不额外衰减。
         const double loss = 10 * std::log10((head + 1) / (power + 1));
+        lossDb[i] = static_cast<float>(loss);
         const double deficit = std::clamp(loss - .35 * (i - 1), 0., 18.);
         const double base = std::min(10., .62 * deficit);
         // 循环采样会再次经过较强的片段。一次性木片采样没有回环，
         // 衰减很快时允许用完额外的 6 dB，仍受实际衰减量限制。
-        const double top = std::min({loop ? 12. : 16., deficit, base + std::min(6., 1.8 * (i - 1))});
+        const double sustain = std::max(0., loss - .22 * (i - 1));
+        const double top = std::min({loop ? 12. : 16., sustain, base + std::min(6., 3.5 * (i - 1))});
         level[i] = static_cast<float>(std::pow(10., base / 20));
         masked[i] = static_cast<float>(std::pow(10., top / 20));
         // 弦乐、管乐原采样起音较慢，进入稳定段后可能比开头高出数倍。保留些许运弓变化。
@@ -351,6 +354,33 @@ bool Motion::set(const float *pairs, int length) {
     return true;
 }
 
+// 原声和已有琴身补偿可以承担一部分收声。只补足还缺的部分，按下去后不再
+// 放开制音，避免重新激起琴弦。计算时包含移调速度，前 140 ms 留给触键。
+bool Motion::damp(const float *db, int length, const Response &response, double support,
+                  double seconds, double ratio) {
+    if (!db || length != NS_LINE_POINTS || db[0] != 0)
+        return false;
+    const auto dt = seconds / last;
+    double amount = 0;
+    for (int i = 0; i <= last; ++i) {
+        if (!(db[i] >= 0 && db[i] <= 8) || (i && db[i] < db[i - 1]))
+            return false;
+        const auto t = std::min(double(Response::last), dt * i * ratio * 10);
+        const auto n = std::min(Response::last - 1, static_cast<int>(t));
+        const auto sample = [&](const auto &values) {
+            return values[n] + (values[n + 1] - values[n]) * (t - n);
+        };
+        const auto base = sample(response.level);
+        const auto lift = base + (sample(response.masked) - base) * (support / 6);
+        const auto natural = std::max(0., sample(response.lossDb) - 20 * std::log10(lift));
+        if (dt * (i - 1) >= .14)
+            amount = std::clamp(db[i] - natural, amount, std::min(6., amount + 60 * dt));
+        gain[i] = static_cast<float>(std::pow(10., -amount / 20));
+    }
+    rate.fill(1);
+    return true;
+}
+
 // 跳到音符内部时对分段线性的播放速率直接积分，再交给原有采样校音曲线。
 double Motion::integral(double progress) const {
     const auto p = progress * last;
@@ -388,8 +418,7 @@ void Envelope::connect(const Response &response, ns_line line, unsigned rate, do
     age = offset;
     relax = 1.f / (.12f * rate);
     attack = std::llround(line.attack * rate);
-    progress = static_cast<double>(offset) / std::max<uint64_t>(1, offset + length);
-    retime(length);
+    follow(offset, length);
     endChange = static_cast<float>(std::pow(10., line.end_db / 20) - 1);
 }
 } // namespace lead

@@ -63,6 +63,7 @@ type Addon = {
       warmth: number,
       seconds: number,
       dropDb: number,
+      damping?: Float32Array,
     ]
   ): number
   line(
@@ -96,14 +97,23 @@ function validBreath(value?: Breath) {
   )
 }
 
-function validMotion(value: Float32Array, fixedPitch: boolean) {
-  if (
-    !(value instanceof Float32Array) ||
-    !(value.buffer instanceof ArrayBuffer) ||
-    value.length !== linePoints * 2 ||
-    value.byteLength !== value.buffer.byteLength
+function controlPoints(value: Float32Array, length: number) {
+  return (
+    value instanceof Float32Array &&
+    value.buffer instanceof ArrayBuffer &&
+    value.length === length &&
+    value.byteLength === value.buffer.byteLength
   )
-    return false
+}
+
+function validDamping(value: Float32Array) {
+  if (!controlPoints(value, linePoints) || value[0] !== 0) return false
+  for (let i = 1; i < value.length; i++) if (!range(value[i]!, value[i - 1]!, 8)) return false
+  return true
+}
+
+function validMotion(value: Float32Array, fixedPitch: boolean) {
+  if (!controlPoints(value, 2 * linePoints)) return false
   const limit = fixedPitch ? 0 : 65
   for (let i = 0; i < value.length; i += 2)
     if (!range(value[i]!, -limit, limit) || !range(value[i + 1]!, -8, 2)) return false
@@ -271,6 +281,7 @@ export function openAudio(
               !range(n.contour.after, 0.01, 0.11) ||
               !range(n.contour.support, 0, 6) ||
               !validBreath(n.contour.breath) ||
+              (n.contour.damping !== undefined && !validDamping(n.contour.damping)) ||
               (n.contour.warmth !== undefined && !range(n.contour.warmth, 0, 1)))) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
@@ -313,8 +324,20 @@ export function openAudio(
               ? !!addon.line(...args, entry, attack, before, after, endDb, seconds, drop, motion)
               : !!addon.line(...args, entry, attack, before, after, endDb, seconds, drop)
           }
-          const { softness, before, after, support, warmth = 0 } = n.contour!
-          return !!addon.lead(...args, softness, before, after, support, warmth, seconds, drop)
+          const { softness, before, after, support, warmth = 0, damping } = n.contour!
+          return damping
+            ? !!addon.lead(
+                ...args,
+                softness,
+                before,
+                after,
+                support,
+                warmth,
+                seconds,
+                drop,
+                damping,
+              )
+            : !!addon.lead(...args, softness, before, after, support, warmth, seconds, drop)
         }
         if (n.leadRms !== undefined)
           return !!addon.send(

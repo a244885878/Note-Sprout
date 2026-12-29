@@ -114,6 +114,57 @@ static void motionTest() {
     std::puts("PASS: expressive pitch, phase, retime, loop, validation and ownership at 4 rates");
 }
 
+// 同一制音请求。稳定的测试音须逐步收弱，已自然衰减的音不能再压一次。
+static void dampingTest() {
+    for (int rate : {32000, 44100, 48000, 96000}) {
+        const auto play = [&](double loss, bool damp, double offset, bool retime) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            std::vector<int16_t> raw(24000);
+            for (int i = 0; i < 24000; ++i)
+                raw[i] = static_cast<int16_t>(std::lround(18000 * std::exp(-loss * i / 24000)));
+            CHECK(ns_zone(e, raw.data(), 24000, 1, 0, 220) == 0);
+            ns_expression phrase{};
+            phrase.struck = {.25, 0, .03, 0};
+            ns_command cmd{NS_NOTE, 1, 0, 57, 0, 0, .6 - offset, offset, 70};
+            std::array<float, NS_LINE_POINTS> curve{};
+            for (int i = 0; i < NS_LINE_POINTS; ++i)
+                curve[i] = std::clamp(.5f * (i - 8), 0.f, 5.f);
+            if (damp) {
+                phrase.motion = curve.data();
+                phrase.length = NS_LINE_POINTS - 1;
+                CHECK(!ns_send_expression(e, cmd, .11, phrase));
+                phrase.length++;
+                for (float bad : {-1.f, 1.f, 11.f, std::numeric_limits<float>::quiet_NaN()}) {
+                    curve[19] = bad;
+                    CHECK(!ns_send_expression(e, cmd, .11, phrase));
+                }
+                curve[19] = 5;
+            }
+            CHECK(ns_send_expression(e, cmd, .11, phrase));
+            curve.fill(0);
+            std::vector<float> out(rate * 2);
+            const int split = rate * 3 / 10;
+            ns_render(e, out.data(), split);
+            if (retime)
+                CHECK(ns_send(e, {NS_RETIME, 1, 0, 0, 0, .9}));
+            ns_render(e, out.data() + split * 2, rate - split);
+            CHECK(ns_read(e).voices == 0 && ns_read(e).dropped == 0);
+            ns_destroy(e);
+            return out;
+        };
+        const auto dry = play(0, false, 0, false), soft = play(0, true, 0, false);
+        CHECK(std::equal(soft.begin(), soft.begin() + rate / 3, dry.begin()));
+        CHECK(std::abs(20 * std::log10(soft[rate] / dry[rate]) + 5) < .001);
+        const auto resumed = play(0, true, .3, false), slower = play(0, true, 0, true);
+        const int at = 2 * (rate * 3 / 10);
+        CHECK(std::abs(slower[at] - soft[at]) < 1e-6);
+        CHECK(std::abs(slower[rate] - soft[rate * 4 / 5]) < 1e-6);
+        for (int i = rate / 50; i < rate / 2; ++i)
+            CHECK(std::abs(resumed[i] - soft[at + i]) < 1e-6);
+        CHECK(play(8, true, 0, false) == play(8, false, 0, false));
+    }
+}
+
 // 直流校验信号隔离增益变化。收声途中缩短或延长剩余时值，
 // 同一乐谱进度的增益应一致，续播直接进入相应的收声位置。
 static void breathTest() {

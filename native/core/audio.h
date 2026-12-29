@@ -83,6 +83,8 @@ enum { NS_LINE_POINTS = 25 };
 int ns_send_line_motion(ns_engine *, ns_command command, double rms, ns_line line, const float *pairs,
                         int length);
 // 单个示范音的完整演奏参数。struck 和 line 二选一，曲线在提交时复制。
+// 持续音 motion 为 NS_LINE_POINTS 个音分、分贝对。击弦和敲击的 motion
+// 仅传 NS_LINE_POINTS 个累计衰减量（0 到 8 dB，首点为零且不递减）。
 // breath 为距离乐谱终点的秒数，drop_db 为收声时的额外衰减量，均为零时关闭。
 typedef struct {
     ns_contour struck;

@@ -18,6 +18,8 @@ export type LeadContour = {
   after: number
   support: number
   warmth?: number
+  // 仅供示范制音。等距记录相对起音的目标衰减，原生侧扣除琴身自然衰减。
+  damping?: Float32Array
   breath?: Breath
 }
 // 弓弦与管乐的采样接入点、换气和收声。entry 用录音秒数，其余时长用实际演奏秒数。

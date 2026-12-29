@@ -360,6 +360,10 @@ struct ns_engine {
                     v->level = std::min(v->level, .58 / z.sample.headPeak);
                 v->warmth = message.warmth;
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
+                if (message.motion.active()) {
+                    v->envelope.motion = message.motion;
+                    v->envelope.follow(frame(c.offset), frame(c.length));
+                }
                 v->end += v->envelope.tail;
             }
             if (v->envelope.source)
@@ -383,7 +387,9 @@ struct ns_engine {
                 // 钢琴沿用独立的对照设置。其他示范主奏沿着原录音时间校准，手弹和伴奏不变。
                 const int settings = z.isPiano ? profile : (message.leadRms > 0 ? NS_TUNE : 0);
                 const auto &sample =
-                    message.motion.active() && !z.voiced.curve.empty() ? z.voiced : z.sample;
+                    message.line.attack && message.motion.active() && !z.voiced.curve.empty()
+                        ? z.voiced
+                        : z.sample;
                 v->sustain.begin(sample, settings, z.loop, rate, v->phase, v->step, v->level);
             }
             break;
@@ -613,7 +619,13 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     Message message{c, nullptr, nullptr, tailDepth, band, leadRms};
     if (!message.breath.set(breath, drop, e->rate))
         return 0;
-    if (motion && !message.motion.set(motion, length))
+    if (motion && shape.after) {
+        const auto &z = e->zones[c.zone];
+        const double pitch = 440 * std::exp2((c.midi - 69) / 12.);
+        if (!message.motion.damp(motion, length, z.response, shape.support, c.offset + c.length,
+                                 pitch / z.hz))
+            return 0;
+    } else if (motion && !message.motion.set(motion, length))
         return 0;
     message.line = line;
     message.shape = shape;
@@ -664,7 +676,7 @@ int ns_send_expression(ns_engine *e, ns_command c, double rms, ns_expression exp
     const auto &shape = expression.struck;
     const auto &line = expression.line;
     if (shape.after) {
-        if (line.attack || expression.motion || expression.length ||
+        if (line.attack || (!expression.motion && expression.length) ||
             !(expression.warmth >= 0 && expression.warmth <= 1 && shape.softness >= 0 &&
               shape.softness <= 1 && shape.before >= 0 && shape.before <= .05 && shape.after >= .01 &&
               shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
