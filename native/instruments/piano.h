@@ -20,6 +20,10 @@ struct Point {
 struct Sample {
     std::vector<Point> curve;
     double loss = 0;
+    static constexpr int headFrames = 140 * 24;
+    std::vector<int16_t> head;
+    double headPeak = 0;
+    void prepareHead(const int16_t *data, int frames, int channels, int loop, double hz);
     bool setup(const double *pairs, int count, const int16_t *data, int frames, int channels, int loop);
 };
 struct Sustain {

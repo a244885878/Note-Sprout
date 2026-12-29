@@ -17,6 +17,52 @@
 
 #include "capture_test.h"
 
+// 立体声基频在前 80 ms 漂移，泛音稳定。只在默认主奏校正，并确保续奏从同一帧接入。
+static void pianoHead() {
+    constexpr int length = 4800;
+    std::vector<int16_t> sample(length * 2);
+    const auto prepare = [&](double drift, double harmonicDrift) {
+        for (int i = 0; i < length; ++i) {
+            const auto angle = 6.283185307179586 * 220 * i / 24000;
+            const double offset = std::max(0., 1. - i / 1920.);
+            for (int ch = 0; ch < 2; ++ch)
+                sample[ch * length + i] =
+                    std::lround(4500 * std::cos(angle + .23 * ch - offset * drift) +
+                                3700 * std::cos(2 * angle - offset * harmonicDrift));
+        }
+    };
+    for (int rate : {32000, 44100, 48000, 96000}) {
+        const auto render = [&](bool demo, double from = 0., int profile = 0) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, sample.data(), length, 2, 0, 220) == 0);
+            CHECK(ns_piano(e, 0, nullptr, 0));
+            if (profile)
+                CHECK(ns_send(e, {NS_PROFILE, 0, profile}));
+            const ns_command note{NS_NOTE, 1, 0, 57, 0, 0, .2 - from, from, 70};
+            if (demo)
+                CHECK(ns_send_lead(e, note, .06, {0, 0, .11, 0}));
+            else
+                CHECK(ns_send_demo(e, note, 0, .06));
+            std::vector<float> out(2 * int(std::round(rate * (.18 - from))));
+            ns_render(e, out.data(), out.size() / 2);
+            ns_destroy(e);
+            return out;
+        };
+        prepare(2, 0);
+        const auto plain = render(false), adjusted = render(true), resumed = render(true, .06);
+        CHECK(plain != adjusted);
+        CHECK(plain == render(true, 0, NS_TUNE));
+        CHECK(std::equal(plain.begin(), plain.begin() + rate * 3 / 1000 * 2, adjusted.begin()));
+        for (size_t i = rate * 2 / 100; i < resumed.size(); i++)
+            CHECK(std::abs(adjusted[i + rate * 12 / 100] - resumed[i]) < 1e-5);
+        prepare(0, 0);
+        CHECK(render(false) == render(true));
+        prepare(2, 2);
+        CHECK(render(false) == render(true));
+    }
+    std::puts("PASS: piano lead head, overtone guard, profiles, seek and 4 rates");
+}
+
 static void demoBalance() {
     std::vector<float> block(4800 * 2);
     for (int amp : {2048, 8192}) {
@@ -516,6 +562,7 @@ int main() {
     plucked();
     phrasing();
     articulationCheck();
+    pianoHead();
     demoBalance();
     boundaries();
     pitch_review();

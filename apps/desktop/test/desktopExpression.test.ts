@@ -244,3 +244,40 @@ it('没有下一键的长尾只在后半段伴奏持续增强时提高主奏，�
   expect(notes[2]!.leadRms).toBeGreaterThan(notes[0]!.leadRms!)
   expect(notes[2]!.leadRms).toBeLessThan(1.7 * notes[0]!.leadRms!)
 })
+
+it('钢琴紧邻半音先收住余响，保留短间隔与非钢琴音色原有的衔接', () => {
+  const { engine, notes } = setup()
+  const release = (next: number, gap = 0) => {
+    engine.playDemo([note(0), note(0.2 + gap, next)], 0, 1)
+    return notes.at(-1)!.contour!.after
+  }
+  const step = release(62)
+  const close = release(59)
+  expect(close).toBeLessThan(0.045)
+  expect(close).toBeLessThan(step)
+  expect(release(61)).toBeCloseTo(close)
+  expect(release(61, 0.019)).toBeGreaterThan(close)
+  engine.changeTone('epiano')
+  expect(notes.at(-1)!.contour!.after).toBeCloseTo(release(62, 0.019))
+  expect(release(61)).toBeCloseTo(step)
+})
+
+it('半音衔接保留新键的轻触，在乐队骤弱时避免重复压低，长音正常收尾', () => {
+  const pcm = new DataView(new ArrayBuffer(22050 * 4))
+  const { engine, notes } = setup(pcm)
+  const play = (key: number, duration = 0.3) => {
+    const track = [note(0, 60, duration), note(duration, key)]
+    for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+    return notes.slice(-2)
+  }
+  const plain = play(59)
+  for (let i = 0; i < 4800; ++i) pcm.setInt16(i * 4, 16000, true)
+  const quiet = play(59)
+  expect(quiet[1]!.contour!.softness).toBeGreaterThan(0)
+  expect(quiet[1]!.contour!.softness).toBeLessThan(plain[1]!.contour!.softness)
+  expect(quiet[1]!.touch).toBe(plain[1]!.touch)
+  const step = play(62)
+  expect(step[1]!.contour!.softness).toBe(plain[1]!.contour!.softness)
+  expect(quiet[0]!.contour!.before).toBeLessThan(step[0]!.contour!.before)
+  expect(play(59, 0.9)[0]!.contour).toEqual(play(62, 0.9)[0]!.contour)
+})

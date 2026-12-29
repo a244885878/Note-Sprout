@@ -224,7 +224,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         if (plan && (struckTones.has(tone) || sustainedTones.has(tone))) {
           // offset 是原谱秒数；采样实际振动时间与剩余时长一样随演奏速度换算。
           note.offset = offset / plan.speed
-          if (struckTones.has(tone)) note.contour = struckContour(tone, plan.contour)
+          if (struckTones.has(tone)) note.contour = struckContour(tone, plan)
           else note.line = plan.line
           note.leadRms = Math.min(0.18, note.leadRms * plan.gain)
         }

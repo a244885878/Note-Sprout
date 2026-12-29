@@ -64,11 +64,79 @@ export function verifyIntonation(openAudio) {
       engine.render(48000)
       errors[tone] = detuning(engine.render(48000), midi)
     }
+    verifyHammer(engine)
     assert.equal(engine.poll().dropped, 0)
     console.log('乐队示范持续音偏差（音分）', errors)
     for (const [tone, cents] of Object.entries(errors))
       assert.ok(Math.abs(cents) <= 5, tone + ' 持续音偏离目标 ' + cents + ' 音分')
   } finally {
     engine.close()
+  }
+}
+
+// 测量相对目标频率的相位漂移。分开检查基频、二次泛音和两个声道。
+function phaseDrift(pcm, hz, ch) {
+  function angle(ms) {
+    let re = 0,
+      im = 0
+    for (let i = -960; i <= 960; i++) {
+      const frame = ms * 48 + i
+      const sample = pcm[frame * 2 + ch] * (1 + Math.cos((Math.PI * i) / 960))
+      const phase = (2 * Math.PI * hz * frame) / 48000
+      re += sample * Math.cos(phase)
+      im -= sample * Math.sin(phase)
+    }
+    assert.ok(Math.hypot(re, im) > 1, '不能通过消掉基频来校音')
+    return Math.atan2(im, re)
+  }
+  const shift = angle(112) - angle(26)
+  return Math.atan2(Math.sin(shift), Math.cos(shift))
+}
+
+function verifyHammer(engine) {
+  let id = 100
+  const render = (tone, midi, demo) => {
+    const note = {
+      id: ++id,
+      tone,
+      midi,
+      at: engine.poll().seconds,
+      velocity: 70,
+      duration: 0.35,
+      offset: 0,
+      manual: false,
+      leadRms: 0.08,
+      contour: demo ? { softness: 0, before: 0, after: 0.11, support: 0 } : undefined,
+    }
+    assert.ok(engine.command({ type: 'strike', note }))
+    return engine.render(24000)
+  }
+  for (const tone of ['normal', 'gentle', 'firm']) {
+    for (const midi of [57, 61]) {
+      const raw = render(tone, midi, false)
+      const shaped = render(tone, midi, true)
+      assert.deepEqual(shaped.subarray(0, 96 * 3), raw.subarray(0, 96 * 3), '保留击弦瞬态')
+      if (tone === 'firm') {
+        assert.deepEqual(
+          shaped.subarray(0, 96 * 90),
+          raw.subarray(0, 96 * 90),
+          '忽略基频稳定的力度层',
+        )
+        continue
+      }
+      const hz = 440 * 2 ** ((midi - 69) / 12)
+      for (const ch of [0, 1]) {
+        const original = Math.abs(phaseDrift(raw, hz, ch))
+        const adjusted = Math.abs(phaseDrift(shaped, hz, ch))
+        assert.ok(
+          adjusted < 0.55 && adjusted < original * 0.55,
+          tone + ' ' + midi + ' 声道 ' + ch + ' 起音漂移 ' + adjusted.toFixed(3),
+        )
+        assert.ok(
+          Math.abs(phaseDrift(raw, 2 * hz, ch) - phaseDrift(shaped, 2 * hz, ch)) < 0.05,
+          '保留二次泛音',
+        )
+      }
+    }
   }
 }

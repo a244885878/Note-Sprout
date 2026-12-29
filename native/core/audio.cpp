@@ -129,11 +129,15 @@ float limit(float value) {
 float interpolate(int16_t a, int16_t b, double t) {
     return static_cast<float>((a + (b - a) * t) / 32768.);
 }
-void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr) {
+void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr,
+         bool lead = false) {
     const int k = static_cast<int>(phase);
     const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
+    const bool head = lead && k + 1 < piano::Sample::headFrames && !z.sample.head.empty();
+    const auto *data = head ? z.sample.head.data() : z.samples.data();
+    const int stride = head ? piano::Sample::headFrames : z.frames;
     for (int ch = 0; ch < 2; ++ch) {
-        const auto *p = z.samples.data() + (z.channels == 2 ? ch * z.frames : 0);
+        const auto *p = data + (z.channels == 2 ? ch * stride : 0);
         const auto sample = gain * interpolate(p[k], p[next], phase - k);
         out[ch] += sample;
         if (stem)
@@ -316,6 +320,8 @@ struct ns_engine {
             }
             if (message.shape.after && !source &&
                 (!z.isPiano || (!profile && !(bank && bank->keyUp)))) {
+                if (z.sample.headPeak > z.strength)
+                    v->level = std::min(v->level, .58 / z.sample.headPeak);
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
                 v->end += v->envelope.tail;
             }
@@ -427,6 +433,7 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
         return 0;
     z.isPiano = true;
+    z.sample.prepareHead(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
     return 1;
 }
 int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
@@ -724,7 +731,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[1] += value;
                     }
                 } else {
-                    mix(z, v.phase, amplitude, out + 2 * i, stem);
+                    mix(z, v.phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr);
                 }
                 v.sustain.advance(v.phase, v.step, v.level);
                 if (v.pluck.transient && !--v.pluck.transient)
