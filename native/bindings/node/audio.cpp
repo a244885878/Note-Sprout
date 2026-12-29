@@ -62,6 +62,7 @@ enum Method {
     Zone,
     Piano,
     Tuning,
+    LineTuning,
     Pluck,
     Start,
     Send,
@@ -116,7 +117,7 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                 throw std::runtime_error("播放期间不能更换采样库");
             return number(env, ns_pluck(engine, a.integer(0), a.integer(1)));
         }
-        if (method == Piano || method == Tuning) {
+        if (method == Piano || method == Tuning || method == LineTuning) {
             size_t length;
             void *data;
             napi_typedarray_type type;
@@ -126,7 +127,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                 type != napi_float64_array || length % 2 || length > 128 ||
                 (length && (!data || reinterpret_cast<uintptr_t>(data) % alignof(double))))
                 throw std::invalid_argument("采样校音参数无效");
-            const auto configure = method == Piano ? ns_piano : ns_tuning;
+            const auto configure =
+                method == Piano ? ns_piano : (method == LineTuning ? ns_line_tuning : ns_tuning);
             return number(env, configure(engine, a.integer(0), static_cast<const double *>(data),
                                          static_cast<int>(length / 2)));
         }
@@ -270,6 +272,7 @@ NAPI_MODULE_INIT() {
     expose("zone", call<Zone>);
     expose("piano", call<Piano>);
     expose("tuning", call<Tuning>);
+    expose("lineTuning", call<LineTuning>);
     expose("pluck", call<Pluck>);
     expose("stage", call<Stage>);
     expose("discard", call<Discard>);

@@ -19,6 +19,7 @@ struct Zone {
     int frames, channels, loop;
     double hz;
     piano::Sample sample;
+    piano::Sample voiced{};
     lead::Response response{};
     lead::Attack touch{};
     bool isPiano = false;
@@ -369,7 +370,9 @@ struct ns_engine {
             } else {
                 // 钢琴沿用独立的对照设置。其他示范主奏沿着原录音时间校准，手弹和伴奏不变。
                 const int settings = z.isPiano ? profile : (message.leadRms > 0 ? NS_TUNE : 0);
-                v->sustain.begin(z.sample, settings, z.loop, rate, v->phase, v->step, v->level);
+                const auto &sample =
+                    message.motion.active() && !z.voiced.curve.empty() ? z.voiced : z.sample;
+                v->sustain.begin(sample, settings, z.loop, rate, v->phase, v->step, v->level);
             }
             break;
         }
@@ -476,8 +479,19 @@ int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
         return 0;
     auto &z = e->zones[zone];
-    return !z.pluck && !z.isPiano &&
-           z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0);
+    if (z.pluck || z.isPiano ||
+        !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0))
+        return 0;
+    z.voiced.curve.clear();
+    return 1;
+}
+int ns_line_tuning(ns_engine *e, int zone, const double *pairs, int count) {
+    if (!ns_tuning(e, zone, pairs, count))
+        return 0;
+    auto &z = e->zones[zone];
+    if (z.channels == 1)
+        lead::stabilize(z.voiced, z.samples.data(), z.frames, z.loop, z.hz, pairs, count);
+    return 1;
 }
 int ns_pluck(ns_engine *e, int zone, int kind) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size() ||

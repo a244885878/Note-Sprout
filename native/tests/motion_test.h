@@ -121,3 +121,63 @@ static void breathTest() {
         }
     std::puts("PASS: breath position, seek, speed change, validation and 4 rates");
 }
+
+// 让单一校验音的基频和二次泛音同时以 5 Hz 轻微摆动。
+// 在有表情曲线时只抵消部分摆动，跳至校音段和循环段都不应换相位。
+static void recordedMotionTest() {
+    constexpr int frames = 24000, loop = 19200;
+    const double tau = 6.283185307179586;
+    std::vector<int16_t> sample(frames);
+    for (int i = 0; i < frames; ++i) {
+        const double t = double(i) / frames;
+        const double drift = i < loop ? .36 * (1 - std::cos(tau * 5 * t)) : 0;
+        const double phase = tau * 220 * t + drift;
+        sample[i] = std::lround(7000 * std::sin(phase) + 1400 * std::sin(2 * phase));
+    }
+    for (int rate : {32000, 44100, 48000, 96000}) {
+        const auto render = [&](bool calibrated, bool motion, double offset = 0, int repeat = loop) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, sample.data(), frames, 1, repeat, 220) == 0);
+            double tune[] = {0, 0, double(repeat) / frames, 0};
+            CHECK(!ns_line_tuning(e, 0, nullptr, 2));
+            CHECK(!ns_line_tuning(e, 0, tune, 65));
+            CHECK(!ns_line_tuning(e, 1, tune, 2));
+            if (calibrated)
+                CHECK(ns_line_tuning(e, 0, tune, 2));
+            else
+                CHECK(ns_tuning(e, 0, tune, 2));
+            const ns_line line{0, .005, 0, .04, 0};
+            const ns_command cmd{NS_NOTE, 1, 0, 57, 0, 0, 1.36 - offset, offset, 65};
+            std::array<float, 2 * NS_LINE_POINTS> points{};
+            if (motion)
+                CHECK(ns_send_line_motion(e, cmd, .08, line, points.data(), points.size()));
+            else
+                CHECK(ns_send_line(e, cmd, .08, line));
+            std::vector<float> y(3 * rate);
+            ns_render(e, y.data(), y.size() / 2);
+            CHECK(ns_read(e).voices == 0);
+            CHECK(!ns_line_tuning(e, 0, tune, 2));
+            ns_destroy(e);
+            return y;
+        };
+        const auto plain = render(false, false);
+        CHECK(plain == render(true, false));
+        CHECK(plain == render(false, true));
+        CHECK(render(true, true, 0, 1440) == render(false, true, 0, 1440));
+        const auto steady = render(true, true);
+        for (int k = 0; k < 7; k++) {
+            const double start = .02 + k * .1, end = start + .06;
+            const double original = motionCents(plain, rate, start, end);
+            const double voiced = motionCents(steady, rate, start, end);
+            CHECK(std::abs(original) > 10 && voiced / original > .2 && voiced / original < .55);
+        }
+        CHECK(std::abs(motionCents(steady, rate, .91, 1.25)) < .05);
+        for (double offset : {.29, 1.06}) {
+            const auto from = render(true, true, offset);
+            const auto skip = std::lround(offset * rate);
+            for (int i = rate / 100; i < rate * 1.35 - skip; ++i)
+                CHECK(std::abs(from[2 * i] - steady[2 * (i + skip)]) < 1.e-5);
+        }
+    }
+    std::puts("PASS: sample vibrato, unmodified plain notes, seek and loop at 4 rates");
+}

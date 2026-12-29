@@ -5,7 +5,13 @@
 #include <cmath>
 #include <vector>
 
+namespace piano {
+struct Sample;
+}
 namespace lead {
+void stabilize(piano::Sample &result, const int16_t *pcm, int frames, int loop, double hz,
+               const double *pairs, int count);
+
 // 琴槌、拨弦的柔和起音，和原声保持相位一致。只在注册采样时计算。
 struct Attack {
     static constexpr int length = 24 * 140;

@@ -44,6 +44,7 @@ type Addon = {
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
   piano(index: number, points: Float64Array): number
   tuning(index: number, points: Float64Array): number
+  lineTuning(index: number, points: Float64Array): number
   pluck(index: number, kind: number): number
   stage(samples: Uint8Array, frames: number, channels: number, hz: number): number
   discard(): void
@@ -159,8 +160,11 @@ export function openAudio(
           } else if (name === 'acoustic' || name === 'box') {
             if (!addon.pluck(index, name === 'acoustic' ? 1 : 2))
               throw new Error('拨弦采样配置无效')
-          } else if (tuning.length && !addon.tuning(index, leadTuning(name, tuning))) {
-            throw new Error('乐器采样校音数据损坏')
+          } else if (tuning.length) {
+            // 小号和二胡的分轨复测未显示稳定改善，管风琴不使用人声滑音。
+            const adjust = sustainedTones.has(name) && !['organ', 'trumpet', 'erhu'].includes(name)
+            const configure = adjust ? addon.lineTuning : addon.tuning
+            if (!configure(index, leadTuning(name, tuning))) throw new Error('乐器采样校音数据损坏')
           }
           return { key, index }
         }),

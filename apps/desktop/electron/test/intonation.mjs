@@ -65,6 +65,7 @@ export function verifyIntonation(openAudio) {
       errors[tone] = detuning(engine.render(48000), midi)
     }
     verifyHammer(engine)
+    verifySteadyLine(engine)
     assert.equal(engine.poll().dropped, 0)
     console.log('乐队示范持续音偏差（音分）', errors)
     for (const [tone, cents] of Object.entries(errors))
@@ -75,7 +76,7 @@ export function verifyIntonation(openAudio) {
 }
 
 // 测量相对目标频率的相位漂移。分开检查基频、二次泛音和两个声道。
-function phaseDrift(pcm, hz, ch, end = 112) {
+function phaseDrift(pcm, hz, ch, end = 112, start = 26) {
   function angle(ms) {
     let re = 0,
       im = 0
@@ -89,8 +90,42 @@ function phaseDrift(pcm, hz, ch, end = 112) {
     assert.ok(Math.hypot(re, im) > 1, '不能通过消掉基频来校音')
     return Math.atan2(im, re)
   }
-  const shift = angle(end) - angle(26)
+  const shift = angle(end) - angle(start)
   return Math.atan2(Math.sin(shift), Math.cos(shift))
+}
+
+// 以同一颗音的零偏移曲线代表唱稳的元音。录音本身的揉弦仍应保留一些，
+// 但不能与示范的揉弦一起把稳定段推离目标。按 40 ms 的相位差独立检查。
+function verifySteadyLine(engine) {
+  let id = 500
+  for (const tone of ['violin', 'cello', 'flute']) {
+    function drift(motion) {
+      const note = {
+        id: ++id,
+        tone,
+        midi: 69,
+        velocity: 70,
+        at: engine.poll().seconds,
+        manual: false,
+        duration: 0.76,
+        offset: 0,
+        leadRms: 0.08,
+        line: { entry: 0.1, attack: 0.006, before: 0, after: 0.033, endDb: 0, motion },
+      }
+      assert.ok(engine.command({ type: 'strike', note }))
+      const pcm = engine.render(48000)
+      let score = 0
+      for (let start = 50; start < 510; start += 20) {
+        const slip = phaseDrift(pcm, 440, 0, start + 40, start)
+        score += (1200 * Math.log2(1 + slip / (2 * Math.PI * 440 * 0.04))) ** 2
+      }
+      return Math.sqrt(score / 23)
+    }
+    const raw = drift()
+    const voiced = drift(new Float32Array(50))
+    assert.ok(voiced > 0.3 && voiced < 0.88 * raw, tone + ' 稳定段包含过多原有摆动或丢失自然变化')
+    assert.equal(drift(), raw, '非人声曲线不应复用局部修正')
+  }
 }
 
 function verifyHammer(engine) {

@@ -654,6 +654,7 @@ int main() {
     leadAttacks();
     touchLevel();
     motionTest();
+    recordedMotionTest();
     breathTest();
     demoBalance();
     boundaries();

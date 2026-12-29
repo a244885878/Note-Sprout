@@ -46,6 +46,8 @@ int ns_zone(ns_engine *, const int16_t *planar, int frames, int channels, int lo
 int ns_piano(ns_engine *, int zone, const double *pairs, int count);
 // 非钢琴采样的录音校音点。只作用于乐队示范的主奏，不接入钢琴踏板和共鸣。
 int ns_tuning(ns_engine *, int zone, const double *pairs, int count);
+// 额外准备叠加人声曲线时的持续音校正。普通触键沿用原校音。
+int ns_line_tuning(ns_engine *, int zone, const double *pairs, int count);
 // 仅在设备启动前注册单声道拨弦或簧片采样，不与钢琴配置混用。
 enum { NS_GUITAR = 1, NS_MUSIC_BOX = 2 };
 int ns_pluck(ns_engine *, int zone, int kind);
