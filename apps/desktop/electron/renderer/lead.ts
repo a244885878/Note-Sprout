@@ -1,0 +1,102 @@
+import { noteGap, type DemoEvent } from '../../src/library/phrasing'
+import type { LeadContour } from '../host/bridge'
+import { backingLevel, leadTarget, windowLevel } from './demoMix'
+
+const unit = (value: number) => Math.max(0, Math.min(1, value))
+
+// 同一口气里才减轻下一次槌击。改过音的曲谱没有原始曲线，不能跨过它套用旧的收声。
+function contact(left?: DemoEvent, right?: DemoEvent) {
+  if (
+    !left ||
+    !right ||
+    left.expression?.backingDb === undefined ||
+    right.expression?.backingDb === undefined
+  )
+    return 0
+  const space = unit(1 - noteGap(left, right) / 0.07)
+  const breath = unit((left.expression.pianoDipDb ?? 2) / 6)
+  const reach = unit((8 - Math.abs(left.midi - right.midi)) / 4)
+  return space * (1 - breath) * reach
+}
+
+// 用伴奏的目标电平估计句内变化，保留原谱力度和采样层。只平滑紧密相连的落键，
+// 休止、明显收声和孤立重音仍按各自的伴奏播放。
+function balance(
+  prev: DemoEvent | undefined,
+  note: DemoEvent,
+  next: DemoEvent | undefined,
+  head: number,
+  pcm?: DataView,
+) {
+  if (!pcm) return { support: 0, gain: 1 }
+  const rise = (db: number) => 20 * Math.log10(leadTarget(db, 70) / leadTarget(head, 70))
+  const following =
+    next?.expression?.backingDb !== undefined && noteGap(note, next) < 0.45
+      ? rise(backingLevel(next, pcm))
+      : 0
+  const share = (delta: number, weight: number) =>
+    Math.sign(delta) * Math.max(0, Math.abs(delta) - 2.5) * weight * 0.3
+  const incoming = prev ? contact(prev, note) * unit((0.55 - prev.seconds) / 0.2) : 0
+  const outgoing = contact(note, next) * unit((0.55 - note.seconds) / 0.2)
+  const smooth =
+    share(following, outgoing) +
+    (incoming && prev ? share(rise(backingLevel(prev, pcm)), incoming) : 0)
+
+  // 弱起后乐队持续进入，只有琴身和下一键都确认时，才把部分补偿分摊到整颗音。
+  let increase = 0
+  if (note.seconds > 0.3) {
+    const start = Math.round((note.start + 0.14) * 22050)
+    const end = Math.round((note.start + Math.min(1.6, note.seconds)) * 22050)
+    const body = windowLevel(pcm, start, end)
+    if (body !== undefined) increase = Math.max(0, rise(body)) * unit((note.seconds - 0.3) / 0.15)
+  }
+  const sustained = increase > 2 && following > 0 ? 0.56 * Math.min(increase, following) : 0
+  const shift = Math.min(
+    4.5,
+    sustained ? Math.max(sustained, smooth) : Math.max(-1.25, Math.min(2.7, smooth)),
+  )
+  const join = note.seconds > 0.25 ? contact(note, next) * (next?.expression?.pianoJoinDb ?? 0) : 0
+  return {
+    support: Math.max(0, Math.min(6, increase - Math.max(0, shift) + join)),
+    gain: 10 ** (shift / 20),
+  }
+}
+
+export function pianoTouch(
+  track: readonly DemoEvent[],
+  index: number,
+  head: number,
+  speed: number,
+  pcm?: DataView,
+): { contour: LeadContour; gain: number } | undefined {
+  const n = track[index]!
+  const curve = n.expression
+  if (curve?.backingDb === undefined) return
+  const prev = track[index - 1]
+  const next = track[index + 1]
+  const link = contact(prev, n)
+  const touch = Math.max(n.legatoTouch ?? 0, n.repeatTouch ?? 0, n.restrike?.touch ?? 0)
+  const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
+  const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
+  const { support, gain } = balance(prev, n, next, head, pcm)
+  const result = (before: number, after: number) => ({
+    gain,
+    contour: { softness, before, after, support },
+  })
+  // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。
+  if (!next || next.expression?.backingDb === undefined || noteGap(n, next) >= 0.11)
+    return result(0, 0.11)
+  const connected = contact(n, next)
+  const repeat = n.midi === next.midi
+  const weak = unit((n.velocity - next.velocity) / 25)
+  const gap = Math.max(0, noteGap(n, next) / speed)
+  const span = n.seconds / speed
+  const tail = repeat ? 0.016 + 0.016 * connected : 0.025 + 0.044 * connected - 0.009 * weak
+  const lift = repeat ? 0.03 - 0.014 * connected : 0.026 - 0.017 * connected + 0.008 * weak
+  const before = Math.min(span * 0.25, Math.max(0, lift - gap * 0.5))
+  const after = Math.max(
+    0.012,
+    Math.min(0.11, (next.seconds / speed) * 0.38 + gap, tail + gap * 0.55),
+  )
+  return result(before, after)
+}

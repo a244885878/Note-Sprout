@@ -17,8 +17,8 @@ void close(void *) {
 
 struct Args {
     napi_env env;
-    size_t size = 11;
-    napi_value values[11]{};
+    size_t size = 13;
+    napi_value values[13]{};
     Args(napi_env e, napi_callback_info info) : env(e) {
         napi_get_cb_info(env, info, &size, values, nullptr, nullptr);
     }
@@ -65,6 +65,7 @@ enum Method {
     Pluck,
     Start,
     Send,
+    Lead,
     Band,
     BeginTake,
     EndTake,
@@ -138,7 +139,24 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
             return number(env, ns_capture_end(engine));
         if (method == Pull)
             return capture_block(env, engine);
+        if (method == Lead) {
+            if (a.size != 12)
+                return number(env, 0);
+            const ns_command c{NS_NOTE,
+                               static_cast<uint32_t>(a.integer(0)),
+                               a.integer(1),
+                               a.integer(2),
+                               0,
+                               a.num(3),
+                               a.num(4),
+                               a.num(5),
+                               a.num(6)};
+            return number(
+                env, ns_send_lead(engine, c, a.num(7), {a.num(8), a.num(9), a.num(10), a.num(11)}));
+        }
         if (method == Send || method == Band) {
+            if (a.size < 9 || a.size > 11)
+                return number(env, 0);
             const int op = a.integer(0);
             if (op > NS_PROFILE)
                 throw std::invalid_argument("不支持的演奏指令");
@@ -232,6 +250,7 @@ NAPI_MODULE_INIT() {
     expose("swap", call<Swap>);
     expose("start", call<Start>);
     expose("send", call<Send>);
+    expose("lead", call<Lead>);
     expose("band", call<Band>);
     expose("beginCapture", call<BeginTake>);
     expose("endCapture", call<EndTake>);

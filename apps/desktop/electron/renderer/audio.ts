@@ -1,5 +1,6 @@
 import { demoBackingGain, type Studio, type Strike } from '../host/bridge'
 import { backingLevel, leadTarget } from './demoMix'
+import { pianoTouch } from './lead'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
@@ -183,6 +184,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     written?: number,
     dynamics?: { gain: number; lift: number; speed: number; tail?: number },
     backingDb?: number,
+    piano?: ReturnType<typeof pianoTouch>,
   ): Release {
     let id = 0
     let lift = 0,
@@ -213,6 +215,10 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       if (backingDb !== undefined) {
         const touch = (note.velocity * 1.35) / timbres[tone].gain
         note.leadRms = leadTarget(backingDb, touch)
+        if (tone === 'piano' && piano) {
+          note.contour = piano.contour
+          note.leadRms = Math.min(0.18, note.leadRms * piano.gain)
+        }
       }
       id = note.id
       api.send({ type: 'strike', note })
@@ -299,6 +305,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     playDemo(track, index, at, offset = 0, speed = 1) {
       const n = track[index]!
       const shape = selectedShape(track)
+      const head = balanceDemo ? backingLevel(n, cached) : undefined
       return voice(
         n.midi,
         at,
@@ -311,7 +318,8 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
         false,
         n.seconds,
         shape ? { ...phrasedTouch(shape, index), speed } : undefined,
-        balanceDemo ? backingLevel(n, cached) : undefined,
+        head,
+        head !== undefined && !shape ? pianoTouch(track, index, head, speed, cached) : undefined,
       )
     },
     playKey(midi, velocity = 80, curve, _speed, _lead, guide) {

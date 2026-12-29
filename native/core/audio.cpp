@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "tap.h"
+#include "lead.h"
 #include <memory>
 #include "../instruments/piano.h"
 #include "../instruments/pluck.h"
@@ -18,6 +19,7 @@ struct Zone {
     int frames, channels, loop;
     double hz;
     piano::Sample sample;
+    lead::Response response{};
     bool isPiano = false;
     int pluck = 0;
     double strength = 0, rms = 0, peak = 0, attack = 0;
@@ -92,6 +94,7 @@ struct Message {
     float leadRms = 0;
     capture::Tap *start = nullptr;
     bool stop = false;
+    ns_contour shape{};
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -112,6 +115,7 @@ struct Voice {
     piano::Damper damper;
     bool coupled = false;
     pluck::Voice pluck;
+    lead::Envelope envelope{};
     bool band = false;
 };
 float limit(float value) {
@@ -295,6 +299,10 @@ struct ns_engine {
             // 分区和力度已确定。只调整示范本音的增益，恢复播放时按原音长度计算。
             if (message.leadRms > 0)
                 v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz);
+            if (message.shape.after && !profile && !source && !(bank && bank->keyUp)) {
+                v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
+                v->end += v->envelope.tail;
+            }
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -324,7 +332,7 @@ struct ns_engine {
                         ((v.hand && v.start <= cursor) || c.op == NS_RETIME))
                         continue;
                     if (c.op == NS_RETIME) {
-                        v.end = frame(c.at);
+                        v.end = frame(c.at) + v.envelope.tail;
                         if (v.pluck.kind == NS_GUITAR)
                             v.end = std::min(v.end, v.pluck.limit);
                         if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
@@ -397,6 +405,7 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     if (z.pluck || (!z.isPiano && !z.sample.curve.empty()) ||
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
         return 0;
+    z.response.measure(z.samples.data(), z.frames, z.channels);
     z.isPiano = true;
     return 1;
 }
@@ -470,7 +479,8 @@ int ns_swap_bank(ns_engine *e, int profile) {
 uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
-static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0) {
+static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0,
+                    ns_contour shape = {}) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -492,7 +502,11 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     }
     if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
-    return e->push({c, nullptr, nullptr, tailDepth, band, leadRms});
+    if (shape.after && (c.zone >= local || !e->zones[c.zone].isPiano))
+        return 0;
+    Message message{c, nullptr, nullptr, tailDepth, band, leadRms};
+    message.shape = shape;
+    return e->push(message);
 }
 int ns_send(ns_engine *e, ns_command c) {
     return sendNote(e, c, -1);
@@ -511,6 +525,13 @@ int ns_send_demo(ns_engine *e, ns_command c, double tail, double rms) {
         (tail != 0 && !(tail >= .11 && tail <= 1.2)))
         return 0;
     return sendNote(e, c, tail ? tailDepth(tail) : -1.f, false, static_cast<float>(rms));
+}
+int ns_send_lead(ns_engine *e, ns_command c, double rms, ns_contour shape) {
+    if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
+        !(shape.softness >= 0 && shape.softness <= 1 && shape.before >= 0 && shape.before <= .05 &&
+          shape.after >= .01 && shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
+        return 0;
+    return sendNote(e, c, -1, false, static_cast<float>(rms), shape);
 }
 int ns_send_band(ns_engine *e, ns_command c) {
     if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||
@@ -620,6 +641,10 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             for (unsigned i = first; i < frames; ++i) {
                 // 共鸣琴音经琴弦网络后整体抄入主奏轨，其他声部分别累加。
                 auto *stem = tap && !coupled ? tap->channel(i, v.band) : nullptr;
+                if (e->cursor + i >= v.end && v.envelope.source) {
+                    v.id = 0;
+                    break;
+                }
                 if (e->cursor + i >= v.end && !v.fade) {
                     const float amount = v.hand ? (v.sustained ? e->pedal : 0) : v.damper.depth;
                     v.damper.release(amount, e->rate, v.fade);
@@ -664,8 +689,12 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[0] += value;
                         stem[1] += value;
                     }
-                } else
-                    mix(z, v.phase, static_cast<float>(v.gain * v.level), out + 2 * i, stem);
+                } else {
+                    auto amplitude = static_cast<float>(v.gain * v.level);
+                    if (v.envelope.source)
+                        amplitude *= v.envelope.next(e->cursor + i, v.end);
+                    mix(z, v.phase, amplitude, out + 2 * i, stem);
+                }
                 v.sustain.advance(v.phase, v.step, v.level);
                 if (v.level < 1e-7 && v.sustain.fade < 1) {
                     v.id = 0;

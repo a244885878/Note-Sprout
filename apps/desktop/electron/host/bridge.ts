@@ -9,6 +9,8 @@ import type { ReviewTask } from './reviewRequest'
 export const demoBackingGain = 0.71
 
 // 消息只表达演奏动作，不传路径、脚本、设备句柄或通用 IPC 通道。
+// 纯演奏参数。before、after 分别为谱面终点前后的制音秒数，support 是琴身补偿上限（dB）。
+export type LeadContour = { softness: number; before: number; after: number; support: number }
 export type Strike = {
   id: number
   tone: string
@@ -18,6 +20,7 @@ export type Strike = {
   offset: number
   velocity: number
   leadRms?: number
+  contour?: LeadContour
   touch?: number
   manual: boolean
   accompaniment?: boolean

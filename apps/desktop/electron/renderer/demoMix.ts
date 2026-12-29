@@ -1,18 +1,23 @@
 import type { DemoEvent } from '../../src/library/phrasing'
 
+// 分开累计左右声道，避免宽声像的伴奏相互抵消。仅在排入播放队列时测量。
+export function windowLevel(pcm: DataView, from: number, until: number) {
+  const first = Math.max(0, from)
+  const end = Math.min(Math.floor(pcm.byteLength / 4), until)
+  let energy = 0
+  for (let i = first * 4; i < end * 4; i += 2) {
+    const sample = pcm.getInt16(i, true) / 32768
+    energy += sample * sample
+  }
+  if (end > first) return 10 * Math.log10(Math.max(1e-10, energy / (2 * (end - first))))
+}
+
 // 在原始时间线上取约 250 毫秒内的伴奏响度，不随播放速度或恢复位置改变。
-// 分开累计左右声道，避免宽声像的伴奏相互抵消。在音符排入播放队列时测量。
 export function backingLevel(note: DemoEvent, pcm?: DataView) {
   if (pcm) {
     const at = Math.round(note.start * 22050)
-    const first = Math.max(0, at - 1102)
-    const end = Math.min(pcm.byteLength / 4, at + 4410)
-    let energy = 0
-    for (let i = first * 4; i < end * 4; i += 2) {
-      const sample = pcm.getInt16(i, true) / 32768
-      energy += sample * sample
-    }
-    if (end > first) return 10 * Math.log10(Math.max(1e-10, energy / (2 * (end - first))))
+    const db = windowLevel(pcm, at - 1102, at + 4410)
+    if (db !== undefined) return db
   }
   // 只有媒体流时使用原谱中偏重人声频段的测量值。
   return note.expression?.backingDb === undefined ? -20 : note.expression.backingDb + 8

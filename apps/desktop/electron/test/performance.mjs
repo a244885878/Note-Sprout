@@ -86,7 +86,16 @@ export async function performanceTrial(page, app, subject = '乐句力度') {
   const after = await run()
   assert.notDeepEqual(after, initial)
   const field = subject === '连奏与换气' ? 'duration' : 'velocity'
-  for (const [i, n] of after.entries()) {
+  for (const [i, changed] of after.entries()) {
+    // 计时谱配的是全静音分轨。乐队示范仍按试用后的力度计算主奏电平；
+    // 单独核对两个版本的目标值，再比较其余字段，不能把电平差算作第二项演奏变化。
+    for (const event of [initial[i], changed]) {
+      const expected =
+        10 ** (-27 / 20) * (event.velocity / 70) ** (event.velocity < 70 ? 0.45 : 0.8)
+      assert.ok(Math.abs(event.leadRms - expected) < 1e-8, '主奏补偿与试用力度不匹配')
+      assert.equal(event.contour, undefined)
+    }
+    const n = { ...changed, leadRms: initial[i].leadRms }
     if (subject === '综合演奏') {
       const plain = { ...n, velocity: initial[i].velocity, duration: initial[i].duration }
       delete plain.tail

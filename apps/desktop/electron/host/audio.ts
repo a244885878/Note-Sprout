@@ -35,6 +35,20 @@ type Addon = {
   close(): void
   status(): Status
   send(...args: number[]): number
+  lead(
+    id: number,
+    zone: number,
+    midi: number,
+    at: number,
+    duration: number,
+    offset: number,
+    velocity: number,
+    rms: number,
+    softness: number,
+    before: number,
+    after: number,
+    support: number,
+  ): number
   band(...args: number[]): number
   beginCapture(): number
   endCapture(): number
@@ -163,6 +177,15 @@ export function openAudio(
           !range(n.velocity, 0, 127) ||
           (n.leadRms !== undefined &&
             (n.manual || n.accompaniment || !range(n.leadRms, 0, 0.18))) ||
+          (n.contour !== undefined &&
+            (!n.contour ||
+              !n.leadRms ||
+              n.tail !== undefined ||
+              !['piano', 'gentle', 'normal', 'firm'].includes(n.tone) ||
+              !range(n.contour.softness, 0, 1) ||
+              !range(n.contour.before, 0, 0.05) ||
+              !range(n.contour.after, 0.01, 0.11) ||
+              !range(n.contour.support, 0, 6))) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
             (n.manual ||
@@ -184,6 +207,23 @@ export function openAudio(
           local ??
           bank.reduce((a, b) => (Math.abs(a.key - n.midi) <= Math.abs(b.key - n.midi) ? a : b))
             .index
+        if (n.contour && n.leadRms && local === undefined) {
+          const { softness, before, after, support } = n.contour
+          return !!addon.lead(
+            n.id,
+            zone,
+            n.midi,
+            n.at,
+            n.duration,
+            n.offset,
+            n.velocity,
+            n.leadRms,
+            softness,
+            before,
+            after,
+            support,
+          )
+        }
         if (n.leadRms !== undefined)
           return !!addon.send(
             0,
