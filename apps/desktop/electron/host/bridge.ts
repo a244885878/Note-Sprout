@@ -12,12 +12,15 @@ export const demoBackingGain = 0.71
 // 纯演奏参数。before、after 分别为谱面终点前后的制音秒数，support 是琴身补偿上限（dB）。
 export type LeadContour = { softness: number; before: number; after: number; support: number }
 // 弓弦与管乐的采样接入点、换气和收声。entry 用录音秒数，其余时长用实际演奏秒数。
+export const linePoints = 25
 export type LeadLine = {
   entry: number
   attack: number
   before: number
   after: number
   endDb: number
+  // 音符内等距的音分和相对分贝，控制点数与原生 NS_LINE_POINTS 一致。
+  motion?: Float32Array
 }
 export const sustainedTones: ReadonlySet<string> = new Set([
   'violin',

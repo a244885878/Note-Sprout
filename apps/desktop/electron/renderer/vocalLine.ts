@@ -1,0 +1,108 @@
+import type { DemoEvent } from '../../src/library/phrasing'
+import type { Tone } from '../../src/piano/timbres'
+import { linePoints, type LeadLine } from '../host/bridge'
+import { expressionOffset } from './vocalTiming'
+
+const unit = (value: number) => Math.max(0, Math.min(1, value))
+
+function median(values: number[]) {
+  values.sort((a, b) => a - b)
+  const i = values.length >> 1
+  return 0.5 * (values[i]! + values[values.length - 1 - i]!)
+}
+
+// 原人声相对每个音的强弱和音分。辅音可以收气，不据其推断音高。
+// 每个点比较周围多个有效帧，单帧毛刺和气口插值不会变成颤音。
+function sample(note: DemoEvent, seconds: number) {
+  const { levels, cents, step } = note.expression!
+  const center = Math.max(0, Math.min(levels.length - 1, seconds / step - 0.5))
+  const pitch: number[] = []
+  let sum = 0,
+    weight = 0
+  const width = Math.min(0.075, Math.max(0.034, note.seconds / (linePoints - 1)))
+  const reach = width / step
+  for (
+    let i = Math.max(0, Math.ceil(center - reach));
+    i <= Math.min(levels.length - 1, center + reach);
+    i++
+  ) {
+    const distance = Math.abs(i - center) * step
+    const w = 1 - distance / width
+    const level = levels[i]!
+    sum += w * level * level
+    weight += w
+    if (level >= 0.5 && distance <= Math.max(0.021, width * 0.65)) pitch.push(cents[i]!)
+  }
+  const reliable = pitch.length >= 3 || (pitch.length === 2 && Math.abs(pitch[0]! - pitch[1]!) < 45)
+  return { power: sum / weight, cents: reliable ? median(pitch) : undefined }
+}
+
+// 只给能连续改变音高的弓弦和吹管做运弓、气息与滑入。每个音的稳定段
+// 仍以琴键为中心，不把录音中持续偏高或偏低的部分移植到整个采样。
+export function vocalLine(
+  tone: Tone,
+  note: DemoEvent,
+  line: LeadLine,
+  link: number,
+  join: number,
+): LeadLine {
+  const c = note.expression
+  if (
+    tone === 'organ' ||
+    !c?.brightness ||
+    c.step > 0.02 ||
+    note.seconds < 0.12 ||
+    c.levels.length < 6
+  )
+    return line
+  const offset = expressionOffset(note)
+  const dt = note.seconds / (linePoints - 1)
+  const points = Array.from({ length: linePoints }, (_, i) => sample(note, offset + i * dt))
+  const centers = points.slice(6, 19).flatMap((p) => (p.cents === undefined ? [] : [p.cents]))
+  const center = centers.length >= 5 ? median(centers) : Infinity
+  const count = Math.max(2, Math.min(14, Math.round(0.13 / dt)))
+  const head = points.slice(0, count).reduce((s, p) => s + p.power, 0) / count
+  const bow = tone === 'violin' || tone === 'cello' || tone === 'erhu'
+  const motion = new Float32Array(linePoints * 2)
+  for (const [i, p] of points.entries()) {
+    const start = i * dt,
+      end = note.seconds - start
+    const edge = unit(1 - Math.min(start, end) / 0.12)
+    let pitch = 0
+    if (p.cents !== undefined && Math.abs(center) < 70) {
+      const x = p.cents
+      const shift = Math.sign(x) * Math.max(0, Math.min(Math.abs(x), Math.sign(x) * (x - center)))
+      // 平稳处最多轻微起伏，真实的入音和收音允许更大弧度。
+      const limit = 18 + 44 * edge
+      const voiced = unit((Math.sqrt(p.power) - 0.45) / 0.35) * unit((245 - Math.abs(x)) / 75)
+      pitch =
+        voiced * (bow ? 1 : 0.68) * Math.max(-limit, Math.min(limit, shift * (0.51 + 0.28 * edge)))
+    }
+    const change = 6 * Math.log10((p.power + 0.025) / (head + 0.025))
+    // 短音已由字头力度给出轻重，不能二次收气。连唱两侧保留元音支撑，
+    // 只有明确的气口和尾音才允许明显减弱。
+    const opening = unit(1.65 - start / 0.098)
+    const ending = unit(1.55 - end / 0.1)
+    const connected = Math.max(Math.min(1, link * 1.4) * opening, Math.min(1, join * 1.4) * ending)
+    // 起音阶段沿用已校准的字头轻重，随后逐步让气息曲线接管。
+    const depth =
+      unit((note.seconds - 0.16) / 0.13) * (1 - connected) * unit((start - 0.115) / 0.065)
+    const position = unit((i / (linePoints - 1) - 0.23) / 0.7)
+    const original = line.endDb * position * position * (3 - 2 * position)
+    motion[i * 2] = pitch
+    motion[i * 2 + 1] = original + depth * (Math.max(-6, Math.min(1.6, change)) - original)
+  }
+  // 正反两遍限制相邻点的滑动幅度，只能向琴键中心收拢。已经唱稳
+  // 或因气声而没有可靠音高的点必须保持零，不能把滑音延长过去。
+  const slope = dt * 1600
+  for (const direction of [1, -1]) {
+    for (let i = 1; i < linePoints; i++) {
+      const at = 2 * (direction > 0 ? i : linePoints - 1 - i)
+      const near = motion[at - 2 * direction]!
+      const current = motion[at]!
+      if (current > 0) motion[at] = Math.min(current, Math.max(0, near + slope))
+      if (current < 0) motion[at] = Math.max(current, Math.min(0, near - slope))
+    }
+  }
+  return { ...line, endDb: 0, motion }
+}

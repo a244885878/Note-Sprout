@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { demoBackingGain, struckTones, sustainedTones, type Command } from './bridge'
+import { demoBackingGain, linePoints, struckTones, sustainedTones, type Command } from './bridge'
 import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
@@ -56,6 +56,7 @@ type Addon = {
       before: number,
       after: number,
       endDb: number,
+      motion?: Float32Array,
     ]
   ): number
   band(...args: number[]): number
@@ -68,6 +69,19 @@ type Addon = {
 
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
+
+function validMotion(value: Float32Array) {
+  if (
+    !(value instanceof Float32Array) ||
+    !(value.buffer instanceof ArrayBuffer) ||
+    value.length !== linePoints * 2 ||
+    value.byteLength !== value.buffer.byteLength
+  )
+    return false
+  for (let i = 0; i < value.length; i += 2)
+    if (!range(value[i]!, -65, 65) || !range(value[i + 1]!, -8, 2)) return false
+  return true
+}
 
 // 最初的拨弦噪声与木片敲击会使短窗偏调。只在紧邻的第二个校音点与它分歧较大时，
 // 让稳定段主导起音，后面的校音点不变。采样文件、手弹和伴奏仍用原声。
@@ -214,7 +228,9 @@ export function openAudio(
               !range(n.line.attack, 0.002, 0.05) ||
               !range(n.line.before, 0, 0.05) ||
               !range(n.line.after, 0.01, 0.11) ||
-              !range(n.line.endDb, -4, 2))) ||
+              !range(n.line.endDb, -4, 2) ||
+              (n.line.motion !== undefined &&
+                (n.tone === 'organ' || !validMotion(n.line.motion))))) ||
           (n.contour !== undefined &&
             (!n.contour ||
               !n.leadRms ||
@@ -257,8 +273,10 @@ export function openAudio(
             n.leadRms,
           ]
           if (n.line) {
-            const { entry, attack, before, after, endDb } = n.line
-            return !!addon.line(...args, entry, attack, before, after, endDb)
+            const { entry, attack, before, after, endDb, motion } = n.line
+            return motion
+              ? !!addon.line(...args, entry, attack, before, after, endDb, motion)
+              : !!addon.line(...args, entry, attack, before, after, endDb)
           }
           const { softness, before, after, support } = n.contour!
           return !!addon.lead(...args, softness, before, after, support)

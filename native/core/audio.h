@@ -74,6 +74,10 @@ typedef struct {
     double entry, attack, before, after, end_db;
 } ns_line;
 int ns_send_line(ns_engine *, ns_command command, double rms, ns_line line);
+// 一颗持续音内部等时分布的音分、分贝对。只在提交时读取，length 为浮点数个数。
+enum { NS_LINE_POINTS = 25 };
+int ns_send_line_motion(ns_engine *, ns_command command, double rms, ns_line line, const float *pairs,
+                        int length);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);
 void ns_render(ns_engine *, float *stereo, unsigned frames);

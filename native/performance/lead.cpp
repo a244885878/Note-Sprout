@@ -86,6 +86,30 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
     }
 }
 
+bool Motion::set(const float *pairs, int length) {
+    if (!pairs || length != NS_LINE_POINTS * 2)
+        return false;
+    for (int i = 0; i <= last; ++i) {
+        const double cents = pairs[2 * i], db = pairs[2 * i + 1];
+        if (!(cents >= -65 && cents <= 65 && db >= -8 && db <= 2))
+            return false;
+        rate[i] = static_cast<float>(std::exp2(cents / 1200.));
+        gain[i] = static_cast<float>(std::pow(10., db / 20.));
+        peak = std::max(peak, gain[i]);
+    }
+    return true;
+}
+
+// 跳到音符内部时对分段线性的播放速率直接积分，再交给原有采样校音曲线。
+double Motion::integral(double progress) const {
+    const auto p = progress * last;
+    const int end = std::min(last - 1, static_cast<int>(p));
+    double sum = 0;
+    for (int i = 0; i < end; ++i)
+        sum += static_cast<double>(rate[i]) + rate[i + 1];
+    return .5 * (sum + (rate[end] + at(rate, progress)) * (p - end)) / last;
+}
+
 void Envelope::begin(const Response &response, ns_contour shape, unsigned rate, double phase,
                      double advance) {
     source = &response;

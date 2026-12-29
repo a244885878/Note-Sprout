@@ -372,3 +372,102 @@ it('气口另一侧、改谱后的空白曲线和孤立音不影响上一句的�
   engine.playDemo([track[0]!], 0, 0)
   expect(notes.at(-1)!.leadRms).toBe(one)
 })
+
+it('弓弦和管乐仅跟随可信的滑入、支撑和收气，保留原调和续播曲线', () => {
+  const { engine, notes } = setup()
+  const n = note(0, 60, 0.64)
+  const curve = n.expression!
+  curve.brightness = Array(64).fill(38)
+  curve.cents = curve.cents.map((_, i) => Math.round(-125 * Math.max(0, 1 - i / 11)))
+  curve.levels = curve.levels.map((_, i) =>
+    i < 28 ? 0.86 : i < 46 ? 1.18 : 1.18 - (i - 46) * 0.05,
+  )
+  const track = [n]
+  const src = structuredClone(n)
+  const play = (tone: Parameters<typeof engine.changeTone>[0], from = 0) => {
+    engine.changeTone(tone)
+    engine.playDemo(track, 0, 0, from, from ? 0.75 : 1)
+    return notes.at(-1)!
+  }
+  const string = play('violin').line!.motion!
+  expect(string).toBeInstanceOf(Float32Array)
+  expect(string.length).toBe(50)
+  expect(string[0]).toBeLessThan(-30)
+  expect(Math.abs(string[24]!)).toBeLessThan(3)
+  expect(string[29]!).toBeGreaterThan(string[5]! + 0.8)
+  expect(string[49]!).toBeLessThan(-2)
+  expect(play('violin', 0.36).line!.motion).toEqual(string)
+  const wind = play('flute').line!.motion!
+  expect(wind[0]!).toBeGreaterThan(string[0]!)
+  expect(wind[0]!).toBeLessThan(0)
+  expect(play('organ').line!.motion).toBeUndefined()
+  expect(play('piano').line).toBeUndefined()
+  expect(track[0]).toEqual(src)
+})
+
+it('不追踪孤立毛刺、弱气声、恒定偏音或粗时间刻度', () => {
+  const { engine, notes } = setup()
+  engine.changeTone('erhu')
+  for (const test of ['spike', 'noise', 'flat', 'sparse']) {
+    const n = note(0, 64, 0.4),
+      c = n.expression!
+    c.brightness = Array(40).fill(36)
+    c.cents[2] = 160
+    if (test === 'noise') {
+      c.cents.fill(-130, 0, 8)
+      c.levels.fill(0.18, 0, 8)
+    }
+    if (test === 'flat') c.cents.fill(-72)
+    if (test === 'sparse') {
+      c.step = 0.08
+      c.cents.fill(-130, 0, 8)
+    }
+    engine.playDemo([n], 0, 0)
+    const path = notes.at(-1)!.line!.motion
+    if (test === 'sparse') expect(path).toBeUndefined()
+    if (path) for (let i = 0; i < path.length; i += 2) expect(Math.abs(path[i]!)).toBeLessThan(1)
+  }
+})
+
+it('连唱的短字头不会再次套用整段收气，连续元音的接音保留支撑', () => {
+  const { engine, notes } = setup()
+  engine.changeTone('trumpet')
+  const track = [note(0, 60, 0.4), note(0.4, 62, 0.16), note(0.56, 64, 0.4)]
+  for (const n of track) n.expression!.brightness = n.expression!.levels.map(() => 35)
+  track[1]!.expression!.levels.fill(0.1, 6)
+  track[2]!.expression!.levels.fill(0.1, 0, 4)
+  engine.playDemo(track, 1, 0.4)
+  engine.playDemo(track, 2, 0.56)
+  const first = notes[0]!.line!.motion!
+  for (let i = 1; i < first.length; i += 2) expect(first[i]!).toBeGreaterThan(-1)
+  expect(notes[1]!.line!.motion![1]).toBeGreaterThan(-1.6)
+})
+
+it('跨音区重新运弓时连续发声仍能保留支撑，真正换气时允许收音', () => {
+  const { engine, notes } = setup()
+  engine.changeTone('cello')
+  const pair = [note(0, 60, 0.55), note(0.55, 70, 0.5)]
+  for (const n of pair) n.expression!.brightness = n.expression!.levels.map(() => 30)
+  pair[0]!.expression!.levels.fill(0.16, -7)
+  for (const n of [0, 10]) {
+    pair[0]!.expression!.pianoDipDb = n
+    engine.playDemo(pair, 0, 0)
+    engine.playDemo(pair, 1, 0.55)
+  }
+  expect(notes[1]!.line!.entry).toBe(0)
+  expect(notes[3]!.line!.entry).toBe(0)
+  expect(notes[0]!.line!.motion!.at(-1)!).toBeGreaterThan(notes[2]!.line!.motion!.at(-1)! + 2)
+})
+
+it('滑音速率限制只缩小突出点，不把滑音拖进已经唱准的中段', () => {
+  const { engine, notes } = setup()
+  engine.changeTone('violin')
+  const n = note(0, 64, 0.2)
+  n.expression!.brightness = n.expression!.levels.map(() => 30)
+  n.expression!.cents.fill(-140, 0, 5)
+  engine.playDemo([n], 0, 0)
+  const motion = notes[0]!.line!.motion!
+  expect(motion[0]).toBeLessThan(-20)
+  expect(motion[16]).toBe(0)
+  expect(motion[18]).toBe(0)
+})

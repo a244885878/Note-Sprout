@@ -1,11 +1,13 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
+import { vocalLine } from './vocalLine'
+import type { Tone } from '../../src/piano/timbres'
 import type { LeadContour, LeadLine } from '../host/bridge'
 import { backingLevel, leadTarget, phraseTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
 
 // 同一口气里才减轻下一次槌击。改过音的曲谱没有原始曲线，不能跨过它套用旧的收声。
-function contact(left?: DemoEvent, right?: DemoEvent) {
+function breathLink(left?: DemoEvent, right?: DemoEvent) {
   if (
     !left ||
     !right ||
@@ -15,8 +17,14 @@ function contact(left?: DemoEvent, right?: DemoEvent) {
     return 0
   const space = unit(1 - noteGap(left, right) / 0.07)
   const breath = unit((left.expression.pianoDipDb ?? 2) / 6)
+  return space * (1 - breath)
+}
+
+// 跨音区需要重新运弓，但原声仍可能连着唱。音高跨度只决定是否复用稳定段。
+function contact(left?: DemoEvent, right?: DemoEvent) {
+  if (!left || !right) return 0
   const reach = unit((8 - Math.abs(left.midi - right.midi)) / 4)
-  return space * (1 - breath) * reach
+  return breathLink(left, right) * reach
 }
 
 // 用伴奏的目标电平估计句内变化，保留原谱力度和采样层。只平滑紧密相连的落键，
@@ -112,7 +120,7 @@ function phraseEnd(n: DemoEvent) {
 type LeadPlan = {
   contour: LeadContour
   piano: LeadContour
-  line: LeadLine
+  line: (tone: Tone) => LeadLine
   gain: number
   target?: number
   speed: number
@@ -177,7 +185,7 @@ export function leadTouch(
     gain: target === undefined ? gain : 1,
     target,
     speed,
-    line,
+    line: (tone: Tone) => vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
     contour: { softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。

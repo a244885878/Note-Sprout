@@ -17,8 +17,8 @@ void close(void *) {
 
 struct Args {
     napi_env env;
-    size_t size = 14;
-    napi_value values[14]{};
+    size_t size = 15;
+    napi_value values[15]{};
     Args(napi_env e, napi_callback_info info) : env(e) {
         napi_get_cb_info(env, info, &size, values, nullptr, nullptr);
     }
@@ -141,7 +141,7 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
         if (method == Pull)
             return capture_block(env, engine);
         if (method == Lead || method == Line) {
-            if (a.size != (method == Line ? 13 : 12))
+            if (method == Line ? (a.size != 13 && a.size != 14) : a.size != 12)
                 return number(env, 0);
             const ns_command c{NS_NOTE,
                                static_cast<uint32_t>(a.integer(0)),
@@ -152,9 +152,22 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                                a.num(4),
                                a.num(5),
                                a.num(6)};
-            if (method == Line)
-                return number(env, ns_send_line(engine, c, a.num(7),
-                                                {a.num(8), a.num(9), a.num(10), a.num(11), a.num(12)}));
+            if (method == Line) {
+                const ns_line line{a.num(8), a.num(9), a.num(10), a.num(11), a.num(12)};
+                if (a.size == 13)
+                    return number(env, ns_send_line(engine, c, a.num(7), line));
+                napi_typedarray_type type;
+                void *data;
+                size_t length;
+                if (napi_get_typedarray_info(env, a.values[13], &type, &length, &data, nullptr,
+                                             nullptr) != napi_ok ||
+                    type != napi_float32_array || length != 2 * NS_LINE_POINTS || !data ||
+                    reinterpret_cast<uintptr_t>(data) % alignof(float))
+                    return number(env, 0);
+                return number(env, ns_send_line_motion(engine, c, a.num(7), line,
+                                                       static_cast<const float *>(data),
+                                                       static_cast<int>(length)));
+            }
             return number(
                 env, ns_send_lead(engine, c, a.num(7), {a.num(8), a.num(9), a.num(10), a.num(11)}));
         }

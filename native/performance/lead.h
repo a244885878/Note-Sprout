@@ -15,7 +15,25 @@ struct Response {
     void measure(const int16_t *samples, int frames, int channels, int loop);
 };
 
-// 只有默认的乐队示范主奏会带包络。音符仍按谱面准时起落，制音在交界两侧平滑展开。
+// 控制线程把原唱曲线转换为速率与线性增益，随指令复制。音频线程不持有
+// 脚本缓冲区，也不用在每个采样点分配内存或做指数运算。
+struct Motion {
+    static constexpr int last = NS_LINE_POINTS - 1;
+    std::array<float, NS_LINE_POINTS> rate{}, gain{};
+    float peak = 1;
+    bool set(const float *pairs, int length);
+    bool active() const {
+        return rate[0] > 0;
+    }
+    double integral(double progress) const;
+    static double at(const std::array<float, NS_LINE_POINTS> &values, double position) {
+        const double p = std::min(1., position) * last;
+        const int i = std::min(last - 1, static_cast<int>(p));
+        return values[i] + (values[i + 1] - values[i]) * (p - i);
+    }
+};
+
+// 只有默认的乐队示范主奏会带包络。按演奏轨准时起落，制音在交界两侧平滑展开。
 struct Envelope {
     const Response *source = nullptr;
     double position = 0, step = 0;
@@ -24,7 +42,8 @@ struct Envelope {
     void begin(const Response &response, ns_contour shape, unsigned rate, double phase, double advance);
     uint64_t age = 0, attack = 0;
     float endChange = 0;
-    double progress = 0, increment = 0;
+    double progress = 0, increment = 0, ratio = 1;
+    Motion motion;
     void connect(const Response &response, ns_line line, unsigned rate, double phase, double advance,
                  uint64_t offset, uint64_t length);
     // 变速只改变剩余强弱曲线的斜率，当前振幅和起音进度保持不变。
@@ -53,7 +72,12 @@ struct Envelope {
                 gain *= 1 + source->strikeLift * ease(static_cast<float>(mix));
             }
         }
-        position = std::min<double>(Response::last, position + step);
+        if (motion.active()) {
+            gain *= static_cast<float>(Motion::at(motion.gain, progress));
+            // 以采样区间中点积分。变速只改变时间推进速度，不重置相位。
+            ratio = Motion::at(motion.rate, progress + increment * .5);
+        }
+        position = std::min<double>(Response::last, position + step * ratio);
         if (now + span > end) {
             const float ratio = static_cast<float>(end - now) / span;
             remaining = std::min(remaining, ease(ratio));

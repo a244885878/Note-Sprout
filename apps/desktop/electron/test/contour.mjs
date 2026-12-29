@@ -154,8 +154,25 @@ export function verifyHandover(openAudio) {
         '大提琴渐强缺少峰值余量',
       )
     }
+    // 一条独立测试音的曲线。校音、循环、跳转和分块都应沿同一采样相位继续。
+    const motion = Float32Array.from({ length: 50 }, (_, i) =>
+      i % 2
+        ? -5 * Math.min(1, Math.floor(i / 2) / 12)
+        : -50 * Math.max(0, 1 - Math.floor(i / 2) / 8),
+    )
+    const bowed = { ...line, motion }
+    for (const tone of ['violin', 'cello', 'flute', 'erhu']) {
+      const fixed = render(tone, { line })
+      const phrase = render(tone, { line: bowed })
+      const body = power(phrase, 225, 340) / power(fixed, 225, 340)
+      assert.ok(body < 0.48 && body > 0.18, tone + ' 未按曲线收声')
+      assert.deepEqual(phrase, render(tone, { line: bowed }, 173))
+      const seek = render(tone, { line: bowed, offset: 0.05, duration: 0.35 })
+      for (let i = 340; i < 35500; i++)
+        assert.ok(Math.abs(seek[i] - phrase[i + 4800]) < 1e-5, tone + ' 滑音中续播相位不一致')
+    }
     // 延长正在收声的长音，变速发生的第一帧仍须接续原来的强弱，而非跳回较响的音头。
-    const ref = render('violin', { line })
+    const ref = render('violin', { line: bowed })
     const at = engine.poll().seconds
     assert.ok(
       engine.command({
@@ -170,7 +187,7 @@ export function verifyHandover(openAudio) {
           duration: 0.4,
           offset: 0,
           leadRms: 0.085,
-          line,
+          line: bowed,
         },
       }),
     )
@@ -188,6 +205,13 @@ export function verifyHandover(openAudio) {
       { line: { ...line, attack: 0 } },
       { line: { ...line, entry: 0.5 } },
       { line: { ...line, endDb: 3 } },
+      { line: { ...line, motion: new Float32Array(48) } },
+      { line: { ...line, motion: new Float64Array(50) } },
+      { line: { ...line, motion: new Float32Array(50).fill(NaN) } },
+      { line: { ...line, motion: new Float32Array(50).fill(75, 0, 1) } },
+      { line: { ...line, motion: new Float32Array(50).fill(-12, 1, 2) } },
+      { line: { ...line, motion: new Float32Array(51).subarray(1) } },
+      { tone: 'organ', line: bowed },
     ]) {
       const note = {
         tone: 'violin',

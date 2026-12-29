@@ -16,6 +16,7 @@
     } while (0)
 
 #include "capture_test.h"
+#include "motion_test.h"
 
 // 立体声基频在前 80 ms 漂移，泛音稳定。只在默认主奏校正，并确保续奏从同一帧接入。
 static void pianoHead() {
@@ -609,6 +610,7 @@ int main() {
     articulationCheck();
     pianoHead();
     leadAttacks();
+    motionTest();
     demoBalance();
     boundaries();
     pitch_review();

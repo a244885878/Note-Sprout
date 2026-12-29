@@ -2,6 +2,11 @@ import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import { sustainedTones } from '../host/bridge'
 import type { Tone } from '../../src/piano/timbres'
 
+type Played = DemoEvent & { recordedStart?: number }
+export function expressionOffset(note: Played) {
+  return note.start - (note.recordedStart ?? note.start)
+}
+
 type Point = { ms: number; progress: number }
 
 // 把下一音映射为 1，上一音映射为 0。只在两端都有足够的元音、
@@ -70,7 +75,7 @@ function crossing(left: DemoEvent, right: DemoEvent) {
 // 在调度之前一次性确定真实演奏的时间线。相邻音共用同一个边界，
 // 暂停、定位和变速也用它。曲谱本身、按键、显式休止和乐句首尾均保持原样。
 export function vocalTiming(track: DemoEvent[], tone: Tone, speed: number) {
-  let result: DemoEvent[] | undefined
+  let result: Played[] | undefined
   // 金属敲击的余音很长，低谷也比琴槌浅。按稳定段的交接时间处理。
   const overlap =
     tone === 'vibraphone' ? 20 : tone === 'box' ? 14 : sustainedTones.has(tone) ? 16 : 0
@@ -94,7 +99,7 @@ export function vocalTiming(track: DemoEvent[], tone: Tone, speed: number) {
     const prev = result[i - 1]!
     const start = right.start + ms / 1000
     result[i - 1] = { ...prev, seconds: start - prev.start }
-    result[i] = { ...right, start, seconds: right.seconds - ms / 1000 }
+    result[i] = { ...right, recordedStart: right.start, start, seconds: right.seconds - ms / 1000 }
   }
   return result ?? track
 }

@@ -32,9 +32,9 @@ struct Sustain {
     uint64_t delay = 0;
     void begin(const Sample &sample, int profile, int loop, unsigned rate, double &phase, double &step,
                double &level);
-    void advance(double &phase, double &step, double &level) {
+    void advance(double &phase, double &step, double &level, double ratio = 1) {
         if (segment) {
-            time += step;
+            time += step * ratio;
             while (segment != last && (segment + 1)->frame <= time)
                 ++segment;
             phase = segment->position(time);
@@ -43,7 +43,7 @@ struct Sustain {
                 segment = nullptr;
             }
         } else {
-            phase += step;
+            phase += step * ratio;
         }
         if (delay)
             --delay;

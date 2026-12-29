@@ -106,6 +106,7 @@ struct Message {
     bool stop = false;
     ns_contour shape{};
     ns_line line{};
+    lead::Motion motion{};
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -316,12 +317,18 @@ struct ns_engine {
                 v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz,
                                        message.line.attack > 0, message.shape.after > 0);
             if (message.line.attack) {
+                if (message.motion.active()) {
+                    v->envelope.motion = message.motion;
+                    const auto size = std::max<uint64_t>(1, frame(c.offset) + frame(c.length));
+                    v->phase = v->step * size *
+                               message.motion.integral(static_cast<double>(frame(c.offset)) / size);
+                }
                 v->phase += message.line.entry ? message.line.entry * 24000 : z.response.onset;
                 v->envelope.connect(z.response, message.line, rate, v->phase, v->step, frame(c.offset),
                                     frame(c.length));
                 // 留出乐句末尾的渐强空间，包括原始采样的循环段。
                 if (z.response.heldPeak > 0)
-                    v->level = std::min(v->level, .86 / (z.response.heldPeak *
+                    v->level = std::min(v->level, .86 / (z.response.heldPeak * message.motion.peak *
                                                          std::max(1.f, 1 + v->envelope.endChange)));
                 v->end += v->envelope.tail;
             }
@@ -524,7 +531,8 @@ uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
 static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0,
-                    ns_contour shape = {}, ns_line line = {}) {
+                    ns_contour shape = {}, ns_line line = {}, const float *motion = nullptr,
+                    int length = 0) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -551,6 +559,8 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     if (line.attack && (c.zone >= local || e->zones[c.zone].isPiano || e->zones[c.zone].pluck))
         return 0;
     Message message{c, nullptr, nullptr, tailDepth, band, leadRms};
+    if (motion && !message.motion.set(motion, length))
+        return 0;
     message.line = line;
     message.shape = shape;
     return e->push(message);
@@ -581,12 +591,18 @@ int ns_send_lead(ns_engine *e, ns_command c, double rms, ns_contour shape) {
     return sendNote(e, c, -1, false, static_cast<float>(rms), shape);
 }
 int ns_send_line(ns_engine *e, ns_command c, double rms, ns_line line) {
+    return ns_send_line_motion(e, c, rms, line, nullptr, 0);
+}
+int ns_send_line_motion(ns_engine *e, ns_command c, double rms, ns_line line, const float *motion,
+                        int length) {
+    if (!motion && length)
+        return 0;
     if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
         !(line.entry >= 0 && line.entry <= .16 && line.attack >= .002 && line.attack <= .05 &&
           line.before >= 0 && line.before <= .05 && line.after >= .01 && line.after <= .11 &&
           line.end_db >= -4 && line.end_db <= 2))
         return 0;
-    return sendNote(e, c, -1, false, static_cast<float>(rms), {}, line);
+    return sendNote(e, c, -1, false, static_cast<float>(rms), {}, line, motion, length);
 }
 int ns_send_band(ns_engine *e, ns_command c) {
     if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||
@@ -750,7 +766,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 } else {
                     mix(z, v.phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr);
                 }
-                v.sustain.advance(v.phase, v.step, v.level);
+                v.sustain.advance(v.phase, v.step, v.level, v.envelope.ratio);
                 if (v.pluck.transient && !--v.pluck.transient)
                     v.sustain.fade = v.pluck.tailFade;
                 if (v.level < 1e-7 && v.sustain.fade < 1) {
