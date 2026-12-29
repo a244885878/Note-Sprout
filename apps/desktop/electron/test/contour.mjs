@@ -7,6 +7,13 @@ function power(out, start, end) {
   return energy / ((end - start) * 96)
 }
 
+// 归一化一阶差分功率，单纯减小音量不能通过。
+function tilt(out) {
+  let slope = 0
+  for (let i = 96 * 12; i < 96 * 90; i++) slope += (out[i] - out[i - 2]) ** 2
+  return slope / power(out, 12, 90)
+}
+
 // 检查实际打包的琴键。两条指令只改变演奏包络，不修改音高、落键位置或采样力度。
 export function verifyContour(openAudio) {
   const engine = openAudio('offline')
@@ -46,12 +53,6 @@ export function verifyContour(openAudio) {
     assert.deepEqual(shaped, render({ contour }, 137))
     const felt = { ...contour, warmth: 0.82 }
     const warm = render({ contour: felt })
-    // 比较斜率与总能量之比，单纯调小音量不会通过。
-    const tilt = (out) => {
-      let slope = 0
-      for (let i = 96 * 12; i < 96 * 90; i++) slope += (out[i] - out[i - 2]) ** 2
-      return slope / power(out, 12, 90)
-    }
     assert.ok(tilt(warm) < 0.81 * tilt(shaped), '同一采样档的软触键仍然像硬敲')
     const level = power(warm, 12, 90) / power(shaped, 12, 90)
     assert.ok(level > 0.78 && level < 1.25, '音色变化导致起音响度突变')
@@ -482,6 +483,14 @@ export function verifyDecay(openAudio) {
       }
       const plain = render()
       const shaped = render({ contour })
+      if (['electric', 'epiano', 'bass'].includes(tone)) {
+        const soft = render({ contour: { ...contour, warmth: 0.85 } })
+        const drop = 10 * Math.log10(tilt(shaped) / tilt(soft))
+        assert.ok(drop > 0.55, tone + ' 柔触的高频变化过小')
+        const ratio = power(soft, 12, 90) / power(shaped, 12, 90)
+        assert.ok(ratio > 0.95 && ratio < 1.05, tone + ' 改变触弦音色时力度漂移')
+        assert.deepEqual(shaped.slice(96 * 200), soft.slice(96 * 200))
+      }
       assert.ok(power(shaped, 0, 55) > 0.5 * power(plain, 0, 55), tone + ' 原始起音过弱')
       if (tone === 'box') {
         assert.ok(power(shaped, 0, 8) < power(plain, 0, 8), '保留簧片最初的轻触')

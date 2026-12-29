@@ -2,27 +2,15 @@
 #include <cmath>
 
 namespace lead {
-void Attack::prepare(const int16_t *data, int frames, int channels, int loop, double hz) {
-    soft.clear();
-    if (frames < length || (loop && loop < length) || hz > 2400)
-        return;
-    constexpr int maxWidth = 24, head = 2400;
-    double rawPower = 0, slope = 0;
-    for (int ch = 0; ch < channels; ++ch) {
-        const auto *p = data + frames * ch;
-        for (int k = 0; k < head; ++k) {
-            const double x = p[k], delta = k ? x - p[k - 1] : 0;
-            rawPower += x * x;
-            slope += delta * delta;
-        }
-    }
-    if (rawPower < 1)
-        return;
-    // 同一音高，电吉他的能量可能集中在比钢琴高得多的泛音。由归一化的一阶差分
-    // 缩短高频采样的平滑窗口，不能只按基频估计触弦时间。
-    const double period = std::clamp(24000 / (4.5 * hz), 3., double(maxWidth));
-    const double widthLimit = 1.5 * std::sqrt(rawPower / (slope + 1));
-    const int width = static_cast<int>(std::lround(std::clamp(widthLimit, 2., period)));
+namespace {
+constexpr int maxWidth = 48, headSamples = 2400;
+
+struct Color {
+    double tilt, energy;
+};
+Color soften(std::vector<int16_t> &soft, const int16_t *data, int frames, int channels, int width,
+             double rawPower) {
+    constexpr int length = Attack::length;
     // 等宽的前向、后向平均等价于以当前采样点为中心的三角窗。
     // 低音的接触时间较长。双声道使用相同的增益，避免改变声像。
     std::array<int, length + maxWidth> box;
@@ -43,7 +31,7 @@ void Attack::prepare(const int16_t *data, int frames, int channels, int loop, do
             const double dry = p[k], wet = static_cast<double>(sum) / (width * width);
             sum -= box[k];
             filtered[ch * length + k] = static_cast<float>(wet);
-            if (k < head) {
+            if (k < headSamples) {
                 cross += wet * dry;
                 softPower += wet * wet;
             }
@@ -52,12 +40,13 @@ void Attack::prepare(const int16_t *data, int frames, int channels, int loop, do
         }
     }
     if (softPower < 1)
-        return;
+        return {};
     const auto gain =
         std::min({1.7, std::sqrt(rawPower / softPower), std::min(32767., rawPeak) / softPeak});
     // 对峰值限制下无法补足能量的采样，保留至少 94% 的原声投影。
     // 在声道间共用同一个上限，避免音色变化时声像漂移。
     const double blend = .06 / std::max(.06, 1 - gain * cross / rawPower);
+    double energy = 0, slope = 0;
     soft.resize(length * channels);
     for (int ch = 0; ch < channels; ++ch)
         for (int k = 0; k < length; ++k) {
@@ -66,7 +55,58 @@ void Attack::prepare(const int16_t *data, int frames, int channels, int loop, do
             const double dry = data[ch * frames + k], wet = filtered[ch * length + k] * gain;
             soft[ch * length + k] =
                 static_cast<int16_t>(std::lround(dry + weight * blend * (wet - dry)));
+            if (k < headSamples) {
+                const double v = soft[ch * length + k];
+                const double d = k ? v - soft[ch * length + k - 1] : 0;
+                energy += v * v;
+                slope += d * d;
+            }
         }
+    return {slope / std::max(1., energy), energy};
+}
+} // namespace
+
+void Attack::prepare(const int16_t *data, int frames, int channels, int loop, double hz) {
+    soft.clear();
+    if (frames < length || (loop && loop < length) || hz > 2400)
+        return;
+    double rawPower = 0, slope = 0;
+    for (int ch = 0; ch < channels; ++ch) {
+        const auto *p = data + frames * ch;
+        for (int k = 0; k < headSamples; ++k) {
+            const double x = p[k], delta = k ? x - p[k - 1] : 0;
+            rawPower += x * x;
+            slope += delta * delta;
+        }
+    }
+    if (rawPower < 1)
+        return;
+    // 同一音高，电吉他的能量可能集中在比钢琴高得多的泛音。由归一化的一阶差分
+    // 缩短高频采样的平滑窗口，不能只按基频估计触弦时间。
+    const double period = std::clamp(24000 / (4.5 * hz), 3., 24.);
+    const double widthLimit = 1.5 * std::sqrt(rawPower / (slope + 1));
+    const int width = static_cast<int>(std::lround(std::clamp(widthLimit, 2., period)));
+
+    const auto current = soften(soft, data, frames, channels, width, rawPower);
+    if (current.tilt <= .64 * slope / rawPower)
+        return;
+    // 柔触后高频几乎没有变化时才尝试更长的接触时间，最长不超过约三分之一个周期。
+    // 候选起音需保留至少 98% 的能量，且确实比原有柔触更柔和。
+    const double maximum = std::clamp(24000 / (3 * hz), 3., double(maxWidth));
+    const int longer = static_cast<int>(std::lround(std::clamp(widthLimit * 1.6, 2., maximum)));
+    if (longer <= width)
+        return;
+    std::vector<int16_t> alternative;
+    const auto select = [&](int size) {
+        const auto next = soften(alternative, data, frames, channels, size, rawPower);
+        if (next.energy < .98 * rawPower || next.tilt >= .96 * current.tilt)
+            return false;
+        soft.swap(alternative);
+        return true;
+    };
+    // 录音峰值过大时长窗可能无法补回能量，尝试中间宽度。
+    if (!select(longer) && longer - width >= 2)
+        select((width + longer) / 2);
 }
 
 void Response::measure(const int16_t *samples, int frames, int channels, int loop) {

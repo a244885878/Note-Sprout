@@ -227,6 +227,50 @@ it('乐句强弱不跨休止或手改位置，平直的重复触键没有额外�
   expect(prepareMix(plain)).toBeUndefined()
 })
 
+it('连续同键按元音明暗区分触弦，不改变力度或把轻重传过休止', () => {
+  const track = phrase().slice(0, 2)
+  const [a, b] = track.map((n) => n.expression!)
+  a!.levels.fill(1)
+  b!.levels.fill(1)
+  a!.brightness!.fill(12)
+  b!.brightness!.fill(68)
+  const pcm = bed()
+  const original = structuredClone(track)
+  for (const tone of [
+    'piano',
+    'epiano',
+    'acoustic',
+    'electric',
+    'bass',
+    'harp',
+    'guzheng',
+    'box',
+    'marimba',
+    'vibraphone',
+  ] as const) {
+    const notes = play(pcm, track, tone)
+    const soft = notes[0]!,
+      clear = notes[1]!
+    expect(soft.contour!.warmth!, tone).toBeGreaterThan(clear.contour!.warmth! + 0.18)
+    expect(soft.leadRms).toBe(clear.leadRms)
+    expect(soft.velocity).toBe(clear.velocity)
+    expect(soft.tone).toBe(clear.tone)
+    expect(play(pcm, track, tone, 0.75, 0.06)[1]!.contour!.warmth).toBe(clear.contour!.warmth)
+  }
+  expect(track).toEqual(original)
+  const first = () => play(pcm, track)[0]!.contour!.warmth
+  track[1]!.start += 0.08
+  const isolated = first()
+  b!.brightness!.fill(8)
+  expect(first()).toBe(isolated)
+  track[1]!.start -= 0.08
+  b!.brightness!.fill(68)
+  b!.levels.fill(0.1)
+  expect(first()).toBe(isolated)
+  track[1]!.expression = undefined
+  expect(first()).toBe(isolated)
+})
+
 it('句首和连击已有的轻触不重复收弱，明确的弱起仍然轻带', () => {
   const track = phrase()
   for (const [i, note] of track.entries()) {

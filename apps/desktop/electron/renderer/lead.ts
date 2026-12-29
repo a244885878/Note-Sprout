@@ -1,6 +1,7 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import { finishRelease, phraseRelease } from './phraseRelease'
 import { vocalLine } from './vocalLine'
+import { breathLink, contact, strikeTouch } from './touch'
 import { dampStrings } from './stringDamping'
 import { expressionOffset } from './vocalTiming'
 import type { Tone } from '../../src/piano/timbres'
@@ -8,27 +9,6 @@ import type { Breath, LeadContour, LeadLine } from '../host/bridge'
 import { backingLevel, leadTarget, phraseTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
-
-// 同一口气里才减轻下一次槌击。改过音的曲谱没有原始曲线，不能跨过它套用旧的收声。
-function breathLink(left?: DemoEvent, right?: DemoEvent) {
-  if (
-    !left ||
-    !right ||
-    left.expression?.backingDb === undefined ||
-    right.expression?.backingDb === undefined
-  )
-    return 0
-  const space = unit(1 - noteGap(left, right) / 0.07)
-  const breath = unit((left.expression.pianoDipDb ?? 2) / 6)
-  return space * (1 - breath)
-}
-
-// 跨音区需要重新运弓，但原声仍可能连着唱。音高跨度只决定是否复用稳定段。
-function contact(left?: DemoEvent, right?: DemoEvent) {
-  if (!left || !right) return 0
-  const reach = unit((8 - Math.abs(left.midi - right.midi)) / 4)
-  return breathLink(left, right) * reach
-}
 
 // 用伴奏的目标电平估计句内变化，保留原谱力度和采样层。只平滑紧密相连的落键，
 // 休止、明显收声和孤立重音仍按各自的伴奏播放。
@@ -130,21 +110,6 @@ type LeadPlan = {
   target?: number
   speed: number
   changeGap?: number
-}
-
-// 在同一个采样档内，重音的槌头要清楚，轻带时减少高次泛音。
-// 取前 90 ms 已发声部分的亮度，减小擦音和单帧噪声的影响。
-function touchColor(note: DemoEvent, link: number, touch: number) {
-  const curve = note.expression
-  if (!curve?.brightness) return
-  const frames = curve.brightness
-    .slice(0, Math.ceil(0.09 / curve.step))
-    .filter((_, i) => curve.levels[i]! >= 0.55)
-    .sort((a, b) => a - b)
-  const color = frames.length >= 3 ? frames[frames.length >> 1]! : 35
-  const accent = 0.014 * (note.velocity - 67) + 0.12 * (curve.pianoAccentDb ?? 0)
-  const tilt = Math.max(-0.105, Math.min(0.105, (color - 35) * 0.003))
-  return Math.min(0.88, unit(0.26 + 0.09 * link + 0.13 * touch - accent - tilt))
 }
 
 // 曲谱会把字尾清辅音也算在前一个音里。只在元音之后连续收声、没有重新
@@ -272,9 +237,7 @@ export function leadTouch(
   if (curve?.backingDb === undefined) return
   const prev = track[index - 1]
   const next = track[index + 1]
-  const link = contact(prev, n)
-  const touch = Math.max(n.legatoTouch ?? 0, n.repeatTouch ?? 0, n.restrike?.touch ?? 0)
-  const warmth = touchColor(n, link, touch)
+  const { link, touch, warmth } = strikeTouch(track, index)
   const breath = breathAtEnd(n, next, speed)
   const ending = phraseRelease(n, next, speed)
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0

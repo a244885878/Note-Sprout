@@ -4,21 +4,26 @@ const clamp = (value: number, lo: number, hi: number) => Math.max(lo, Math.min(h
 
 // 谱面力度记录整颗音的强弱，字头还可能是轻带、渐入或强调。
 // 略去刚起音时的一帧，只用约 130 ms 的平均功率，不追逐瞬时峰值。
-function emphasis(note: DemoEvent, prev?: DemoEvent) {
+export function attackStrength(note: DemoEvent) {
   const { levels, step, pianoAccentDb } = note.expression!
   const end = Math.min(levels.length, Math.round(0.14 / step))
   let energy = 0
   for (let j = 1; j < end; j++) energy += levels[j]! ** 2
   const onset = end > 1 ? clamp(10 * Math.log10(energy / (end - 1)), -3, 1.5) : 0
   const accent = pianoAccentDb ?? 0
+  const strength = 0.17 * (note.velocity - 70) + 0.62 * accent + 0.65 * onset
+  return { strength, onset, accent, end }
+}
+
+function emphasis(note: DemoEvent, prev?: DemoEvent) {
+  const { strength, onset, accent, end } = attackStrength(note)
   // 句首和同键连击在制谱时已有轻触。原声字头饱满时给回少量支撑，
   // 明确的弱起和轻带仍然收住。改谱或缺失曲线处不向前查找。
   const repeat = prev && prev.midi === note.midi && noteGap(prev, note) <= 0.065
   const support =
     end >= 4 && (!prev || repeat) ? 0.7 * clamp(1 + (onset + Math.min(0, accent)) / 3, 0, 1) : 0
-  const value = 0.17 * (note.velocity - 70) + 0.62 * accent + 0.65 * onset + support
   return {
-    value: clamp(value, -7, 5.5),
+    value: clamp(strength + support, -7, 5.5),
     measured: Math.abs(accent) > 0.05 || Math.abs(onset) > 0.25,
   }
 }
