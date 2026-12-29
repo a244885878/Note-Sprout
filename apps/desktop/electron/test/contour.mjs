@@ -134,6 +134,28 @@ function checkEntries(tones, render) {
   }
 }
 
+// 恒定力度时只看稳定段，包含移调和多次循环。相隔 80 ms 的两个 40 ms 窗口
+// 足以分辨气息波动与单个波峰，不能把偶发的音量低谷藏在平均值中。
+function checkSustain(tones, render) {
+  for (const tone of tones) {
+    for (let midi = 36; midi <= 88; midi++) {
+      for (const entry of [0, 0.11]) {
+        const line = { entry, attack: entry ? 0.032 : 0.005, before: 0, after: 0.04, endDb: 0 }
+        const pcm = render(tone, { midi, velocity: 68, duration: 1.9, leadRms: 0.1, line })
+        const levels = []
+        for (let t = 300; t <= 1820; t += 20) {
+          const db = 10 * Math.log10(power(pcm, t, t + 40))
+          if (levels.length >= 4) {
+            const jump = Math.abs(db - levels.at(-4))
+            assert.ok(jump < 4, `${tone} ${midi} 切入 ${entry} 秒，${t} ms 前后相差 ${jump} dB`)
+          }
+          levels.push(db)
+        }
+      }
+    }
+  }
+}
+
 // 分别渲染相邻两颗音，避免仅看混合响度时把拖着的旧音当成已经奏响的新音。
 export function verifyHandover(openAudio) {
   const tones = [
@@ -166,8 +188,10 @@ export function verifyHandover(openAudio) {
       ...change,
     }
     assert.ok(engine.command({ type: 'strike', note }))
-    const out = new Float32Array(rate * 2)
-    for (let i = 0; i < rate; i += block) out.set(engine.render(Math.min(rate - i, block)), i * 2)
+    const frames = Math.ceil(note.duration + 0.05) * rate
+    const out = new Float32Array(frames * 2)
+    for (let i = 0; i < frames; i += block)
+      out.set(engine.render(Math.min(frames - i, block)), i * 2)
     assert.equal(engine.poll().voices, 0)
     return out
   }
@@ -189,7 +213,19 @@ export function verifyHandover(openAudio) {
     assert.ok(engine.command({ type: 'gain', value: 1 }))
     engine.render(4800)
     checkEntries(tones, render)
+    checkSustain(tones, render)
+    const loop = { ...line, endDb: 0 }
+    for (const tone of ['horn', 'cello', 'flute']) {
+      const note = { line: loop, midi: 74, duration: 1.9 }
+      const full = render(tone, note)
+      const late = render(tone, { ...note, offset: 1.35, duration: 0.55 }, 273)
+      for (let i = 480; i < 96 * 550; i++)
+        assert.ok(Math.abs(late[i] - full[i + 96 * 1350]) < 0.00002, tone + ' 循环段续播错位')
+    }
     for (const midi of [49, 57, 67, 73]) {
+      const quiet = render('cello', { midi, velocity: 25, leadRms: 0.13, line: loop })
+      const difference = 10 * Math.log10(power(quiet, 10, 140) / 0.13 ** 2)
+      assert.ok(difference > -5, '大提琴弱起不能被慢弓采样压低超过 5 dB')
       const soft = render('cello', {
         midi,
         velocity: 25,

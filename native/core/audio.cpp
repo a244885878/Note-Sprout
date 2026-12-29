@@ -55,16 +55,16 @@ struct Zone {
         const double lift = 1. + shortfall * std::clamp(1. - attack / rms, 0., .4);
         const double gain = std::max(level, target / rms);
         // 慢起音的高峰已经被稳定段包络收住，原先按未处理峰值限定的最大补偿相应折算。
-        const double ceiling = sustained ? response.heldPeak : peak;
-        const double room = sustained ? std::clamp(peak / ceiling, 1., 1.5) : 1.;
-        // 持续音已经按实际的起音、稳定段和句尾校验峰值。再套用未经处理的敲击
-        // 峰值会把强弱不同的铜管字头压成同一个音量。
-        if (sustained)
+        if (sustained) {
+            // 循环段按实际峰值校准后，弱起的慢弓可使用至多两倍余量，仍受目标与峰值约束。
+            const auto ceiling = response.heldPeak;
+            const auto room = std::clamp(peak / ceiling, 1., response.body.empty() ? 1.5 : 2.);
             return std::min({gain, level * 12. * room, .8 / ceiling});
+        }
         // 示范中的拨弦和敲击后续另有制音。保留瞬态余量，不让相邻字头
         // 一起卡在同一个峰值。手弹、钢琴和独立的对照组维持原有上限。
         const double limit = struck && !isPiano ? .7 : .58;
-        return std::min({gain * lift, level * 12. * lift, limit / strength, .8 * lift / ceiling});
+        return std::min({gain * lift, level * 12. * lift, limit / strength, .8 * lift / peak});
     }
 };
 struct Track {
@@ -824,7 +824,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 }
                 auto amplitude = static_cast<float>(v.gain * v.level);
                 if (v.envelope.source)
-                    amplitude *= v.envelope.next(e->cursor + i, v.end);
+                    amplitude *= v.envelope.next(e->cursor + i, v.end, v.phase);
                 if (v.pluck.kind || ring) {
                     const auto k = static_cast<int>(v.phase);
                     const auto next = k + 1 < size ? k + 1 : (z.loop ? z.loop : k);

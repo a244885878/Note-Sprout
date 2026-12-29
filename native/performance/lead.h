@@ -31,8 +31,16 @@ struct Response {
     std::array<float, blocks + 1> opening{};
     void measure(const int16_t *samples, int frames, int channels, int loop);
     double lineGain(double entry, double ratio, double seconds, double limit) const;
+    static constexpr int hop = 240;
+    std::vector<float> body;
+    float bodyGain(double phase) const {
+        const auto position = phase / hop;
+        const auto i = static_cast<int>(position);
+        return body[i] + static_cast<float>(position - i) * (body[i + 1] - body[i]);
+    }
 
   private:
+    void measureBody(const int16_t *pcm, int frames, int loop, double head);
     void measureOpening(const int16_t *samples, int frames, int channels, double head);
 };
 
@@ -104,7 +112,7 @@ struct Envelope {
     static float ease(float x) {
         return x * x * (3 - 2 * x);
     }
-    float next(uint64_t now, uint64_t end) {
+    float next(uint64_t now, uint64_t end, double phase) {
         const int i = static_cast<int>(position);
         const auto point = [&](int n) {
             if (attack)
@@ -122,6 +130,12 @@ struct Envelope {
                 gain *= 1 + source->strikeLift * ease(static_cast<float>(mix));
             }
         }
+        // 字头维持 120 ms，再用 120 ms 交给原录音的稳定段。跨循环按实际采样位置查询。
+        if (attack && (opening || !source->body.empty())) {
+            const auto head = ease(std::clamp(2.f - age * relax, 0.f, 1.f));
+            const auto body = source->body.empty() ? gain : source->bodyGain(phase);
+            gain = gain * (1 + opening) * head + body * (1 - head);
+        }
         if (motion.active()) {
             gain *= static_cast<float>(Motion::at(motion.gain, progress));
             // 以采样区间中点积分。变速只改变时间推进速度，不重置相位。
@@ -138,9 +152,6 @@ struct Envelope {
             return gain * remaining;
 
         // 单声部内按功率交接，短暂重叠不叠加出两份满幅琴声。渐弱只读原谱的大致走向。
-        // 字头修正只管前 120 ms，随后 120 ms 内平滑交回原来的运弓和气息。
-        if (opening)
-            gain *= 1 + opening * ease(std::clamp(2.f - age * relax, 0.f, 1.f));
         const float fade = age >= attack ? 1.f : ease(static_cast<float>(age) / attack);
         const float contour = ease(std::clamp((static_cast<float>(progress) - .23f) / .7f, 0.f, 1.f));
         progress = std::min(1., progress + increment);

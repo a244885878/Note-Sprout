@@ -153,6 +153,9 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
         heldPeak = std::max(heldPeak, gain * peak / 32768.);
     }
     measureOpening(samples, frames, channels, head);
+    body.clear();
+    if (loop && channels == 1)
+        measureBody(samples, frames, loop, head);
 }
 
 // 采样首段的强弱并不代表连奏切入时的音量。加载时按实际包络累计，
@@ -218,6 +221,64 @@ double Response::lineGain(double entry, double ratio, double seconds, double lim
     const bool early = openingPeak > 0 && (at + 50 * ratio) * 1.07 + .2 < earlyBlocks;
     const auto peak = early ? std::min(heldPeak, openingPeak) : heldPeak;
     return std::min(adjust, limit / peak);
+}
+
+// 只测原录音。比较稳定段内 40 ms 与邻近 240 ms 的功率，保留自然起伏和缓慢的强弱。
+void Response::measureBody(const int16_t *pcm, int frames, int loop, double head) {
+    if (frames < 32 * hop || frames > 48000 || loop < 16 * hop || frames - loop < 8 * hop || head <= 1)
+        return;
+    // 以 10 ms 为单位累计功率。最后一个分析窗按原路径继续读取循环段。
+    const int n = frames / hop;
+    std::vector<double> energy(n + 13);
+    for (int i = 0; i < n + 12; ++i) {
+        double power = 0;
+        for (int k = i * hop; k < (i + 1) * hop; ++k) {
+            const int at = k < frames ? k : loop + (k - frames) % (frames - loop);
+            const double x = pcm[at];
+            power += x * x;
+        }
+        energy[i + 1] = energy[i] + power / hop;
+    }
+    std::vector<float> changes(n + 2);
+    for (int i = 0; i < 10; ++i)
+        changes[i] = held[0] + (held[1] - held[0]) * (i * .1f);
+    int count = 0;
+    // 两个插值端点都要给原始峰值留出空间。
+    const auto room = [&](int from, int until) {
+        int high = 1;
+        for (int k = from; k <= std::min(frames - 1, until); ++k)
+            high = std::max(high, std::abs(int(pcm[k])));
+        return heldPeak * 32768 / high;
+    };
+    for (int i = 10; i < n; ++i) {
+        const auto power = [&](int radius) {
+            const int a = std::max(8, i - radius), b = i + radius;
+            return (energy[b] - energy[a]) / (b - a);
+        };
+        const double slow = power(12) + 1;
+        const auto fast = power(2) + 1;
+        const auto delta = 10 * std::log10(slow / fast);
+        // 短时波动大或 80 ms 内功率相差一倍以上才计数。跳过起音，避免把慢弓当成突变。
+        const double prev = (energy[i - 6] - energy[i - 10]) * .25 + 1;
+        if (std::abs(delta) > 1.45 || (i >= 24 && (fast > 2 * prev || prev > 2 * fast)))
+            ++count;
+        // 保留 15% 的慢起伏和至少 0.4 dB 的细节，原谱渐强与收声在此之后独立计算。
+        const auto base = 8.5 * std::log10((head + 1) / slow);
+        const auto fine = .9 * (delta - std::clamp(delta, -.4, .4));
+        const auto db = std::clamp(base + fine, -15., 7.);
+        changes[i] = static_cast<float>(
+            std::min(room((i - 1) * hop, (i + 1) * hop), std::pow(10., db / 20)));
+    }
+    if (count < 5)
+        return;
+    // 循环末尾与回到的录音位置共用增益。回环点可能落在两个控制点之间。
+    const int index = loop / hop;
+    const auto cap = static_cast<float>(room((n - 1) * hop, frames));
+    changes[index] = std::min(changes[index], cap);
+    changes[index + 1] = std::min(changes[index + 1], cap);
+    body.swap(changes);
+    const auto join = bodyGain(loop);
+    body[n] = body[n + 1] = join;
 }
 
 std::vector<int16_t> resonance(const int16_t *pcm, int frames, double hz, double rms,

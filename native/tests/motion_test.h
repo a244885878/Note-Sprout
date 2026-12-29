@@ -19,7 +19,51 @@ static double motionCents(const std::vector<float> &out, int rate, double start,
     return 1200 * std::log2((count - 1) * rate / (last - first) / 220);
 }
 
+// 固定音高、音量周期性变化的单音。保留轻微起伏，过大的波动不能盖过运弓。
+static void recordedSwell() {
+    constexpr int rate = 48000;
+    const auto play = [](double depth, bool mono) {
+        auto *e = ns_create(NS_AUDIO_ABI, rate);
+        std::vector<int16_t> wave(48000);
+        for (int i = 0; i < 24000; ++i) {
+            const auto angle = 6.283185307179586 * i / 24000;
+            wave[i] = std::lround(7000 * std::sin(220 * angle) * (1 + depth * std::sin(6 * angle)));
+        }
+        // 左右声道完全相同的录音作为对照，校准仅用于单声道循环采样。
+        std::copy_n(wave.begin(), 24000, wave.begin() + 24000);
+        CHECK(ns_zone(e, wave.data(), 24000, mono ? 1 : 2, 12000, 220) == 0);
+        CHECK(ns_send_line(e, {NS_NOTE, 1, 0, 57, 0, 0, 1.95, 0, 75}, .11,
+                           {0, .005, 0, .04, 0}));
+        std::vector<float> out(rate * 4);
+        ns_render(e, out.data(), 2 * rate);
+        CHECK(!ns_read(e).voices && ns_read(e).peak < .86);
+        ns_destroy(e);
+        return out;
+    };
+    const auto spread = [](const std::vector<float> &out, int start) {
+        double low = 1e6, high = 0;
+        for (int i = start; i < start + rate / 2; i += rate / 100) {
+            double power = 0;
+            for (int k = i; k < i + rate / 25; ++k)
+                power += out[2 * k] * out[2 * k];
+            low = std::min(low, power);
+            high = std::max(high, power);
+        }
+        return 10 * std::log10(high / low);
+    };
+    const auto raw = play(.45, false), balanced = play(.45, true);
+    CHECK(std::equal(raw.begin(), raw.begin() + 2 * rate / 10, balanced.begin()));
+    for (int start : {rate / 3, rate * 4 / 3}) {
+        CHECK(spread(balanced, start) < spread(raw, start) - 2);
+        CHECK(spread(balanced, start) > 1);
+        const auto from = start / double(rate);
+        CHECK(std::abs(motionCents(balanced, rate, from, from + .4)) < .05);
+    }
+    CHECK(play(.035, true) == play(.035, false));
+}
+
 static void motionTest() {
+    recordedSwell();
     std::vector<int16_t> sample(12000);
     for (int i = 0; i < 12000; i++)
         sample[i] = std::lround(4800 * std::sin(6.283185307179586 * 220 * i / 24000));
