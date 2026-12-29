@@ -222,14 +222,18 @@ static void breathTest() {
 static void recordedMotionTest() {
     constexpr int frames = 24000, loop = 19200;
     const double tau = 6.283185307179586;
-    std::vector<int16_t> sample(frames);
+    std::vector<int16_t> steadyLoop(frames), movingLoop(frames);
     for (int i = 0; i < frames; ++i) {
         const double t = double(i) / frames;
-        const double drift = i < loop ? .36 * (1 - std::cos(tau * 5 * t)) : 0;
-        const double phase = tau * 220 * t + drift;
-        sample[i] = std::lround(7000 * std::sin(phase) + 1400 * std::sin(2 * phase));
+        const auto value = [&](double phase) {
+            return std::lround(7000 * std::sin(phase) + 1400 * std::sin(2 * phase));
+        };
+        const auto phase = tau * 220 * t;
+        movingLoop[i] = value(phase + .36 * (1 - std::cos(tau * 5 * t)));
+        steadyLoop[i] = i < loop ? movingLoop[i] : value(phase);
     }
     for (int rate : {32000, 44100, 48000, 96000}) {
+        auto sample = steadyLoop;
         const auto render = [&](bool calibrated, bool motion, double offset = 0, int repeat = loop) {
             auto *e = ns_create(NS_AUDIO_ABI, rate);
             CHECK(ns_zone(e, sample.data(), frames, 1, repeat, 220) == 0);
@@ -273,6 +277,26 @@ static void recordedMotionTest() {
             for (int i = rate / 100; i < rate * 1.35 - skip; ++i)
                 CHECK(std::abs(from[2 * i] - steady[2 * (i + skip)]) < 1.e-5);
         }
+
+        // 同一音头，只有最后 200 ms 多了一次摆动。循环内保留部分变化，
+        // 每次回到起点时的相位和整圈时长都不能变。
+        sample = movingLoop;
+        const auto raw = render(true, false);
+        const auto corrected = render(true, true);
+        CHECK(raw == render(false, false));
+        CHECK(std::equal(corrected.begin(), corrected.begin() + rate, steady.begin()));
+        for (int k = 0; k < 5; ++k) {
+            const auto a = .82 + k * .1, b = a + .06;
+            const auto cents = motionCents(raw, rate, a, b);
+            const auto ratio = motionCents(corrected, rate, a, b) / cents;
+            CHECK(std::abs(cents) > 10 && ratio > .25 && ratio < .62);
+        }
+        const auto skip = std::lround(1.13 * rate);
+        const auto from = render(true, true, 1.13);
+        for (int i = rate / 100; i < rate * 1.35 - skip; ++i)
+            CHECK(std::abs(from[2 * i] - corrected[2 * (i + skip)]) < 1.e-5);
+        // 只有一个过短的循环时不应用回环调整。
+        CHECK(render(false, true, 0, frames - 1100) == render(false, false, 0, frames - 1100));
     }
     std::puts("PASS: sample vibrato, unmodified plain notes, seek and loop at 4 rates");
 }

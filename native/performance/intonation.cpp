@@ -49,7 +49,7 @@ const auto weights = [] {
 }();
 // 同时求汉宁窗下的复振幅及其对窗中心的导数。相位的变化率给出相对
 // 目标谐波的频率差，无需追踪整段相位，也不把振幅的变化当成音高变化。
-void measure(const int16_t *pcm, int count, double hz, int order, Window *out) {
+void measure(const int16_t *pcm, int count, double hz, int order, Window *out, int period = 0) {
     // 把实部、虚部及两路导数放在相邻位置，使用相同的采样值做四路累加。
     using Kernel = std::array<float, 4>;
     std::array<Kernel, 2 * radius> filter;
@@ -62,7 +62,7 @@ void measure(const int16_t *pcm, int count, double hz, int order, Window *out) {
         wave *= step;
     }
     for (int i = 0; i < count; ++i) {
-        const auto *p = pcm + i * hop;
+        const auto *p = pcm + (period ? (i * period + count / 2) / count : i * hop);
         std::array<Kernel, 4> group{};
         for (int k = 0; k < 2 * radius; k += 4)
             for (int j = 0; j < 4; ++j)
@@ -83,6 +83,63 @@ void measure(const int16_t *pcm, int count, double hz, int order, Window *out) {
     }
 }
 } // namespace
+
+// 原来的校音曲线在循环起点结束。围绕首尾取相同的周期窗，测量循环内部
+// 仍在重复的揉弦。只消去其中一部分，保留原采样的平均音高和细微变化。
+void LoopTuning::prepare(const int16_t *data, int length, double hz) {
+    points.clear();
+    if (length < 6 * hop || length > maxPoints * hop)
+        return;
+    const int n = (length + hop / 2) / hop;
+    std::vector<int16_t> wrapped(length + 2 * radius);
+    for (int k = -radius; k < length + radius; ++k)
+        wrapped[k + radius] = data[(length + k) % length];
+    std::array<Window, maxPoints> windows{};
+    for (int order = 1; order <= orders && order * hz <= 9000; ++order)
+        measure(wrapped.data(), n, hz, order, windows.data(), length);
+
+    std::array<double, maxPoints> drift{};
+    std::array<bool, maxPoints> valid{};
+    int reliable = 0;
+    for (int i = 0; i < n; ++i) {
+        valid[i] = windows[i].offset(drift[i]);
+        reliable += valid[i];
+    }
+    if (reliable * 5 < 4 * n)
+        return;
+    double mean = 0;
+    for (int i = 0; i < n; ++i) {
+        if (!valid[i]) {
+            // 泛音暂时分歧时仅允许两个可信窗口跨过一个缺口。
+            const int left = (i + n - 1) % n, right = (i + 1) % n;
+            if (!valid[left] || !valid[right] || std::abs(drift[left] - drift[right]) > 24)
+                return;
+            drift[i] = .5 * (drift[left] + drift[right]);
+        }
+        mean += drift[i] / n;
+    }
+    // 低于 2 音分的均方根波动保留。用小幅速率变化近似音分，
+    // 扣除限幅后的均值，保证积分走完恰好一圈。
+    double power = 0, center = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto delta = drift[i] - mean;
+        power += delta * delta;
+        drift[i] = -.65 * std::clamp(delta, -20., 20.) * std::log(2.) / 1200;
+        center += drift[i] / n;
+    }
+    if (power < 4 * n)
+        return;
+    // 分段线性速度对应二次位置插值，首尾斜率相等。
+    scale = double(n) / length;
+    points.reserve(n + 1);
+    double offset = 0;
+    for (int i = 0; i <= n; ++i) {
+        const auto slope = (drift[i % n] - center) / scale;
+        if (i)
+            offset += .5 * (slope + points.back().slope);
+        points.push_back({offset, slope});
+    }
+}
 
 // 采样自带的揉弦会与原唱的音高曲线相加。加载时每 20 ms 检查一次
 // 现有校音后的残余摆动，只做部分抵消，给演奏本身保留细节。

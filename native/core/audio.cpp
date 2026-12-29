@@ -20,6 +20,7 @@ struct Zone {
     double hz;
     piano::Sample sample;
     piano::Sample voiced{};
+    lead::LoopTuning tuning{};
     lead::Response response{};
     lead::Attack touch{};
     std::vector<int16_t> ring{};
@@ -501,6 +502,12 @@ int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0))
         return 0;
     z.voiced.curve.clear();
+    z.tuning.points.clear();
+    // 有独立循环校音点时才测量。保留未启用起音校准的分区原有的音头。
+    if (z.loop && z.channels == 1 && z.hz >= 95 && count >= 2 &&
+        std::abs(z.sample.curve.back().frame - z.loop) <= 2)
+        z.tuning.prepare(z.samples.data() + z.loop, z.frames - z.loop,
+                         z.hz / z.sample.curve.back().ratio);
     z.ring.clear();
     if (!z.loop && z.channels == 1 && !z.sample.curve.empty())
         z.ring = lead::resonance(z.samples.data(), z.frames, z.hz / z.sample.curve.back().ratio,
@@ -788,6 +795,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 continue;
             const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
             const bool ring = v.envelope.source && !v.envelope.attack && !z.ring.empty();
+            const bool tune =
+                v.envelope.attack && v.envelope.motion.active() && !z.tuning.points.empty();
             const auto size = ring ? static_cast<int>(z.ring.size()) : z.frames;
             if (v.start >= e->cursor) {
                 ++e->started;
@@ -834,9 +843,12 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     }
                     v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
                 }
+                const auto phase = tune && v.phase >= z.loop
+                                       ? z.tuning.read(v.phase, z.loop, z.frames)
+                                       : v.phase;
                 auto amplitude = static_cast<float>(v.gain * v.level);
                 if (v.envelope.source)
-                    amplitude *= v.envelope.next(e->cursor + i, v.end, v.phase);
+                    amplitude *= v.envelope.next(e->cursor + i, v.end, phase);
                 if (v.pluck.kind || ring) {
                     const auto k = static_cast<int>(v.phase);
                     const auto next = k + 1 < size ? k + 1 : (z.loop ? z.loop : k);
@@ -850,7 +862,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[1] += value;
                     }
                 } else {
-                    mix(z, v.phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr,
+                    mix(z, phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr,
                         v.warmth);
                 }
                 v.sustain.advance(v.phase, v.step, v.level, v.envelope.ratio);

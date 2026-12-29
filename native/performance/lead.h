@@ -3,12 +3,32 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 namespace piano {
 struct Sample;
 }
 namespace lead {
+// 循环内只改变读样位置，不改变走时或循环长度，跳转无需重算已走过的圈数。
+struct LoopTuning {
+    struct Knot {
+        double offset, slope;
+    };
+    std::vector<Knot> points;
+    double scale = 0;
+    void prepare(const int16_t *data, int length, double hz);
+    double read(double phase, int loop, int frames) const {
+        const double pos = (phase - loop) * scale;
+        const auto i = std::min(static_cast<std::size_t>(pos), points.size() - 2);
+        const auto &left = points[i];
+        const auto x = pos - i;
+        const auto drift =
+            left.offset + x * (left.slope + .5 * x * (points[i + 1].slope - left.slope));
+        return std::clamp(phase + drift, double(loop), frames - 1.e-7);
+    }
+};
+
 void stabilize(piano::Sample &result, const int16_t *pcm, int frames, int loop, double hz,
                const double *pairs, int count);
 

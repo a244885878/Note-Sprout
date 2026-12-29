@@ -107,24 +107,34 @@ function verifySteadyLine(engine) {
         velocity: 70,
         at: engine.poll().seconds,
         manual: false,
-        duration: 0.76,
+        duration: 1.84,
         offset: 0,
         leadRms: 0.08,
         line: { entry: 0.1, attack: 0.006, before: 0, after: 0.033, endDb: 0, motion },
       }
       assert.ok(engine.command({ type: 'strike', note }))
-      const pcm = engine.render(48000)
-      let score = 0
-      for (let start = 50; start < 510; start += 20) {
-        const slip = phaseDrift(pcm, 440, 0, start + 40, start)
-        score += (1200 * Math.log2(1 + slip / (2 * Math.PI * 440 * 0.04))) ** 2
+      function measure() {
+        const pcm = engine.render(48000)
+        let score = 0
+        for (let start = 50; start < 510; start += 20) {
+          const slip = phaseDrift(pcm, 440, 0, start + 40, start)
+          score += (1200 * Math.log2(1 + slip / (2 * Math.PI * 440 * 0.04))) ** 2
+        }
+        return Math.sqrt(score / 23)
       }
-      return Math.sqrt(score / 23)
+      return { body: measure(), loop: measure() }
     }
     const raw = drift()
     const voiced = drift(new Float32Array(50))
-    assert.ok(voiced > 0.3 && voiced < 0.88 * raw, tone + ' 稳定段包含过多原有摆动或丢失自然变化')
-    assert.equal(drift(), raw, '非人声曲线不应复用局部修正')
+    assert.ok(
+      voiced.body > 0.3 && voiced.body < 0.88 * raw.body,
+      tone + ' 稳定段包含过多原有摆动或丢失自然变化',
+    )
+    assert.ok(
+      voiced.loop > 0.3 && voiced.loop < 0.8 * raw.loop,
+      tone + ' 回环段没有收住重复的摆动或丢失自然变化',
+    )
+    assert.deepEqual(drift(), raw, '非人声曲线不应复用局部修正')
   }
 }
 
