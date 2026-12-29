@@ -44,7 +44,7 @@ struct Zone {
             maximum = std::max(maximum, std::abs(int(s)));
         peak = maximum / 32768.;
     }
-    double demoLevel(double level, double target, double seconds, bool sustained) const {
+    double demoLevel(double level, double target, double seconds, bool sustained, bool struck) const {
         if (target <= 0 || rms < 1e-6)
             return level;
         // 弱起的短音可能在渐强前就已松键。只补偿缺少的起音能量，最多约 3 dB。
@@ -54,7 +54,14 @@ struct Zone {
         // 慢起音的高峰已经被稳定段包络收住，原先按未处理峰值限定的最大补偿相应折算。
         const double ceiling = sustained ? response.heldPeak : peak;
         const double room = sustained ? std::clamp(peak / ceiling, 1., 1.5) : 1.;
-        return std::min({gain * lift, level * 12. * lift * room, .58 / strength, .8 * lift / ceiling});
+        // 持续音已经按实际的起音、稳定段和句尾校验峰值。再套用未经处理的敲击
+        // 峰值会把强弱不同的铜管字头压成同一个音量。
+        if (sustained)
+            return std::min({gain, level * 12. * room, .8 / ceiling});
+        // 示范中的拨弦和敲击后续另有制音。保留瞬态余量，不让相邻字头
+        // 一起卡在同一个峰值。手弹、钢琴和独立的对照组维持原有上限。
+        const double limit = struck && !isPiano ? .7 : .58;
+        return std::min({gain * lift, level * 12. * lift, limit / strength, .8 * lift / ceiling});
     }
 };
 struct Track {
@@ -307,9 +314,9 @@ struct ns_engine {
             // 分区和力度已确定。只调整示范本音的增益，恢复播放时按原音长度计算。
             if (message.leadRms > 0)
                 v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz,
-                                       message.line.attack > 0);
+                                       message.line.attack > 0, message.shape.after > 0);
             if (message.line.attack) {
-                v->phase += message.line.entry * 24000;
+                v->phase += message.line.entry ? message.line.entry * 24000 : z.response.onset;
                 v->envelope.connect(z.response, message.line, rate, v->phase, v->step, frame(c.offset),
                                     frame(c.length));
                 // 留出乐句末尾的渐强空间，包括原始采样的循环段。

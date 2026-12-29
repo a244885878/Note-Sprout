@@ -36,19 +36,52 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
         // 弦乐、管乐原采样起音较慢，进入稳定段后可能比开头高出数倍。保留些许运弓变化。
         held[i] = static_cast<float>(std::pow(10., std::clamp(.68 * loss, -8.5, 1.5) / 20));
     }
+    // 弓弦、管乐的起音可能先有一段静音。按左右声道合计的 5 ms 实际功率找出
+    // 发声点，留 6 ms 引子。只给独立起音使用，连奏和手弹不叠加偏移。
+    onset = 0;
+    if (head > 1 && frames >= 4800) {
+        double early = 0;
+        bool found = false;
+        constexpr int block = 120; // 5 ms
+        for (int start = 0; start < 1200; start += block) {
+            double power = 0;
+            for (int ch = 0; ch < channels; ++ch)
+                for (int k = start; k < start + block; ++k) {
+                    const double x = samples[ch * frames + k];
+                    power += x * x;
+                }
+            early += power;
+            if (!found && power >= .05 * head * block * channels) {
+                onset = std::clamp(start - 144, 0, 672);
+                found = true;
+            }
+        }
+        // 按前 50 ms 平均功率适量扶起慢起音，100 ms 后回到稳定段。
+        const double loss = 10 * std::log10((head + 1) / (early / (1200 * channels) + 1));
+        held[0] = static_cast<float>(std::pow(10., std::clamp(.7 * loss, -2., 6.) / 20));
+    }
     // 对稳定段按处理后的实际峰值留余量。晚到的运弓峰值不能再次压低句首。
     // 线性插值不会超出相邻端点，循环后的增益也要计入。
     const auto repeat = *std::max_element(held.begin() + std::min(last, frames / stride), held.end());
     heldPeak = 0;
     for (int i = 0; i <= last && i * stride < frames; ++i) {
         const auto end = i == last ? frames : std::min(frames, (i + 1) * stride);
-        auto gain = std::max(held[i], held[std::min(last, i + 1)]);
+        const auto next = held[std::min(last, i + 1)];
+        auto gain = std::max(held[i], next);
         if (loop && end >= loop)
             gain = std::max(gain, repeat);
         int peak = 0;
         for (int ch = 0; ch < channels; ++ch)
-            for (int k = i * stride; k < end; ++k)
-                peak = std::max(peak, std::abs(static_cast<int>(samples[ch * frames + k])));
+            for (int k = i * stride; k < end; ++k) {
+                const auto sample = std::abs(static_cast<int>(samples[ch * frames + k]));
+                if (!i && (!loop || k < loop)) {
+                    // 最初 100 ms 内的补偿会随起音回落，不能把开头的补偿
+                    // 和接近稳定段时才出现的峰值相乘。两者按同一帧计算。
+                    const auto factor = held[0] + (next - held[0]) * (double(k) / stride);
+                    heldPeak = std::max(heldPeak, factor * sample / 32768.);
+                } else
+                    peak = std::max(peak, sample);
+            }
         heldPeak = std::max(heldPeak, gain * peak / 32768.);
     }
 }

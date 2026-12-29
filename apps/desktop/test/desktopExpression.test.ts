@@ -300,3 +300,75 @@ it('相邻音为八音盒和颤音琴留出音头，同音、换气与句尾仍�
     expect(play(62, 0.18)[0]!.after).toBe(0.11)
   }
 })
+
+it('乐队鼓点不盖过连唱的重音，钢琴、拨弦和弓弦都保留字头的轻重', () => {
+  const pcm = new DataView(new ArrayBuffer(22050 * 4 * 3))
+  for (let i = 0; i < 22050 * 3; i++) {
+    const sample = i >= 22050 && i < 22050 * 1.16 ? 9100 : 2700
+    pcm.setInt16(4 * i, sample, true)
+    pcm.setInt16(4 * i + 2, -sample, true)
+  }
+  const { engine, notes } = setup(pcm)
+  const track = [note(0.8), note(1), note(1.2), note(1.4)]
+  for (const n of track) n.expression!.brightness = Array(20).fill(35)
+  track[1]!.velocity = 59
+  track[1]!.expression!.pianoAccentDb = -1.2
+  track[2]!.velocity = 73
+  track[2]!.expression!.pianoAccentDb = 1
+  const original = structuredClone(track)
+  for (const tone of ['piano', 'acoustic', 'violin'] as const) {
+    engine.changeTone(tone)
+    for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+    const [weak, strong] = notes.slice(-3)
+    const contrast = 20 * Math.log10(strong!.leadRms! / weak!.leadRms!)
+    expect(contrast).toBeGreaterThan(1.6)
+    expect(contrast).toBeLessThan(5)
+    expect(strong!.velocity).toBeGreaterThan(weak!.velocity)
+    expect(strong).toMatchObject({ at: 1.2, duration: 0.2, midi: 60 })
+    engine.playDemo(track, 2, 0, 0.08, 0.75)
+    expect(notes.at(-1)!.leadRms).toBe(strong!.leadRms)
+  }
+  expect(track).toEqual(original)
+})
+
+it('同一键同一力度按已记录的重音区别处理，不给无重音的连唱强加交替强弱', () => {
+  const { engine, notes } = setup()
+  const track = Array.from({ length: 5 }, (_, i) => note(i * 0.2))
+  for (const n of track) n.expression!.brightness = Array(20).fill(35)
+  engine.changeTone('flute')
+  for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+  expect(new Set(notes.map((n) => n.leadRms)).size).toBe(1)
+  track[1]!.expression!.pianoAccentDb = -1.5
+  track[2]!.expression!.pianoAccentDb = 1.5
+  engine.playDemo(track, 1, 0)
+  engine.playDemo(track, 2, 0)
+  const contrast = 20 * Math.log10(notes.at(-1)!.leadRms! / notes.at(-2)!.leadRms!)
+  expect(contrast).toBeGreaterThan(1.5)
+  expect(contrast).toBeLessThan(3.5)
+})
+
+it('气口另一侧、改谱后的空白曲线和孤立音不影响上一句的轻重', () => {
+  const pcm = new DataView(new ArrayBuffer(22050 * 4 * 2))
+  const { engine, notes } = setup(pcm)
+  const track = [note(0), note(0.2), note(0.7), note(0.9)]
+  for (const n of track) n.expression!.brightness = Array(20).fill(35)
+  const first = () => {
+    engine.playDemo(track, 1, 0.2)
+    return notes.at(-1)!.leadRms
+  }
+  const quiet = first()
+  for (let i = 16000; i < 30000; i++) pcm.setInt16(i * 4, 18500, true)
+  expect(first()).toBe(quiet)
+  track[2]!.start = 0.4
+  track[2]!.seconds = 0.5
+  expect(first()).toBeGreaterThan(quiet!)
+  track[2]!.expression = undefined
+  expect(first()).toBe(quiet)
+  engine.playDemo(track, 2, 0.4)
+  expect(notes.at(-1)!.contour).toBeUndefined()
+  engine.playDemo([track[0]!], 0, 0)
+  const one = notes.at(-1)!.leadRms
+  track[0]!.expression!.brightness = undefined
+  engine.playDemo([track[0]!], 0, 0)
+  expect(notes.at(-1)!.leadRms).toBe(one)
+})

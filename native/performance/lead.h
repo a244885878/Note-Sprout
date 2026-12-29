@@ -10,6 +10,7 @@ struct Response {
     static constexpr int last = 16;
     std::array<float, last + 1> level{}, masked{}, held{};
     double heldPeak = 0;
+    int onset = 0;
     float strikeLift = 0;
     void measure(const int16_t *samples, int frames, int channels, int loop);
 };

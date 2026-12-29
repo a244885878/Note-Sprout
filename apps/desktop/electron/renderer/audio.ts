@@ -226,7 +226,7 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
           note.offset = offset / plan.speed
           if (struckTones.has(tone)) note.contour = struckContour(tone, plan)
           else note.line = plan.line
-          note.leadRms = Math.min(0.18, note.leadRms * plan.gain)
+          note.leadRms = Math.min(0.18, (plan.target ?? note.leadRms) * plan.gain)
         }
       }
       id = note.id

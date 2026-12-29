@@ -1,6 +1,6 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import type { LeadContour, LeadLine } from '../host/bridge'
-import { backingLevel, leadTarget, windowLevel } from './demoMix'
+import { backingLevel, leadTarget, phraseTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
 
@@ -114,6 +114,7 @@ type LeadPlan = {
   piano: LeadContour
   line: LeadLine
   gain: number
+  target?: number
   speed: number
   changeGap?: number
 }
@@ -153,6 +154,7 @@ export function leadTouch(
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
   const { support, gain, drop } = balance(prev, n, next, head, pcm)
+  const target = phraseTarget(track, index, head, pcm)
   const incoming = handover(prev, n, speed)
   const outgoing = handover(n, next, speed)
   const line = {
@@ -172,7 +174,8 @@ export function leadTouch(
       after: pianoAfter,
       support,
     },
-    gain,
+    gain: target === undefined ? gain : 1,
+    target,
     speed,
     line,
     contour: { softness, before, after, support },

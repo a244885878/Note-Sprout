@@ -557,12 +557,58 @@ static void plucked() {
     std::puts("PASS: music box strike, guitar response, bounded decay and panic, 88 voices x5 rates");
 }
 
+// 固定频率的校验信号，无乐曲数据。前者含 30 ms 空白，后者具有高峰均比。
+static void leadAttacks() {
+    constexpr int frames = 12000;
+    std::vector<int16_t> wave(frames);
+    for (int kind : {0, 1}) {
+        for (int i = 0; i < frames; ++i) {
+            const double angle = 6.283185307179586 * 200 * i / 24000;
+            const double env = kind ? (i % 24 == 0 ? 6.2 : 1.) : std::clamp((i - 720.) / 1480., 0., 1.);
+            wave[i] = std::lround(4000 * env * std::cos(angle));
+        }
+        for (int rate : {32000, 44100, 48000, 96000}) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, wave.data(), frames, 1, 0, 220) == 0);
+            const auto play = [&](double target, double entry, uint32_t id) {
+                CHECK(ns_send_line(e, {NS_NOTE, id, 0, 57, 0, (id - 1) * .5, .3, 0, 65}, target,
+                                   {entry, .005, 0, .04, 0}));
+                std::vector<float> out(rate);
+                ns_render(e, out.data(), rate / 2);
+                double power = 0;
+                int start = rate;
+                for (int i = 0; i < rate / 2; ++i) {
+                    const auto x = out[i * 2];
+                    CHECK(std::abs(x) < .91);
+                    if (i >= rate / 100 && i < rate * 13 / 100)
+                        power += x * x;
+                    if (std::abs(x) > .005)
+                        start = std::min(i, start);
+                }
+                if (!kind)
+                    CHECK(start < rate * .019);
+                return power;
+            };
+            if (!kind) {
+                const double onset = play(.08, 0, 1), linked = play(.08, .12, 2);
+                CHECK(onset > linked * .62 && onset < linked * 1.25);
+            } else {
+                const double light = play(.11, 0, 1), heavy = play(.15, 0, 2);
+                CHECK(heavy > light * 1.26);
+            }
+            ns_destroy(e);
+        }
+    }
+    std::puts("PASS: sustained lead attack alignment, accent and peak headroom");
+}
+
 int main() {
     captureTest();
     plucked();
     phrasing();
     articulationCheck();
     pianoHead();
+    leadAttacks();
     demoBalance();
     boundaries();
     pitch_review();
