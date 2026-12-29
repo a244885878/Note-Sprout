@@ -4,14 +4,19 @@ const clamp = (value: number, lo: number, hi: number) => Math.max(lo, Math.min(h
 
 // 谱面力度记录整颗音的强弱，字头还可能是轻带、渐入或强调。
 // 略去刚起音时的一帧，只用约 130 ms 的平均功率，不追逐瞬时峰值。
-function emphasis(note: DemoEvent) {
+function emphasis(note: DemoEvent, prev?: DemoEvent) {
   const { levels, step, pianoAccentDb } = note.expression!
   const end = Math.min(levels.length, Math.round(0.14 / step))
   let energy = 0
   for (let j = 1; j < end; j++) energy += levels[j]! ** 2
   const onset = end > 1 ? clamp(10 * Math.log10(energy / (end - 1)), -3, 1.5) : 0
   const accent = pianoAccentDb ?? 0
-  const value = 0.17 * (note.velocity - 70) + 0.75 * accent + 0.6 * onset
+  // 句首和同键连击在制谱时已有轻触。原声字头饱满时给回少量支撑，
+  // 明确的弱起和轻带仍然收住。改谱或缺失曲线处不向前查找。
+  const repeat = prev && prev.midi === note.midi && noteGap(prev, note) <= 0.065
+  const support =
+    end >= 4 && (!prev || repeat) ? 0.7 * clamp(1 + (onset + Math.min(0, accent)) / 3, 0, 1) : 0
+  const value = 0.17 * (note.velocity - 70) + 0.62 * accent + 0.65 * onset + support
   return {
     value: clamp(value, -7, 5.5),
     measured: Math.abs(accent) > 0.05 || Math.abs(onset) > 0.25,
@@ -42,7 +47,7 @@ export function shapePhrases(
     if (until - start < 4) continue
     const phrase = track.slice(start, until).map((note, j) => {
       const i = start + j
-      const { value, measured } = emphasis(note)
+      const { value, measured } = emphasis(note, j ? track[i - 1] : undefined)
       const raw = 20 * Math.log10(targets[i]!) + boost[i]!
       const level = Math.min(ceiling, raw)
       return {
@@ -79,7 +84,7 @@ export function shapePhrases(
       }
       // 同时参考平均分贝和总功率，避免强音扩展开以后整段变响。
       const center = 0.5 * (offset / mass + 10 * Math.log10(actual / written))
-      n.shift = clamp(0.87 * (center - n.offset), -2.25, 2.25)
+      n.shift = clamp(0.92 * (center - n.offset), -2.25, 2.25)
       n.reserve = Math.max(0, n.level + n.shift - ceiling)
     }
     // 重音若顶到上限，前后连贯的音一起留出空间，避免把连续渐强削成等响。

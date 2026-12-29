@@ -186,3 +186,24 @@ it('长音后段的安静不会掩盖字头连续遇到的强伴奏', () => {
   band(0.026, 0.447, 30000)
   expect(boosts(run)[2]).toBe(0)
 })
+
+it('持续强伴奏给自然衰减的长音留出余量，临界处不突然拉高整句', () => {
+  const { band, boosts } = mixProbe()
+  const run = quietRun().slice(0, 3)
+  band(0.2, 0.4, 11800)
+  const short = boosts(run)[2]!
+  const held = run[2]!
+  held.seconds = 0.6
+  held.expression!.levels = Array(60).fill(1)
+  held.expression!.brightness = Array(60).fill(35)
+  held.expression!.cents = Array(60).fill(0)
+  band(0.6, 0.4, 11800)
+  const long = boosts(run)[2]!
+  expect(short).toBeGreaterThan(0)
+  expect(long - short).toBeGreaterThan(0.9)
+  expect(long).toBeLessThanOrEqual(2.251)
+  band(0.6, 0.4, 9450)
+  expect(boosts(run)[2]!).toBeLessThan(0.2)
+  band(0.026, 0.48, 30000)
+  expect(boosts(run)[2]).toBe(0)
+})

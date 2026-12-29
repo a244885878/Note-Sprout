@@ -120,6 +120,7 @@ function sustainedBed(note: DemoEvent, pcm: Source, seconds = note.seconds) {
 export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   if (!samples || track.length < 2) return
   const margin = 6.5
+  const trim = 20 * Math.log10(demoBackingGain)
   const boost = new Float64Array(track.length)
   const targets = new Float64Array(track.length)
   const floor = new Float64Array(track.length)
@@ -141,7 +142,7 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
     const attack = windowLevel(pcm, start + 221, Math.min(end, start + 3087)) ?? head
     const whole = windowLevel(pcm, start, end) ?? head
     const decay = Math.max(0, Math.min(2.7, (n.seconds - 0.35) / 0.175))
-    floor[i] = Math.max(whole + decay, attack - 0.4) + 20 * Math.log10(demoBackingGain) - 5.5
+    floor[i] = Math.max(whole + decay, attack - 0.4) + trim - 5.5
     if (n.seconds < 0.1) continue
     // 长音的后半段很安静时，整音可能漏掉开头持续一百多毫秒的遮蔽。
     // 同样要求两窗确认，短窗的阈值再提高 0.5 dB。
@@ -149,9 +150,13 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
       sustainedBed(n, pcm),
       n.seconds > 0.18 ? sustainedBed(n, pcm, 0.18) - 0.5 : -100,
     )
-    const shortfall = bed - 20 * Math.log10(target) - margin
+    const db = 20 * Math.log10(target)
+    const shortfall = bed - db - margin
     if (shortfall <= 0) continue
-    boost[i] = Math.min(2.25, shortfall * 0.6)
+    // 持续的底声确认后，再复查字头和整音。拨弦、击弦的长音会继续自然衰减。
+    // 额外补偿从零连续增加，保留孤立鼓点和短音原有的轻重。
+    const reserve = Math.max(whole + 1.5 * decay, attack - 0.4) + trim - db - 7.4
+    boost[i] = Math.min(2.25, Math.max(shortfall * 0.6, Math.min(shortfall * 2, reserve)))
     masked = true
   }
   // 向两侧逐步回落，避免独自抬高弱音而变成重音。遇到休止、气口或改谱即停。

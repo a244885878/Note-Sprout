@@ -227,6 +227,30 @@ it('乐句强弱不跨休止或手改位置，平直的重复触键没有额外�
   expect(prepareMix(plain)).toBeUndefined()
 })
 
+it('句首和连击已有的轻触不重复收弱，明确的弱起仍然轻带', () => {
+  const track = phrase()
+  for (const [i, note] of track.entries()) {
+    note.midi = 60 + (i % 2)
+    note.expression!.levels.fill(1)
+  }
+  track[0]!.velocity -= 4
+  track[3]!.midi = track[2]!.midi
+  track[3]!.velocity -= 4
+  track[5]!.expression!.pianoAccentDb = 0.8
+  const pcm = bed()
+  const levels = () => play(pcm, track).map((n) => 20 * Math.log10(n.leadRms!))
+  const full = levels()
+  for (const [i, j] of [
+    [0, 1],
+    [3, 2],
+  ] as const) {
+    expect(Math.abs(full[i]! - full[j]!)).toBeLessThan(0.3)
+    track[i]!.expression!.levels.fill(0.55, 0, 14)
+    expect(levels()[i]!).toBeLessThan(full[i]! - 1.4)
+    track[i]!.expression!.levels.fill(1)
+  }
+})
+
 it('重音接近混音上限时提前留出空间，连续渐强仍能分出层次', () => {
   const track = phrase()
   for (const [i, n] of track.entries()) {
