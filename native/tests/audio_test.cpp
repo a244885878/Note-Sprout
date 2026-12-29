@@ -654,6 +654,7 @@ int main() {
     leadAttacks();
     touchLevel();
     motionTest();
+    breathTest();
     demoBalance();
     boundaries();
     pitch_review();

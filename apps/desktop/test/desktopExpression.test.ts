@@ -503,3 +503,83 @@ it('同键同采样档按重音和字头明暗选触弦音色，重播、续播�
   engine.beginTake()
   expect(play(2).contour).toBeUndefined()
 })
+
+it('只给有元音支撑、字尾持续收声的乐队示范收弓抬指，换字、跳转和变速不改落键', () => {
+  const { engine, notes } = setup()
+  const track = [note(0, 60, 0.32), note(0.32, 60)]
+  for (const n of track) n.expression!.brightness = n.expression!.levels.map(() => 30)
+  const curve = track[0]!.expression!
+  const play = (speed = 1, offset = 0) => {
+    engine.playDemo(track, 0, 0, offset, speed)
+    return notes.at(-1)!
+  }
+  const clear = play()
+  expect(clear.contour?.breath).toBeUndefined()
+  curve.levels.fill(0.25, -8)
+  const light = play()
+  expect(light.contour!.breath?.dropDb).toBeGreaterThan(3)
+  expect(light.contour!.breath!.seconds).toBeGreaterThanOrEqual(0.07)
+  expect(light.contour!.breath!.seconds).toBeLessThan(0.15)
+  expect(light.duration).toEqual(clear.duration)
+  expect(light.midi).toEqual(clear.midi)
+  expect(light.leadRms).toEqual(clear.leadRms)
+  expect(play(1, 0.27).contour).toEqual(light.contour)
+  expect(play(0.5).contour!.breath!.seconds).toBeCloseTo(light.contour!.breath!.seconds * 2)
+  track[1]!.midi = 63
+  for (const tone of [
+    'acoustic',
+    'epiano',
+    'harp',
+    'vibraphone',
+    'violin',
+    'flute',
+    'organ',
+  ] as const) {
+    engine.changeTone(tone)
+    const key = play()
+    const closing = (key.line ?? key.contour)!.breath
+    expect(closing!.dropDb).toBeGreaterThan(0)
+    expect(closing!.dropDb).toBeLessThanOrEqual(9)
+  }
+  engine.beginTake()
+  expect(play().line).toBeUndefined()
+})
+
+it('短暂的低谷、重新起声、长间隔、改谱、粗曲线和整颗弱音不推断字尾换气', () => {
+  const { engine, notes } = setup()
+  const test = (levels: number[], gap = 0, step = 0.01, edited = false) => {
+    const track = [note(0, 60, 0.32), note(0.32 + gap)]
+    const c = track[0]!.expression!
+    c.levels = levels
+    c.step = step
+    c.brightness = levels.map(() => 30)
+    c.cents = levels.map(() => 0)
+    if (edited) track[1]!.expression = undefined
+    engine.playDemo(track, 0, 0)
+    expect(notes.at(-1)!.contour!.breath).toBeUndefined()
+  }
+  const vowel = () => Array(32).fill(1)
+  test(vowel().fill(0.15, -2))
+  test(vowel().fill(0.15, -9, -2))
+  test(vowel().fill(0.15))
+  test(vowel().fill(0.15, -7), 0.15)
+  test(Array(8).fill(1).fill(0.1, -3), 0, 0.04)
+  test(vowel().fill(0.15, -7), 0, 0.01, true)
+})
+
+it('已经渐弱的长字、元音很短的弱音和下一键弱起时减少额外收声', () => {
+  const { engine, notes } = setup()
+  function release(seconds: number, quiet: number, opening = 1) {
+    const track = [note(0, 60, seconds), note(seconds, 62)]
+    const [left, right] = track.map((n) => n.expression!)
+    left!.brightness = left!.levels.map(() => 30)
+    left!.levels.fill(0.28, -quiet)
+    right!.levels.fill(opening, 0, 4)
+    engine.playDemo(track, 0, 0)
+    return notes.at(-1)!.contour!.breath!.dropDb
+  }
+  const base = release(0.32, 8)
+  expect(release(0.32, 8, 0.32)).toBeLessThan(base)
+  expect(release(0.22, 14)).toBeLessThan(base)
+  expect(release(0.8, 19)).toBeLessThan(base)
+})

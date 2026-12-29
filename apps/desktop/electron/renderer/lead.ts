@@ -1,7 +1,8 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import { vocalLine } from './vocalLine'
+import { expressionOffset } from './vocalTiming'
 import type { Tone } from '../../src/piano/timbres'
-import type { LeadContour, LeadLine } from '../host/bridge'
+import type { Breath, LeadContour, LeadLine } from '../host/bridge'
 import { backingLevel, leadTarget, phraseTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
@@ -142,6 +143,68 @@ function touchColor(note: DemoEvent, link: number, touch: number) {
   return Math.min(0.88, unit(0.26 + 0.09 * link + 0.13 * touch - accent - tilt))
 }
 
+// 曲谱会把字尾清辅音也算在前一个音里。只在元音之后连续收声、没有重新
+// 开口时提前放松。按末尾数帧测量深度，不能因为一个很低的点就断开整句。
+function breathAtEnd(
+  note: DemoEvent,
+  next: DemoEvent | undefined,
+  speed: number,
+): Breath | undefined {
+  const c = note.expression
+  if (
+    !c?.brightness ||
+    c.step > 0.02 ||
+    note.seconds < 0.15 ||
+    !next ||
+    next.expression?.backingDb === undefined ||
+    noteGap(note, next) > 0.025 ||
+    expressionOffset(next) !== 0
+  )
+    return
+  const { levels, step } = c
+  let last = levels.length
+  while (last > 0 && levels[last - 1]! < 0.75) last--
+  const quiet = (levels.length - last) * step
+  const width = Math.ceil(0.05 / step)
+  if (quiet < 0.03 || last < width) return
+  function power(from: number, to: number, values = levels) {
+    let sum = 0
+    for (let i = from; i < to; ++i) sum += values[i]! ** 2
+    return sum / (to - from)
+  }
+  const voiced = power(last - width, last)
+  if (voiced < 0.5) return
+  const low = power(Math.max(last, levels.length - width), levels.length)
+  const loss = 10 * Math.log10(voiced / low)
+  if (loss <= 3.5) return
+  // 字头强弱和最后几十毫秒的制音已有独立控制。只调整两者之间的收气。
+  const seconds = Math.min(
+    0.32,
+    Math.min(quiet + 0.042, 0.21, note.seconds * 0.56, note.seconds - 0.12) / speed,
+  )
+  // 字尾相对整音的强弱和交界处相对两侧的低谷是两种量度。长音已经持续
+  // 渐弱、换字时没有再收气时，减轻额外制音。两者都明显时才留出更深的气口。
+  const deep = unit((c.pianoDipDb ?? 3) / 6)
+  const gradual = unit((quiet - 0.07) / 0.09) * unit((note.seconds - 0.25) / 0.2) * (1 - deep)
+  // 若半颗音都已是低电平，字尾相对元音的落差会夸大真实停顿。
+  const extended = unit((quiet / note.seconds - 0.44) / 0.18) * (1 - 0.85 * deep)
+  const right = next.expression
+  const start = power(0, Math.min(right.levels.length, Math.ceil(0.04 / right.step)), right.levels)
+  // 弱起时要留一点余响，尤其是两字都轻、原声交接处没有明显低谷的地方。
+  const opening = Math.max(
+    unit((0.75 - Math.sqrt(start)) / 0.4),
+    unit((note.velocity - next.velocity - 3) / 14),
+  )
+  const separation = 1 - Math.max(0.6 * gradual, 0.82 * extended, 0.52 * opening * (1 - deep))
+  const dropDb =
+    Math.min(9, 0.71 * (loss - 2) + 2.3 * deep) * unit((note.seconds - 0.125) / 0.075) * separation
+  return { seconds, dropDb }
+}
+
+function lighter(breath: Breath | undefined, scale: number) {
+  return breath && { ...breath, dropDb: breath.dropDb * scale }
+}
+
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
 export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const base = plan.contour
@@ -154,6 +217,7 @@ export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const amount = ringing ? 0.14 : tone === 'marimba' ? 0.48 : 0.8
   return {
     ...base,
+    breath: lighter(base.breath, tone === 'marimba' ? 0.52 : ringing ? 0.9 : 0.76),
     warmth:
       base.warmth === undefined
         ? undefined
@@ -179,6 +243,7 @@ export function leadTouch(
   const link = contact(prev, n)
   const touch = Math.max(n.legatoTouch ?? 0, n.repeatTouch ?? 0, n.restrike?.touch ?? 0)
   const warmth = touchColor(n, link, touch)
+  const breath = breathAtEnd(n, next, speed)
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
   const { support, gain, drop } = balance(prev, n, next, head, pcm)
@@ -186,6 +251,7 @@ export function leadTouch(
   const incoming = handover(prev, n, speed)
   const outgoing = handover(n, next, speed)
   const line = {
+    breath,
     entry: incoming.entry,
     attack: incoming.attack,
     before: outgoing.before,
@@ -197,6 +263,7 @@ export function leadTouch(
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
     piano: {
+      breath: lighter(breath, 0.86),
       warmth,
       softness: softness * (1 - 0.75 * ease),
       before: before * (pianoAfter / after) ** 2,
@@ -207,7 +274,7 @@ export function leadTouch(
     target,
     speed,
     line: (tone: Tone) => vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
-    contour: { warmth, softness, before, after, support },
+    contour: { breath, warmth, softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。
   if (!next || next.expression?.backingDb === undefined || noteGap(n, next) >= 0.11)

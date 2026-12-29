@@ -69,3 +69,55 @@ static void motionTest() {
     }
     std::puts("PASS: expressive pitch, phase, retime, loop, validation and ownership at 4 rates");
 }
+
+// 直流校验信号隔离增益变化。收声途中缩短或延长剩余时值，
+// 同一乐谱进度的增益应一致，续播直接进入相应的收声位置。
+static void breathTest() {
+    std::vector<int16_t> wave(24000, 8192);
+    for (int rate : {32000, 44100, 48000, 96000})
+        for (bool line : {false, true}) {
+            const auto play = [&](double offset, double speed) {
+                auto *e = ns_create(NS_AUDIO_ABI, rate);
+                CHECK(ns_zone(e, wave.data(), wave.size(), 1, 0, 220) == 0);
+                ns_command cmd{NS_NOTE, 1, 0, 57, 0, 0, .5 - offset, offset, 65};
+                ns_expression shape{};
+                if (line)
+                    shape.line = {0, .01, 0, .022, 0};
+                else
+                    shape.struck = {.2, 0, .022, 0};
+                for (double bad : {-.1, .6, std::numeric_limits<double>::quiet_NaN()}) {
+                    shape.breath = bad;
+                    CHECK(!ns_send_expression(e, cmd, .08, shape));
+                }
+                shape.breath = .16;
+                for (double bad : {-2., 12., std::numeric_limits<double>::quiet_NaN()}) {
+                    shape.drop_db = bad;
+                    CHECK(!ns_send_expression(e, cmd, .08, shape));
+                }
+                shape.drop_db = 8;
+                CHECK(ns_send_expression(e, cmd, .08, shape));
+                std::vector<float> out(rate * 2);
+                const int split = rate * 38 / 100;
+                ns_render(e, out.data(), split);
+                if (speed != 1)
+                    CHECK(ns_send(e, {NS_RETIME, 1, 0, 0, 0, .38 + .12 / speed}));
+                ns_render(e, out.data() + split * 2, rate - split);
+                CHECK(ns_read(e).voices == 0);
+                ns_destroy(e);
+                return out;
+            };
+            const auto full = play(0, 1), jump = play(.36, 1);
+            CHECK(std::abs(20 * std::log10(full[2 * rate * 48 / 100] / full[2 * rate * 32 / 100]) + 8) <
+                  .001);
+            for (int i = rate / 100; i < rate * 14 / 100; i++)
+                CHECK(std::abs(jump[2 * i] - full[2 * (i + rate * 36 / 100)]) < 1e-6);
+            for (double speed : {.5, 2.}) {
+                const auto changed = play(0, speed);
+                const int split = rate * 38 / 100;
+                for (int i = 0; i < rate / 10; i += 2)
+                    CHECK(std::abs(changed[2 * (split + int(i / speed))] - full[2 * (split + i)]) <
+                          1e-6);
+            }
+        }
+    std::puts("PASS: breath position, seek, speed change, validation and 4 rates");
+}

@@ -177,6 +177,17 @@ double Motion::integral(double progress) const {
     return .5 * (sum + (rate[end] + at(rate, progress)) * (p - end)) / last;
 }
 
+bool Breath::set(double seconds, double db, unsigned rate) {
+    if (seconds == 0 && db == 0)
+        return true;
+    if (!(seconds >= .005 && seconds <= .32 && db >= 0 && db <= 9))
+        return false;
+    frames = std::llround(seconds * rate);
+    ramp = std::llround(std::min(.08, .7 * seconds) * rate);
+    reduction = static_cast<float>(1 - std::pow(10., -db / 20));
+    return true;
+}
+
 void Envelope::begin(const Response &response, ns_contour shape, unsigned rate, double phase,
                      double advance) {
     source = &response;

@@ -80,6 +80,17 @@ int ns_send_line(ns_engine *, ns_command command, double rms, ns_line line);
 enum { NS_LINE_POINTS = 25 };
 int ns_send_line_motion(ns_engine *, ns_command command, double rms, ns_line line, const float *pairs,
                         int length);
+// 单个示范音的完整演奏参数。struck 和 line 二选一，曲线在提交时复制。
+// breath 为距离乐谱终点的秒数，drop_db 为收声时的额外衰减量，均为零时关闭。
+typedef struct {
+    ns_contour struck;
+    double warmth;
+    ns_line line;
+    const float *motion;
+    int length;
+    double breath, drop_db;
+} ns_expression;
+int ns_send_expression(ns_engine *, ns_command command, double rms, ns_expression expression);
 int ns_pcm(ns_engine *, const int16_t *stereo, int frames);
 ns_stats ns_read(ns_engine *);
 void ns_render(ns_engine *, float *stereo, unsigned frames);

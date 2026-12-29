@@ -108,6 +108,7 @@ struct Message {
     ns_contour shape{};
     ns_line line{};
     lead::Motion motion{};
+    lead::Breath breath{};
     float warmth = 0;
 };
 struct KeyUp {
@@ -350,6 +351,8 @@ struct ns_engine {
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
                 v->end += v->envelope.tail;
             }
+            if (v->envelope.source)
+                v->envelope.breath = message.breath;
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -381,7 +384,12 @@ struct ns_engine {
                     if (c.op == NS_RETIME) {
                         const auto stop = frame(c.at);
                         const auto current = std::max(cursor, v.start);
-                        v.envelope.retime(stop > current ? stop - current : 0);
+                        const auto length = stop > current ? stop - current : 0;
+                        v.envelope.retime(length);
+                        if (v.envelope.breath.frames) {
+                            const auto tailStart = current + v.envelope.tail;
+                            v.envelope.breath.retime(v.end > tailStart ? v.end - tailStart : 0, length);
+                        }
                         v.end = stop + v.envelope.tail;
                         if (v.pluck.kind)
                             v.end = std::min(v.end, v.pluck.limit);
@@ -545,8 +553,7 @@ uint64_t ns_local_starts(ns_engine *e) {
     return e ? e->localStarts.load() : 0;
 }
 static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0,
-                    ns_contour shape = {}, ns_line line = {}, const float *motion = nullptr,
-                    int length = 0, float warmth = 0) {
+                    ns_expression expression = {}) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -568,11 +575,14 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     }
     if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
+    const auto &[shape, warmth, line, motion, length, breath, drop] = expression;
     if (shape.after && c.zone >= local)
         return 0;
     if (line.attack && (c.zone >= local || e->zones[c.zone].isPiano || e->zones[c.zone].pluck))
         return 0;
     Message message{c, nullptr, nullptr, tailDepth, band, leadRms};
+    if (!message.breath.set(breath, drop, e->rate))
+        return 0;
     if (motion && !message.motion.set(motion, length))
         return 0;
     message.line = line;
@@ -602,28 +612,39 @@ int ns_send_lead(ns_engine *e, ns_command c, double rms, ns_contour shape) {
     return ns_send_touch(e, c, rms, shape, 0);
 }
 int ns_send_touch(ns_engine *e, ns_command c, double rms, ns_contour shape, double warmth) {
-    if (!(warmth >= 0 && warmth <= 1))
-        return 0;
-    if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
-        !(shape.softness >= 0 && shape.softness <= 1 && shape.before >= 0 && shape.before <= .05 &&
-          shape.after >= .01 && shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
-        return 0;
-    return sendNote(e, c, -1, false, static_cast<float>(rms), shape, {}, nullptr, 0,
-                    static_cast<float>(warmth));
+    ns_expression phrase{};
+    phrase.struck = shape;
+    phrase.warmth = warmth;
+    return ns_send_expression(e, c, rms, phrase);
 }
 int ns_send_line(ns_engine *e, ns_command c, double rms, ns_line line) {
     return ns_send_line_motion(e, c, rms, line, nullptr, 0);
 }
 int ns_send_line_motion(ns_engine *e, ns_command c, double rms, ns_line line, const float *motion,
                         int length) {
-    if (!motion && length)
+    ns_expression phrase{};
+    phrase.line = line;
+    phrase.motion = motion;
+    phrase.length = length;
+    return ns_send_expression(e, c, rms, phrase);
+}
+int ns_send_expression(ns_engine *e, ns_command c, double rms, ns_expression expression) {
+    if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18))
         return 0;
-    if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
-        !(line.entry >= 0 && line.entry <= .16 && line.attack >= .002 && line.attack <= .05 &&
-          line.before >= 0 && line.before <= .05 && line.after >= .01 && line.after <= .11 &&
-          line.end_db >= -4 && line.end_db <= 2))
+    const auto &shape = expression.struck;
+    const auto &line = expression.line;
+    if (shape.after) {
+        if (line.attack || expression.motion || expression.length ||
+            !(expression.warmth >= 0 && expression.warmth <= 1 && shape.softness >= 0 &&
+              shape.softness <= 1 && shape.before >= 0 && shape.before <= .05 && shape.after >= .01 &&
+              shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
+            return 0;
+    } else if (expression.warmth || (!expression.motion && expression.length) ||
+               !(line.entry >= 0 && line.entry <= .16 && line.attack >= .002 && line.attack <= .05 &&
+                 line.before >= 0 && line.before <= .05 && line.after >= .01 && line.after <= .11 &&
+                 line.end_db >= -4 && line.end_db <= 2))
         return 0;
-    return sendNote(e, c, -1, false, static_cast<float>(rms), {}, line, motion, length);
+    return sendNote(e, c, -1, false, static_cast<float>(rms), expression);
 }
 int ns_send_band(ns_engine *e, ns_command c) {
     if (!e || c.op != NS_NOTE || c.manual || c.zone < 0 || c.zone >= local ||

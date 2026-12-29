@@ -60,6 +60,15 @@ export function verifyContour(openAudio) {
     const resume = render({ contour: felt, offset: 0.04, duration: 0.71 })
     for (let i = 480; i < 96 * 125; i++)
       assert.ok(Math.abs(resume[i] - warm[i + 96 * 40]) < 0.00001)
+    const closed = { ...felt, breath: { seconds: 0.12, dropDb: 6 } }
+    const quiet = render({ contour: closed })
+    assert.deepEqual(quiet.slice(0, 96 * 630), warm.slice(0, 96 * 630))
+    const loss = 10 * Math.log10(power(warm, 715, 750) / power(quiet, 715, 750))
+    assert.ok(Math.abs(loss - 6) < 0.05, '同键换字没有按实测气口收住字尾')
+    assert.deepEqual(quiet, render({ contour: closed }, 113))
+    const lifted = render({ contour: closed, offset: 0.67, duration: 0.08 })
+    for (let i = 480; i < 96 * 110; i++)
+      assert.ok(Math.abs(lifted[i] - quiet[i + 96 * 670]) < 0.00001)
     const jump = render({ contour, offset: 0.3, duration: 0.45 }, 213)
     for (let i = 480; i < jump.length - 0.6 * rate; i++)
       assert.ok(Math.abs(jump[i] - shaped[i + 0.6 * rate]) < 0.000005)
@@ -71,6 +80,9 @@ export function verifyContour(openAudio) {
       { contour: null },
       { contour: { ...contour, softness: NaN } },
       { contour: { ...contour, warmth: NaN } },
+      { contour: { ...contour, breath: null } },
+      { contour: { ...contour, breath: { seconds: 0.45, dropDb: 7 } } },
+      { contour: { ...contour, breath: { seconds: 0.06, dropDb: -1 } } },
       { contour: { ...contour, warmth: 1.1 } },
       { contour: { ...contour, before: 0.12 } },
       { contour: { ...contour, support: 20 } },
@@ -182,6 +194,10 @@ export function verifyHandover(openAudio) {
     for (const tone of ['violin', 'cello', 'flute', 'erhu']) {
       const fixed = render(tone, { line })
       const phrase = render(tone, { line: bowed })
+      const quiet = render(tone, { line: { ...bowed, breath: { seconds: 0.11, dropDb: 6 } } })
+      assert.deepEqual(quiet.slice(0, 96 * 288), phrase.slice(0, 96 * 288))
+      const loss = 10 * Math.log10(power(phrase, 380, 400) / power(quiet, 380, 400))
+      assert.ok(Math.abs(loss - 6) < 0.05, tone + ' 收声时没有保留原弓弦曲线')
       const body = power(phrase, 225, 340) / power(fixed, 225, 340)
       assert.ok(body < 0.48 && body > 0.18, tone + ' 未按曲线收声')
       assert.deepEqual(phrase, render(tone, { line: bowed }, 173))
@@ -221,6 +237,9 @@ export function verifyHandover(openAudio) {
       { leadRms: undefined },
       { line: null },
       { line: { ...line, attack: 0 } },
+      { line: { ...line, breath: { seconds: NaN, dropDb: 1 } } },
+      { line: { ...line, breath: { seconds: 0.06, dropDb: 10 } } },
+      { line: { ...line, breath: { seconds: 0.06 } } },
       { line: { ...line, entry: 0.5 } },
       { line: { ...line, endDb: 3 } },
       { line: { ...line, motion: new Float32Array(48) } },

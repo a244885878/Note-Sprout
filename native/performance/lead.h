@@ -41,6 +41,30 @@ struct Motion {
     }
 };
 
+// 收声由控制线程准备。起点相对谱面终点，最后的制音时间另计。
+struct Breath {
+    double frames = 0, ramp = 0;
+    float reduction = 0, remaining = 1;
+    bool set(double seconds, double db, unsigned rate);
+    // 同步缩放剩余时值和收声区间，变速第一帧的音量与原曲线连续。
+    void retime(uint64_t oldLength, uint64_t length) {
+        if (!oldLength || !length) {
+            frames = 0;
+            return;
+        }
+        const auto scale = static_cast<double>(length) / oldLength;
+        frames *= scale;
+        ramp *= scale;
+    }
+    float next(uint64_t left) {
+        if (left < frames) {
+            const float x = std::min(1.f, static_cast<float>((frames - left) / ramp));
+            remaining = std::min(remaining, 1 - reduction * x * x * (3 - 2 * x));
+        }
+        return remaining;
+    }
+};
+
 // 只有默认的乐队示范主奏会带包络。按演奏轨准时起落，制音在交界两侧平滑展开。
 struct Envelope {
     const Response *source = nullptr;
@@ -52,6 +76,7 @@ struct Envelope {
     float endChange = 0;
     double progress = 0, increment = 0, ratio = 1;
     Motion motion;
+    Breath breath;
     void connect(const Response &response, ns_line line, unsigned rate, double phase, double advance,
                  uint64_t offset, uint64_t length);
     // 变速只改变剩余强弱曲线的斜率，当前振幅和起音进度保持不变。
@@ -86,6 +111,8 @@ struct Envelope {
             ratio = Motion::at(motion.rate, progress + increment * .5);
         }
         position = std::min<double>(Response::last, position + step * ratio);
+        if (breath.reduction)
+            gain *= breath.next(end > now + tail ? end - now - tail : 0);
         if (now + span > end) {
             const float ratio = static_cast<float>(end - now) / span;
             remaining = std::min(remaining, ease(ratio));

@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { demoBackingGain, linePoints, struckTones, sustainedTones, type Command } from './bridge'
+import {
+  demoBackingGain,
+  linePoints,
+  struckTones,
+  sustainedTones,
+  type Breath,
+  type Command,
+} from './bridge'
 import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
@@ -53,6 +60,8 @@ type Addon = {
       after: number,
       support: number,
       warmth: number,
+      seconds: number,
+      dropDb: number,
     ]
   ): number
   line(
@@ -63,6 +72,8 @@ type Addon = {
       before: number,
       after: number,
       endDb: number,
+      seconds: number,
+      dropDb: number,
       motion?: Float32Array,
     ]
   ): number
@@ -76,6 +87,13 @@ type Addon = {
 
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
 const idOk = (n: number) => Number.isSafeInteger(n) && range(n, 1, 2147483647)
+
+function validBreath(value?: Breath) {
+  return (
+    value === undefined ||
+    (!!value && range(value.seconds, 0.005, 0.32) && range(value.dropDb, 0, 9))
+  )
+}
 
 function validMotion(value: Float32Array) {
   if (
@@ -236,6 +254,7 @@ export function openAudio(
               !range(n.line.before, 0, 0.05) ||
               !range(n.line.after, 0.01, 0.11) ||
               !range(n.line.endDb, -4, 2) ||
+              !validBreath(n.line.breath) ||
               (n.line.motion !== undefined &&
                 (n.tone === 'organ' || !validMotion(n.line.motion))))) ||
           (n.contour !== undefined &&
@@ -247,6 +266,7 @@ export function openAudio(
               !range(n.contour.before, 0, 0.05) ||
               !range(n.contour.after, 0.01, 0.11) ||
               !range(n.contour.support, 0, 6) ||
+              !validBreath(n.contour.breath) ||
               (n.contour.warmth !== undefined && !range(n.contour.warmth, 0, 1)))) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
@@ -280,14 +300,17 @@ export function openAudio(
             n.velocity,
             n.leadRms,
           ]
+          const breath = n.line?.breath ?? n.contour?.breath
+          const seconds = breath?.seconds ?? 0,
+            drop = breath?.dropDb ?? 0
           if (n.line) {
             const { entry, attack, before, after, endDb, motion } = n.line
             return motion
-              ? !!addon.line(...args, entry, attack, before, after, endDb, motion)
-              : !!addon.line(...args, entry, attack, before, after, endDb)
+              ? !!addon.line(...args, entry, attack, before, after, endDb, seconds, drop, motion)
+              : !!addon.line(...args, entry, attack, before, after, endDb, seconds, drop)
           }
           const { softness, before, after, support, warmth = 0 } = n.contour!
-          return !!addon.lead(...args, softness, before, after, support, warmth)
+          return !!addon.lead(...args, softness, before, after, support, warmth, seconds, drop)
         }
         if (n.leadRms !== undefined)
           return !!addon.send(

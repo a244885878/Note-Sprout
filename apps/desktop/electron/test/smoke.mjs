@@ -308,24 +308,41 @@ async function check(page, app) {
       const motion = Float32Array.from({ length: 50 }, (_, i) =>
         i % 2 ? -i / 12 : Math.min(0, (i - 8) * 4),
       )
+      const key = {
+        midi: 60,
+        velocity: 68,
+        at: api.time(),
+        duration: 0.22,
+        offset: 0,
+        manual: false,
+        leadRms: 0.08,
+      }
+      const breath = { seconds: 0.086, dropDb: 6 }
       api.send({
         type: 'strike',
         note: {
+          ...key,
           id: 99999,
           tone: 'violin',
-          midi: 60,
-          velocity: 68,
-          at: api.time(),
-          duration: 0.22,
-          offset: 0,
-          manual: false,
-          leadRms: 0.08,
-          line: { entry: 0, attack: 0.005, before: 0, after: 0.04, endDb: 0, motion },
+          line: { entry: 0, attack: 0.005, before: 0, after: 0.04, endDb: 0, motion, breath },
+        },
+      })
+      api.send({
+        type: 'strike',
+        note: {
+          ...key,
+          id: 99998,
+          tone: 'normal',
+          contour: { softness: 0.4, before: 0.01, after: 0.04, support: 0, warmth: 0.65, breath },
         },
       })
     })
     await sleep(120)
-    assert.equal((await stats()).started, beforeLine.started + 1, '原生引擎没有接到弓弦表情曲线')
+    assert.equal(
+      (await stats()).started,
+      beforeLine.started + 2,
+      '原生引擎没有接到弓弦和钢琴的收声指令',
+    )
     await silent()
     const baseline = await stats()
     await page.evaluate(() => {
