@@ -97,7 +97,9 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
         const double loss = 10 * std::log10((head + 1) / (power + 1));
         const double deficit = std::clamp(loss - .35 * (i - 1), 0., 18.);
         const double base = std::min(10., .62 * deficit);
-        const double top = std::min({12., deficit, base + std::min(6., 1.8 * (i - 1))});
+        // 循环采样会再次经过较强的片段。一次性木片采样没有回环，
+        // 衰减很快时允许用完额外的 6 dB，仍受实际衰减量限制。
+        const double top = std::min({loop ? 12. : 16., deficit, base + std::min(6., 1.8 * (i - 1))});
         level[i] = static_cast<float>(std::pow(10., base / 20));
         masked[i] = static_cast<float>(std::pow(10., top / 20));
         // 弦乐、管乐原采样起音较慢，进入稳定段后可能比开头高出数倍。保留些许运弓变化。

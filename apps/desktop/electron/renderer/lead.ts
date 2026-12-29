@@ -201,6 +201,25 @@ function breathAtEnd(
   return { seconds, dropDb }
 }
 
+// 连唱时，拨弦录音可能已经衰减，下一键就像重新起了一句。按元音尾段
+// 和交界处的实测低谷决定支撑量，实际补多少由每个采样的自然衰减决定。
+function joinedBody(note: DemoEvent, next: DemoEvent | undefined, speed: number) {
+  const c = note.expression
+  if (
+    !c?.brightness ||
+    c.step > 0.02 ||
+    !next?.expression?.brightness ||
+    next.expression.backingDb === undefined ||
+    noteGap(note, next) > 0.025
+  )
+    return 0
+  const duration = unit((note.seconds / speed - 0.13) / 0.1)
+  const link = unit(1 - ((c.pianoDipDb ?? 3) - 1) / 4)
+  const tail = c.levels.slice(-Math.ceil(0.05 / c.step))
+  const rms = Math.sqrt(tail.reduce((s, x) => s + x * x, 0) / tail.length)
+  return 6 * duration * link * unit((rms - 0.62) / 0.28)
+}
+
 function lighter(breath: Breath | undefined, scale: number) {
   return breath && { ...breath, dropDb: breath.dropDb * scale }
 }
@@ -246,7 +265,8 @@ export function leadTouch(
   const breath = breathAtEnd(n, next, speed)
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
-  const { support, gain, drop } = balance(prev, n, next, head, pcm)
+  const { support: masked, gain, drop } = balance(prev, n, next, head, pcm)
+  const support = Math.max(masked, breath ? 0 : joinedBody(n, next, speed))
   const target = phraseTarget(track, index, head, pcm)
   const incoming = handover(prev, n, speed)
   const outgoing = handover(n, next, speed)

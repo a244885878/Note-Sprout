@@ -64,7 +64,7 @@ int ns_send_with_tail(ns_engine *, ns_command command, double tail);
 // 只给乐队示范的主奏设置起音目标均方根，tail 为 0 时沿用原踏板。
 int ns_send_demo(ns_engine *, ns_command command, double tail, double rms);
 // 乐队示范默认触键。softness 为贴键程度，before/after 为制音在音符终点前后的秒数。
-// support 为后段伴奏增强时的额外补偿上限（dB），不作用于琴槌。
+// support 为连唱或伴奏增强时的额外琴身补偿上限（dB），不作用于琴槌。
 typedef struct {
     double softness, before, after, support;
 } ns_contour;

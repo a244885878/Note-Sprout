@@ -328,6 +328,19 @@ export function verifyDecay(openAudio) {
         assert.ok(power(shaped, 440, 620) < power(shaped, 40, 180), tone + ' 衰减逆转')
         assert.ok(power(shaped, 360, 560) > 1.5 * power(plain, 360, 560), tone + ' 尾声被伴奏掩蔽')
       }
+      if (tone === 'marimba') {
+        const finger = { ...contour, support: 6 }
+        const dry = render({ midi: 66, contour: { ...contour, support: 0 } })
+        const connected = render({ midi: 66, contour: finger })
+        assert.deepEqual(dry.slice(0, 96 * 96), connected.slice(0, 96 * 96))
+        const tail = power(connected, 590, 660)
+        const lift = 10 * Math.log10(tail / power(dry, 590, 660))
+        assert.ok(lift > 4 && lift <= 6.01, '木片快速衰减后要留住连唱，仍须受支撑上限约束')
+        assert.ok(tail < 0.55 * power(connected, 30, 120), '不能把木片衰减拉平')
+        const resume = render({ midi: 66, contour: finger, offset: 0.55, duration: 0.19 })
+        for (let i = 480; i < 96 * 215; i++)
+          assert.ok(Math.abs(resume[i] - connected[96 * 550 + i]) < 0.00001)
+      }
       assert.equal(power(shaped, 781, 1000), 0)
       assert.deepEqual(shaped, render({ contour }, 157))
       if (tone === 'box') {

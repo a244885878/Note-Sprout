@@ -583,3 +583,36 @@ it('已经渐弱的长字、元音很短的弱音和下一键弱起时减少额�
   expect(release(0.22, 14)).toBeLessThan(base)
   expect(release(0.8, 19)).toBeLessThan(base)
 })
+
+it('元音一直连到下一键时保留琴身，真实气口、弱尾、缺表情和停顿不补尾音', () => {
+  const { engine, notes } = setup()
+  const track = [note(0, 60, 0.54), note(0.54, 62)]
+  const [left, right] = track.map((n) => n.expression!)
+  left!.brightness = left!.levels.map(() => 34)
+  right!.brightness = right!.levels.map(() => 34)
+  const play = (from = 0) => {
+    engine.playDemo(track, 0, 0, from)
+    return notes.at(-1)!
+  }
+  const sustained = play()
+  expect(sustained.contour!.support).toBeGreaterThan(4)
+  expect(play(0.32).contour).toEqual(sustained.contour)
+  for (const tone of ['acoustic', 'guzheng', 'marimba', 'box', 'harp'] as const) {
+    engine.changeTone(tone)
+    expect(play().contour!.support).toBeGreaterThan(4)
+  }
+  engine.changeTone('piano')
+  left!.pianoDipDb = 9
+  const closed = play()
+  expect(closed.contour!.support).toBe(0)
+  expect(closed.leadRms).toBe(sustained.leadRms)
+  left!.pianoDipDb = 0
+  left!.levels.fill(0.18, -6)
+  expect(play().contour!.support).toBe(0)
+  left!.levels.fill(1)
+  track[1]!.start = 0.58
+  expect(play().contour!.support).toBe(0)
+  track[1]!.start = 0.54
+  track[1]!.expression = undefined
+  expect(play().contour!.support).toBe(0)
+})
