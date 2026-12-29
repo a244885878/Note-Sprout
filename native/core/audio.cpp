@@ -20,6 +20,7 @@ struct Zone {
     double hz;
     piano::Sample sample;
     lead::Response response{};
+    lead::Attack touch{};
     bool isPiano = false;
     int pluck = 0;
     double strength = 0, rms = 0, peak = 0, attack = 0;
@@ -107,6 +108,7 @@ struct Message {
     ns_contour shape{};
     ns_line line{};
     lead::Motion motion{};
+    float warmth = 0;
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -129,6 +131,7 @@ struct Voice {
     pluck::Voice pluck;
     lead::Envelope envelope{};
     bool band = false;
+    float warmth = 0;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -137,8 +140,15 @@ float limit(float value) {
 float interpolate(int16_t a, int16_t b, double t) {
     return static_cast<float>((a + (b - a) * t) / 32768.);
 }
-void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr,
-         bool lead = false) {
+float strike(const Zone &z, const int16_t *p, int ch, int k, int next, double fraction, float warmth) {
+    const auto dry = interpolate(p[k], p[next], fraction);
+    if (!warmth || k + 1 >= lead::Attack::length || z.touch.soft.empty())
+        return dry;
+    const auto *soft = z.touch.soft.data() + ch * lead::Attack::length;
+    return dry + warmth * (interpolate(soft[k], soft[k + 1], fraction) - dry);
+}
+void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr, bool lead = false,
+         float warmth = 0) {
     const int k = static_cast<int>(phase);
     const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
     const bool head = lead && k + 1 < piano::Sample::headFrames && !z.sample.head.empty();
@@ -146,7 +156,7 @@ void mix(const Zone &z, double phase, float gain, float *out, float *stem = null
     const int stride = head ? piano::Sample::headFrames : z.frames;
     for (int ch = 0; ch < 2; ++ch) {
         const auto *p = data + (z.channels == 2 ? ch * stride : 0);
-        const auto sample = gain * interpolate(p[k], p[next], phase - k);
+        const auto sample = gain * strike(z, p, z.channels == 2 ? ch : 0, k, next, phase - k, warmth);
         out[ch] += sample;
         if (stem)
             stem[ch] += sample;
@@ -336,6 +346,7 @@ struct ns_engine {
                 (!z.isPiano || (!profile && !(bank && bank->keyUp)))) {
                 if (z.sample.headPeak > z.strength)
                     v->level = std::min(v->level, .58 / z.sample.headPeak);
+                v->warmth = message.warmth;
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
                 v->end += v->envelope.tail;
             }
@@ -437,6 +448,7 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
     auto &z = e->zones.back();
     z.measure();
     z.response.measure(z.samples.data(), z.frames, z.channels, z.loop);
+    z.touch.prepare(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
     return static_cast<int>(e->zones.size() - 1);
 }
 int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
@@ -448,6 +460,8 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
         return 0;
     z.isPiano = true;
     z.sample.prepareHead(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
+    if (!z.sample.head.empty())
+        z.touch.prepare(z.sample.head.data(), piano::Sample::headFrames, z.channels, 0, z.hz);
     return 1;
 }
 int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
@@ -532,7 +546,7 @@ uint64_t ns_local_starts(ns_engine *e) {
 }
 static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = false, float leadRms = 0,
                     ns_contour shape = {}, ns_line line = {}, const float *motion = nullptr,
-                    int length = 0) {
+                    int length = 0, float warmth = 0) {
     if (!e || c.op < NS_NOTE || c.op > NS_PROFILE || !(c.at >= 0 && c.at < 1e9) ||
         !(c.length >= 0 && c.length <= 86400) || !(c.offset >= 0 && c.offset <= 86400) ||
         !(c.velocity >= 0 && c.velocity <= 127) || (c.op == NS_GAIN && c.velocity > 1))
@@ -563,6 +577,7 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
         return 0;
     message.line = line;
     message.shape = shape;
+    message.warmth = warmth;
     return e->push(message);
 }
 int ns_send(ns_engine *e, ns_command c) {
@@ -584,11 +599,17 @@ int ns_send_demo(ns_engine *e, ns_command c, double tail, double rms) {
     return sendNote(e, c, tail ? tailDepth(tail) : -1.f, false, static_cast<float>(rms));
 }
 int ns_send_lead(ns_engine *e, ns_command c, double rms, ns_contour shape) {
+    return ns_send_touch(e, c, rms, shape, 0);
+}
+int ns_send_touch(ns_engine *e, ns_command c, double rms, ns_contour shape, double warmth) {
+    if (!(warmth >= 0 && warmth <= 1))
+        return 0;
     if (c.op != NS_NOTE || c.manual || !(rms > 0 && rms <= .18) ||
         !(shape.softness >= 0 && shape.softness <= 1 && shape.before >= 0 && shape.before <= .05 &&
           shape.after >= .01 && shape.after <= .11 && shape.support >= 0 && shape.support <= 6))
         return 0;
-    return sendNote(e, c, -1, false, static_cast<float>(rms), shape);
+    return sendNote(e, c, -1, false, static_cast<float>(rms), shape, {}, nullptr, 0,
+                    static_cast<float>(warmth));
 }
 int ns_send_line(ns_engine *e, ns_command c, double rms, ns_line line) {
     return ns_send_line_motion(e, c, rms, line, nullptr, 0);
@@ -755,7 +776,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     const auto k = static_cast<int>(v.phase);
                     const auto next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
                     const auto value =
-                        v.pluck.sound(interpolate(z.samples[k], z.samples[next], v.phase - k)) *
+                        v.pluck.sound(strike(z, z.samples.data(), 0, k, next, v.phase - k, v.warmth)) *
                         amplitude;
                     out[2 * i] += value;
                     out[2 * i + 1] += value;
@@ -764,7 +785,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[1] += value;
                     }
                 } else {
-                    mix(z, v.phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr);
+                    mix(z, v.phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr,
+                        v.warmth);
                 }
                 v.sustain.advance(v.phase, v.step, v.level, v.envelope.ratio);
                 if (v.pluck.transient && !--v.pluck.transient)

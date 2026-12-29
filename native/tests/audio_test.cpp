@@ -603,6 +603,48 @@ static void leadAttacks() {
     std::puts("PASS: sustained lead attack alignment, accent and peak headroom");
 }
 
+// 同一低音采样，最高泛音占优时也不能把声部滤掉。另测短采样和早循环的回退。
+static void touchLevel() {
+    for (int frames : {2400, 3360, 9600}) {
+        const int loop = frames == 9600 ? 1200 : 0;
+        std::vector<int16_t> wave(frames * 2);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < frames; ++i) {
+                const double angle = 6.283185307179586 * 220 * i / 24000;
+                wave[frames * ch + i] = std::lround(
+                    (1 - .5 * ch) * (1800 * std::sin(angle) + 13000 * std::sin(36 * angle)));
+            }
+        const auto render = [&](double warmth) {
+            auto *e = ns_create(NS_AUDIO_ABI, 48000);
+            CHECK(ns_zone(e, wave.data(), frames, 2, loop, 220) == 0);
+            const ns_command key{NS_NOTE, 1, 0, 57, 0, 0, .17, 0, 70};
+            const ns_contour shape{0, 0, .04, 0};
+            CHECK(!ns_send_touch(e, key, .08, shape, NAN));
+            CHECK(!ns_send_touch(e, key, .08, shape, -.1));
+            CHECK(!ns_send_touch(e, key, .08, shape, 1.01));
+            CHECK(ns_send_touch(e, key, .08, shape, warmth));
+            std::vector<float> out(2 * 4800);
+            ns_render(e, out.data(), 4800);
+            ns_destroy(e);
+            return out;
+        };
+        const auto dry = render(0), wet = render(1);
+        if (frames < 3360 || loop)
+            CHECK(dry == wet);
+        else
+            CHECK(dry != wet);
+        for (int ch = 0; ch < 2; ++ch) {
+            double before = 0, after = 0;
+            for (size_t i = ch; i < dry.size(); i += 2) {
+                before += dry[i] * dry[i];
+                after += wet[i] * wet[i];
+            }
+            CHECK(before > 0 && after > before * .87 && after < before * 1.05);
+        }
+    }
+    std::puts("PASS: high partial touch level, stereo, short samples and early loops");
+}
+
 int main() {
     captureTest();
     plucked();
@@ -610,6 +652,7 @@ int main() {
     articulationCheck();
     pianoHead();
     leadAttacks();
+    touchLevel();
     motionTest();
     demoBalance();
     boundaries();

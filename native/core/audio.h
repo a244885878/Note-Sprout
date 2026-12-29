@@ -69,6 +69,8 @@ typedef struct {
     double softness, before, after, support;
 } ns_contour;
 int ns_send_lead(ns_engine *, ns_command command, double rms, ns_contour shape);
+// warmth 是前 140 ms 内同相柔触采样的混合比例，范围 0 至 1。
+int ns_send_touch(ns_engine *, ns_command command, double rms, ns_contour shape, double warmth);
 // 连奏使用录音中已进入稳定发声的片段，entry 为录音秒数，attack 为输入淡入秒数。
 typedef struct {
     double entry, attack, before, after, end_db;

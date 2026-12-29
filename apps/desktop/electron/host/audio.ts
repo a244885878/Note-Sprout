@@ -46,7 +46,14 @@ type Addon = {
   status(): Status
   send(...args: number[]): number
   lead(
-    ...args: [...LeadArgs, softness: number, before: number, after: number, support: number]
+    ...args: [
+      ...LeadArgs,
+      softness: number,
+      before: number,
+      after: number,
+      support: number,
+      warmth: number,
+    ]
   ): number
   line(
     ...args: [
@@ -239,7 +246,8 @@ export function openAudio(
               !range(n.contour.softness, 0, 1) ||
               !range(n.contour.before, 0, 0.05) ||
               !range(n.contour.after, 0.01, 0.11) ||
-              !range(n.contour.support, 0, 6))) ||
+              !range(n.contour.support, 0, 6) ||
+              (n.contour.warmth !== undefined && !range(n.contour.warmth, 0, 1)))) ||
           (n.touch !== undefined && !range(n.touch, 0, 127)) ||
           (n.tail !== undefined &&
             (n.manual ||
@@ -278,8 +286,8 @@ export function openAudio(
               ? !!addon.line(...args, entry, attack, before, after, endDb, motion)
               : !!addon.line(...args, entry, attack, before, after, endDb)
           }
-          const { softness, before, after, support } = n.contour!
-          return !!addon.lead(...args, softness, before, after, support)
+          const { softness, before, after, support, warmth = 0 } = n.contour!
+          return !!addon.lead(...args, softness, before, after, support, warmth)
         }
         if (n.leadRms !== undefined)
           return !!addon.send(

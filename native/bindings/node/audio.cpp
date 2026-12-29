@@ -141,7 +141,8 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
         if (method == Pull)
             return capture_block(env, engine);
         if (method == Lead || method == Line) {
-            if (method == Line ? (a.size != 13 && a.size != 14) : a.size != 12)
+            const size_t required = method == Line ? 13 : 12;
+            if (a.size < required || a.size > required + 1)
                 return number(env, 0);
             const ns_command c{NS_NOTE,
                                static_cast<uint32_t>(a.integer(0)),
@@ -168,8 +169,9 @@ template <Method method> napi_value call(napi_env env, napi_callback_info info) 
                                                        static_cast<const float *>(data),
                                                        static_cast<int>(length)));
             }
-            return number(
-                env, ns_send_lead(engine, c, a.num(7), {a.num(8), a.num(9), a.num(10), a.num(11)}));
+            return number(env,
+                          ns_send_touch(engine, c, a.num(7), {a.num(8), a.num(9), a.num(10), a.num(11)},
+                                        a.size == 13 ? a.num(12) : 0));
         }
         if (method == Send || method == Band) {
             if (a.size < 9 || a.size > 11)

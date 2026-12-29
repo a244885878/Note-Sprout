@@ -2,6 +2,73 @@
 #include <cmath>
 
 namespace lead {
+void Attack::prepare(const int16_t *data, int frames, int channels, int loop, double hz) {
+    soft.clear();
+    if (frames < length || (loop && loop < length) || hz > 2400)
+        return;
+    constexpr int maxWidth = 24, head = 2400;
+    double rawPower = 0, slope = 0;
+    for (int ch = 0; ch < channels; ++ch) {
+        const auto *p = data + frames * ch;
+        for (int k = 0; k < head; ++k) {
+            const double x = p[k], delta = k ? x - p[k - 1] : 0;
+            rawPower += x * x;
+            slope += delta * delta;
+        }
+    }
+    if (rawPower < 1)
+        return;
+    // 同一音高，电吉他的能量可能集中在比钢琴高得多的泛音。由归一化的一阶差分
+    // 缩短高频采样的平滑窗口，不能只按基频估计触弦时间。
+    const double period = std::clamp(24000 / (4.5 * hz), 3., double(maxWidth));
+    const double widthLimit = 1.5 * std::sqrt(rawPower / (slope + 1));
+    const int width = static_cast<int>(std::lround(std::clamp(widthLimit, 2., period)));
+    // 等宽的前向、后向平均等价于以当前采样点为中心的三角窗。
+    // 低音的接触时间较长。双声道使用相同的增益，避免改变声像。
+    std::array<int, length + maxWidth> box;
+    std::array<float, length * 2> filtered;
+    double cross = 0, softPower = 0, rawPeak = 0, softPeak = 0;
+    for (int ch = 0; ch < channels; ++ch) {
+        const auto *p = data + frames * ch;
+        int sum = width * p[0];
+        for (int k = 0; k < length + width - 1; ++k) {
+            sum += p[std::min(k, frames - 1)] - p[std::max(0, k - width)];
+            box[k] = sum;
+        }
+        sum = 0;
+        for (int j = 0; j < width - 1; ++j)
+            sum += box[j];
+        for (int k = 0; k < length; ++k) {
+            sum += box[k + width - 1];
+            const double dry = p[k], wet = static_cast<double>(sum) / (width * width);
+            sum -= box[k];
+            filtered[ch * length + k] = static_cast<float>(wet);
+            if (k < head) {
+                cross += wet * dry;
+                softPower += wet * wet;
+            }
+            rawPeak = std::max(rawPeak, std::abs(dry));
+            softPeak = std::max(softPeak, std::abs(wet));
+        }
+    }
+    if (softPower < 1)
+        return;
+    const auto gain =
+        std::min({1.7, std::sqrt(rawPower / softPower), std::min(32767., rawPeak) / softPeak});
+    // 对峰值限制下无法补足能量的采样，保留至少 94% 的原声投影。
+    // 在声道间共用同一个上限，避免音色变化时声像漂移。
+    const double blend = .06 / std::max(.06, 1 - gain * cross / rawPower);
+    soft.resize(length * channels);
+    for (int ch = 0; ch < channels; ++ch)
+        for (int k = 0; k < length; ++k) {
+            // 在最初的触弦之后平滑接回原声，避免长音被一直盖住高频。
+            const auto weight = Envelope::ease(std::clamp((length - 2 - k) / 1200.f, 0.f, 1.f));
+            const double dry = data[ch * frames + k], wet = filtered[ch * length + k] * gain;
+            soft[ch * length + k] =
+                static_cast<int16_t>(std::lround(dry + weight * blend * (wet - dry)));
+        }
+}
+
 void Response::measure(const int16_t *samples, int frames, int channels, int loop) {
     level.fill(1);
     masked.fill(1);

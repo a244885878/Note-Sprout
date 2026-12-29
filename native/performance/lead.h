@@ -3,8 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace lead {
+// 琴槌、拨弦的柔和起音，和原声保持相位一致。只在注册采样时计算。
+struct Attack {
+    static constexpr int length = 24 * 140;
+    std::vector<int16_t> soft;
+    void prepare(const int16_t *data, int frames, int channels, int loop, double hz);
+};
+
 // 每 100 ms 一个点，时间由录音本身决定。超过 1.6 秒不再增加补偿。
 struct Response {
     static constexpr int last = 16;

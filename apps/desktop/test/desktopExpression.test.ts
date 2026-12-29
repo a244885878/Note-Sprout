@@ -471,3 +471,35 @@ it('滑音速率限制只缩小突出点，不把滑音拖进已经唱准的中�
   expect(motion[16]).toBe(0)
   expect(motion[18]).toBe(0)
 })
+
+it('同键同采样档按重音和字头明暗选触弦音色，重播、续播和换乐器可复现', () => {
+  const { engine, notes } = setup()
+  const track = [note(0), note(0.2), note(0.4)]
+  const [a, b, c] = track.map((n) => n.expression!)
+  for (const curve of [a!, b!, c!]) curve.brightness = Array(20).fill(32)
+  b!.pianoAccentDb = -1.4
+  c!.pianoAccentDb = 1.4
+  const play = (index: number, from = 0) => {
+    engine.playDemo(track, index, 0, from)
+    return notes.at(-1)!
+  }
+  const weak = play(1)
+  const strong = play(2)
+  expect(weak.tone).toBe(strong.tone)
+  expect(weak.touch).toBe(strong.touch)
+  expect(weak.contour!.warmth!).toBeGreaterThan(strong.contour!.warmth! + 0.16)
+  expect(play(1).contour).toEqual(weak.contour)
+  expect(play(1, 0.055).contour).toEqual(weak.contour)
+  b!.brightness!.fill(72)
+  expect(play(1).contour!.warmth!).toBeLessThan(weak.contour!.warmth!)
+  for (const tone of ['acoustic', 'harp', 'box', 'marimba', 'guzheng', 'epiano'] as const) {
+    engine.changeTone(tone)
+    const soft = play(1)
+    expect(soft.contour!.warmth!).toBeGreaterThan(play(2).contour!.warmth!)
+    expect(soft.contour!.warmth!).toBeLessThanOrEqual(1)
+  }
+  b!.brightness = undefined
+  expect(play(1).contour!.warmth).toBeUndefined()
+  engine.beginTake()
+  expect(play(2).contour).toBeUndefined()
+})

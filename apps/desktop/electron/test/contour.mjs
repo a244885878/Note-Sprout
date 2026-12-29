@@ -44,6 +44,22 @@ export function verifyContour(openAudio) {
     assert.equal(power(shaped, 783, 900), 0, '不能拖进下一次击弦')
     assert.ok(power(plain, 790, 840) > 0)
     assert.deepEqual(shaped, render({ contour }, 137))
+    const felt = { ...contour, warmth: 0.82 }
+    const warm = render({ contour: felt })
+    // 比较斜率与总能量之比，单纯调小音量不会通过。
+    const tilt = (out) => {
+      let slope = 0
+      for (let i = 96 * 12; i < 96 * 90; i++) slope += (out[i] - out[i - 2]) ** 2
+      return slope / power(out, 12, 90)
+    }
+    assert.ok(tilt(warm) < 0.81 * tilt(shaped), '同一采样档的软触键仍然像硬敲')
+    const level = power(warm, 12, 90) / power(shaped, 12, 90)
+    assert.ok(level > 0.78 && level < 1.25, '音色变化导致起音响度突变')
+    assert.deepEqual(warm.slice(96 * 190), shaped.slice(96 * 190))
+    assert.deepEqual(warm, render({ contour: felt }, 97))
+    const resume = render({ contour: felt, offset: 0.04, duration: 0.71 })
+    for (let i = 480; i < 96 * 125; i++)
+      assert.ok(Math.abs(resume[i] - warm[i + 96 * 40]) < 0.00001)
     const jump = render({ contour, offset: 0.3, duration: 0.45 }, 213)
     for (let i = 480; i < jump.length - 0.6 * rate; i++)
       assert.ok(Math.abs(jump[i] - shaped[i + 0.6 * rate]) < 0.000005)
@@ -54,6 +70,8 @@ export function verifyContour(openAudio) {
       { tail: 0.25 },
       { contour: null },
       { contour: { ...contour, softness: NaN } },
+      { contour: { ...contour, warmth: NaN } },
+      { contour: { ...contour, warmth: 1.1 } },
       { contour: { ...contour, before: 0.12 } },
       { contour: { ...contour, support: 20 } },
     ]) {

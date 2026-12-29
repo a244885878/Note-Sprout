@@ -127,6 +127,21 @@ type LeadPlan = {
   changeGap?: number
 }
 
+// 在同一个采样档内，重音的槌头要清楚，轻带时减少高次泛音。
+// 取前 90 ms 已发声部分的亮度，减小擦音和单帧噪声的影响。
+function touchColor(note: DemoEvent, link: number, touch: number) {
+  const curve = note.expression
+  if (!curve?.brightness) return
+  const frames = curve.brightness
+    .slice(0, Math.ceil(0.09 / curve.step))
+    .filter((_, i) => curve.levels[i]! >= 0.55)
+    .sort((a, b) => a - b)
+  const color = frames.length >= 3 ? frames[frames.length >> 1]! : 35
+  const accent = 0.014 * (note.velocity - 67) + 0.12 * (curve.pianoAccentDb ?? 0)
+  const tilt = Math.max(-0.105, Math.min(0.105, (color - 35) * 0.003))
+  return Math.min(0.88, unit(0.26 + 0.09 * link + 0.13 * touch - accent - tilt))
+}
+
 // 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
 export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const base = plan.contour
@@ -139,6 +154,10 @@ export function struckContour(tone: string, plan: LeadPlan): LeadContour {
   const amount = ringing ? 0.14 : tone === 'marimba' ? 0.48 : 0.8
   return {
     ...base,
+    warmth:
+      base.warmth === undefined
+        ? undefined
+        : base.warmth * (ringing ? 0.52 : tone === 'marimba' ? 0.72 : 0.86),
     softness: base.softness * amount,
     before: gap === undefined ? base.before * (ringing ? 0.5 : 0.85) : 0,
     after: Math.min(limit, base.after + (ringing ? 0.032 : 0.009)),
@@ -159,6 +178,7 @@ export function leadTouch(
   const next = track[index + 1]
   const link = contact(prev, n)
   const touch = Math.max(n.legatoTouch ?? 0, n.repeatTouch ?? 0, n.restrike?.touch ?? 0)
+  const warmth = touchColor(n, link, touch)
   const light = prev ? unit(0.5 + (prev.velocity - n.velocity) / 28) : 0
   const softness = link * unit(0.28 + 0.4 * light + 0.38 * touch + 0.22 * (n.run?.density ?? 0))
   const { support, gain, drop } = balance(prev, n, next, head, pcm)
@@ -177,6 +197,7 @@ export function leadTouch(
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
     piano: {
+      warmth,
       softness: softness * (1 - 0.75 * ease),
       before: before * (pianoAfter / after) ** 2,
       after: pianoAfter,
@@ -186,7 +207,7 @@ export function leadTouch(
     target,
     speed,
     line: (tone: Tone) => vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
-    contour: { softness, before, after, support },
+    contour: { warmth, softness, before, after, support },
   })
   // 句尾沿用原来的自然制音；短休止和换指保留各自的抬指空间。
   if (!next || next.expression?.backingDb === undefined || noteGap(n, next) >= 0.11)
