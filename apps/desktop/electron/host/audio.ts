@@ -96,7 +96,7 @@ function validBreath(value?: Breath) {
   )
 }
 
-function validMotion(value: Float32Array) {
+function validMotion(value: Float32Array, fixedPitch: boolean) {
   if (
     !(value instanceof Float32Array) ||
     !(value.buffer instanceof ArrayBuffer) ||
@@ -104,8 +104,9 @@ function validMotion(value: Float32Array) {
     value.byteLength !== value.buffer.byteLength
   )
     return false
+  const limit = fixedPitch ? 0 : 65
   for (let i = 0; i < value.length; i += 2)
-    if (!range(value[i]!, -65, 65) || !range(value[i + 1]!, -8, 2)) return false
+    if (!range(value[i]!, -limit, limit) || !range(value[i + 1]!, -8, 2)) return false
   return true
 }
 
@@ -259,8 +260,7 @@ export function openAudio(
               !range(n.line.after, 0.01, 0.11) ||
               !range(n.line.endDb, -4, 2) ||
               !validBreath(n.line.breath) ||
-              (n.line.motion !== undefined &&
-                (n.tone === 'organ' || !validMotion(n.line.motion))))) ||
+              (n.line.motion !== undefined && !validMotion(n.line.motion, n.tone === 'organ')))) ||
           (n.contour !== undefined &&
             (!n.contour ||
               !n.leadRms ||

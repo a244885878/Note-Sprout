@@ -305,7 +305,7 @@ export function leadTouch(
     line: (tone: Tone) =>
       finishRelease(
         tone,
-        vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next)),
+        vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next), masked),
         ending,
       ),
     contour: { breath, warmth, softness, before, after, support },

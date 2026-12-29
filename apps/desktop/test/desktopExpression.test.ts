@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createNative } from '../electron/renderer/audio'
 import { activateShape, encoded } from '../electron/renderer/performance'
 import type { Command, Studio, Strike } from '../electron/host/bridge'
+import type { Tone } from '../src/piano/timbres'
 import type { DemoEvent } from '../src/library/phrasing'
 
 const player = { paused: true, pause() {} } as HTMLAudioElement
@@ -400,9 +401,50 @@ it('弓弦和管乐仅跟随可信的滑入、支撑和收气，保留原调和�
   const wind = play('flute').line!.motion!
   expect(wind[0]!).toBeGreaterThan(string[0]!)
   expect(wind[0]!).toBeLessThan(0)
-  expect(play('organ').line!.motion).toBeUndefined()
+  const swell = play('organ').line!.motion!
+  expect(swell).toHaveLength(50)
+  expect(swell.every((v, i) => i % 2 || v === 0)).toBe(true)
+  expect(swell[29]!).toBeGreaterThan(swell[5]! + 0.8)
+  expect(play('organ', 0.36).line!.motion).toEqual(swell)
   expect(play('piano').line).toBeUndefined()
   expect(track[0]).toEqual(src)
+})
+
+it('长音中段可以收弱再展开，持续进入的乐队和一帧低谷都不会造成突然断气', () => {
+  const play = (tone: Tone, from: number, to: number, backed = false) => {
+    const pcm = new DataView(new ArrayBuffer(22050 * 4))
+    if (backed) for (let i = 5700; i < 22050; i++) pcm.setInt16(i * 4, 18000, true)
+    const { engine, notes } = setup(pcm)
+    const n = note(0, 60, 0.96)
+    n.expression!.levels.fill(0.48, from, to)
+    n.expression!.brightness = Array(96).fill(32)
+    engine.changeTone(tone)
+    engine.playDemo([n], 0, 0)
+    return notes[0]!.line!.motion!
+  }
+  for (const tone of [
+    'violin',
+    'cello',
+    'erhu',
+    'flute',
+    'dizi',
+    'clarinet',
+    'saxophone',
+    'trumpet',
+    'horn',
+    'trombone',
+    'organ',
+  ] as const) {
+    const curve = play(tone, 32, 64)
+    expect(curve[5]).toBe(0)
+    expect(curve[25]).toBeLessThan(-4.5)
+    expect(curve[43]).toBeCloseTo(0)
+    expect(curve.every((v, i) => (i % 2 ? v >= -8 && v <= 2 : v === 0))).toBe(true)
+    const transient = play(tone, 47, 48)
+    expect(Math.abs(transient[25]!)).toBeLessThan(0.85)
+    const supported = play(tone, 32, 64, true)
+    expect(supported[25]!).toBeGreaterThan(curve[25]! + 0.9)
+  }
 })
 
 it('不追踪孤立毛刺、弱气声、恒定偏音或粗时间刻度', () => {

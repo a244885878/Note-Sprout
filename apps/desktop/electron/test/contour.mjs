@@ -252,6 +252,16 @@ export function verifyHandover(openAudio) {
         ? -5 * Math.min(1, Math.floor(i / 2) / 12)
         : -50 * Math.max(0, 1 - Math.floor(i / 2) / 8),
     )
+    // 管风琴表情踏板只管强弱。同一条录音的相位、频率和过零点都不能移动。
+    const swell = motion.map((value, i) => (i % 2 ? value : 0))
+    const fixedOrgan = render('organ', { line })
+    const breathing = render('organ', { line: { ...line, motion: swell } })
+    const change = 10 * Math.log10(power(breathing, 220, 340) / power(fixedOrgan, 220, 340))
+    assert.ok(Math.abs(change + 5) < 0.01, '管风琴没有按踏板控制稳定段')
+    for (let i = 0; i < 96 * 400; i++)
+      assert.ok(breathing[i] * fixedOrgan[i] >= 0, '管风琴踏板不应改变音高')
+    const pitched = swell.slice()
+    pitched[48] = 0.01
     const bowed = { ...line, motion }
     for (const tone of ['violin', 'cello', 'flute', 'erhu']) {
       const fixed = render(tone, { line })
@@ -311,6 +321,7 @@ export function verifyHandover(openAudio) {
       { line: { ...line, motion: new Float32Array(50).fill(-12, 1, 2) } },
       { line: { ...line, motion: new Float32Array(51).subarray(1) } },
       { tone: 'organ', line: bowed },
+      { tone: 'organ', line: { ...line, motion: pitched } },
     ]) {
       const note = {
         tone: 'violin',

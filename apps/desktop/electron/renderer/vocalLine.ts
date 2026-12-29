@@ -13,7 +13,7 @@ function median(values: number[]) {
 
 // 原人声相对每个音的强弱和音分。辅音可以收气，不据其推断音高。
 // 每个点比较周围多个有效帧，单帧毛刺和气口插值不会变成颤音。
-function sample(note: DemoEvent, seconds: number) {
+function sample(note: DemoEvent, seconds: number, fixedPitch: boolean) {
   const { levels, cents, step } = note.expression!
   const center = Math.max(0, Math.min(levels.length - 1, seconds / step - 0.5))
   const pitch: number[] = []
@@ -31,13 +31,35 @@ function sample(note: DemoEvent, seconds: number) {
     const level = levels[i]!
     sum += w * level * level
     weight += w
-    if (level >= 0.5 && distance <= Math.max(0.021, width * 0.65)) pitch.push(cents[i]!)
+    if (!fixedPitch && level >= 0.5 && distance <= Math.max(0.021, width * 0.65))
+      pitch.push(cents[i]!)
   }
   const reliable = pitch.length >= 3 || (pitch.length === 2 && Math.abs(pitch[0]! - pitch[1]!) < 45)
   return { power: sum / weight, cents: reliable ? median(pitch) : undefined }
 }
 
-// 只给能连续改变音高的弓弦和吹管做运弓、气息与滑入。每个音的稳定段
+// 在谱面时间上对称平滑力度，避免把短促的擦音或单帧低谷放大成一次收放。
+// 弓弦过渡略长，管风琴按表情踏板的慢变化处理。首尾用本音延拓，不跨越换气。
+function smoothPressure(motion: Float32Array, dt: number, radius: number, sustain: number) {
+  const side = Math.min(8, Math.ceil(radius / dt) - 1)
+  if (side <= 0 || !sustain) return
+  const raw = motion.slice()
+  for (let i = 1; i < linePoints; i++) {
+    const blend = sustain * unit((i * dt - 0.11) / 0.04)
+    if (!blend) continue
+    const at = i * 2 + 1
+    let sum = raw[at]!,
+      weight = 1
+    for (let j = 1; j <= side; j++) {
+      const w = 1 - (j * dt) / radius
+      sum += w * (raw[2 * Math.max(0, i - j) + 1]! + raw[2 * Math.min(linePoints - 1, i + j) + 1]!)
+      weight += 2 * w
+    }
+    motion[at] = raw[at]! + blend * (sum / weight - raw[at]!)
+  }
+}
+
+// 弓弦和吹管跟随运弓、气息与滑入，管风琴只控制表情踏板。每个音的稳定段
 // 仍以琴键为中心，不把录音中持续偏高或偏低的部分移植到整个采样。
 export function vocalLine(
   tone: Tone,
@@ -45,31 +67,35 @@ export function vocalLine(
   line: LeadLine,
   link: number,
   join: number,
+  support: number,
 ): LeadLine {
   const c = note.expression
   if (
-    tone === 'organ' ||
+    (tone === 'organ' && note.seconds < 0.25) ||
     !c?.brightness ||
     c.step > 0.02 ||
     note.seconds < 0.12 ||
     c.levels.length < 6
   )
     return line
+  const organ = tone === 'organ'
   const offset = expressionOffset(note)
   const dt = note.seconds / (linePoints - 1)
-  const points = Array.from({ length: linePoints }, (_, i) => sample(note, offset + i * dt))
+  const points = Array.from({ length: linePoints }, (_, i) => sample(note, offset + i * dt, organ))
   const centers = points.slice(6, 19).flatMap((p) => (p.cents === undefined ? [] : [p.cents]))
   const center = centers.length >= 5 ? median(centers) : Infinity
   const count = Math.max(2, Math.min(14, Math.round(0.13 / dt)))
   const head = points.slice(0, count).reduce((s, p) => s + p.power, 0) / count
   const bow = tone === 'violin' || tone === 'cello' || tone === 'erhu'
+  // 只让确实延续的音展开。起音后乐队才进入时，留住元音支撑。
+  const sustain = unit((note.seconds - 0.21) / 0.085) * (1 - unit((support - 2) / 4))
   const motion = new Float32Array(linePoints * 2)
   for (const [i, p] of points.entries()) {
     const start = i * dt,
       end = note.seconds - start
     const edge = unit(1 - Math.min(start, end) / 0.12)
     let pitch = 0
-    if (p.cents !== undefined && Math.abs(center) < 70) {
+    if (!organ && p.cents !== undefined && Math.abs(center) < 70) {
       const x = p.cents
       const shift = Math.sign(x) * Math.max(0, Math.min(Math.abs(x), Math.sign(x) * (x - center)))
       // 平稳处最多轻微起伏，真实的入音和收音允许更大弧度。
@@ -78,7 +104,11 @@ export function vocalLine(
       pitch =
         voiced * (bow ? 1 : 0.68) * Math.max(-limit, Math.min(limit, shift * (0.51 + 0.28 * edge)))
     }
-    const change = 6 * Math.log10((p.power + 0.025) / (head + 0.025))
+    const change = 10 * Math.log10((p.power + 0.025) / (head + 0.025))
+    const light = Math.max(-6, Math.min(1.6, 0.6 * change))
+    const pressure = organ
+      ? Math.max(-6.5, Math.min(1.6, 0.84 * change))
+      : Math.max(-7.5, Math.min(1.8, 0.93 * change))
     // 短音已由字头力度给出轻重，不能二次收气。连唱两侧保留元音支撑，
     // 只有明确的气口和尾音才允许明显减弱。
     const opening = unit(1.65 - start / 0.098)
@@ -90,8 +120,12 @@ export function vocalLine(
     const position = unit((i / (linePoints - 1) - 0.23) / 0.7)
     const original = line.endDb * position * position * (3 - 2 * position)
     motion[i * 2] = pitch
-    motion[i * 2 + 1] = original + depth * (Math.max(-6, Math.min(1.6, change)) - original)
+    const blend = sustain * unit((start - 0.115) / 0.035) * (line.breath ? unit(end / 0.115) : 1)
+    const goal = light + blend * (pressure - light)
+    motion[i * 2 + 1] = original + depth * (goal - original)
   }
+  smoothPressure(motion, dt, organ ? 0.092 : bow ? 0.068 : 0.059, sustain)
+  if (organ) return { ...line, endDb: 0, motion }
   // 正反两遍限制相邻点的滑动幅度，只能向琴键中心收拢。已经唱稳
   // 或因气声而没有可靠音高的点必须保持零，不能把滑音延长过去。
   const slope = dt * 1600
