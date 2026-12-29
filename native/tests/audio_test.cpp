@@ -704,6 +704,7 @@ int main() {
     touchLevel();
     motionTest();
     recordedMotionTest();
+    splitPartialTest();
     dampingTest();
     breathTest();
     demoBalance();

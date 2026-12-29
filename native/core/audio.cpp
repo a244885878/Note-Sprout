@@ -20,6 +20,7 @@ struct Zone {
     double hz;
     piano::Sample sample;
     piano::Sample voiced{};
+    std::vector<int16_t> aligned{};
     lead::LoopTuning tuning{};
     lead::Response response{};
     lead::Attack touch{};
@@ -152,11 +153,11 @@ float strike(const Zone &z, const int16_t *p, int ch, int k, int next, double fr
     return dry + warmth * (interpolate(soft[k], soft[k + 1], fraction) - dry);
 }
 void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr, bool lead = false,
-         float warmth = 0) {
+         float warmth = 0, const int16_t *line = nullptr) {
     const int k = static_cast<int>(phase);
     const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
     const bool head = lead && k + 1 < piano::Sample::headFrames && !z.sample.head.empty();
-    const auto *data = head ? z.sample.head.data() : z.samples.data();
+    const auto *data = head ? z.sample.head.data() : (line ? line : z.samples.data());
     const int stride = head ? piano::Sample::headFrames : z.frames;
     for (int ch = 0; ch < 2; ++ch) {
         const auto *p = data + (z.channels == 2 ? ch * stride : 0);
@@ -502,9 +503,10 @@ int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0))
         return 0;
     z.voiced.curve.clear();
+    z.aligned.clear();
     z.tuning.points.clear();
     // 有独立循环校音点时才测量。保留未启用起音校准的分区原有的音头。
-    if (z.loop && z.channels == 1 && z.hz >= 95 && count >= 2 &&
+    if (z.loop && z.channels == 1 && z.hz >= lead::minLineHz && count >= 2 &&
         std::abs(z.sample.curve.back().frame - z.loop) <= 2)
         z.tuning.prepare(z.samples.data() + z.loop, z.frames - z.loop,
                          z.hz / z.sample.curve.back().ratio);
@@ -518,8 +520,12 @@ int ns_line_tuning(ns_engine *e, int zone, const double *pairs, int count) {
     if (!ns_tuning(e, zone, pairs, count))
         return 0;
     auto &z = e->zones[zone];
-    if (z.channels == 1)
-        lead::stabilize(z.voiced, z.samples.data(), z.frames, z.loop, z.hz, pairs, count);
+    if (z.channels == 1) {
+        lead::stabilize(z.voiced, z.aligned, z.samples.data(), z.frames, z.loop, z.hz, pairs, count);
+        if (!z.aligned.empty())
+            z.tuning.prepare(z.aligned.data() + z.loop, z.frames - z.loop,
+                             z.hz / z.voiced.curve.back().ratio);
+    }
     return 1;
 }
 int ns_pluck(ns_engine *e, int zone, int kind) {
@@ -795,8 +801,9 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 continue;
             const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
             const bool ring = v.envelope.source && !v.envelope.attack && !z.ring.empty();
-            const bool tune =
-                v.envelope.attack && v.envelope.motion.active() && !z.tuning.points.empty();
+            const bool expressive = v.envelope.attack && v.envelope.motion.active();
+            const bool tune = expressive && !z.tuning.points.empty();
+            const auto *line = expressive && !z.aligned.empty() ? z.aligned.data() : nullptr;
             const auto size = ring ? static_cast<int>(z.ring.size()) : z.frames;
             if (v.start >= e->cursor) {
                 ++e->started;
@@ -863,7 +870,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     }
                 } else {
                     mix(z, phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr,
-                        v.warmth);
+                        v.warmth, line);
                 }
                 v.sustain.advance(v.phase, v.step, v.level, v.envelope.ratio);
                 if (v.pluck.transient && !--v.pluck.transient)

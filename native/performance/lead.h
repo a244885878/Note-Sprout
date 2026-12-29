@@ -10,6 +10,8 @@ namespace piano {
 struct Sample;
 }
 namespace lead {
+// 60 毫秒分析窗至少容纳约四个基音周期。更低的采样沿用原校音。
+constexpr double minLineHz = 65;
 // 循环内只改变读样位置，不改变走时或循环长度，跳转无需重算已走过的圈数。
 struct LoopTuning {
     struct Knot {
@@ -29,8 +31,8 @@ struct LoopTuning {
     }
 };
 
-void stabilize(piano::Sample &result, const int16_t *pcm, int frames, int loop, double hz,
-               const double *pairs, int count);
+void stabilize(piano::Sample &result, std::vector<int16_t> &aligned, const int16_t *pcm, int frames,
+               int loop, double hz, const double *pairs, int count);
 
 // 琴槌、拨弦的柔和起音，和原声保持相位一致。只在注册采样时计算。
 struct Attack {

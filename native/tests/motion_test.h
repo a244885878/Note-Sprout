@@ -300,3 +300,64 @@ static void recordedMotionTest() {
     }
     std::puts("PASS: sample vibrato, unmodified plain notes, seek and loop at 4 rates");
 }
+
+// 220 Hz 的固定测试音，第二谐波每 200 毫秒多一圈或少一圈。
+// 用实际输出做整周期相关，分别确认基音、第二谐波和第三谐波仍然存在。
+static void splitPartialTest() {
+    constexpr double tau = 6.283185307179586;
+    for (int direction : {-1, 1}) {
+        const double hz = 220 + direction * 1.6;
+        const auto render = [&](int rate, bool voiced, bool motion, bool third, double offset = 0.) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            std::vector<int16_t> pcm(24000);
+            for (int i = 0; i < 24000; ++i) {
+                const auto t = tau * i / 24000;
+                pcm[i] = std::lround(2400 * std::sin(t * 220) +
+                                     7500 * std::sin(t * (440 + 5 * direction)) +
+                                     (third ? 2600 * std::sin(t * 660) : 0));
+            }
+            CHECK(ns_zone(e, pcm.data(), 24000, 1, 19200, hz) == 0);
+            const double tune[] = {0, 0, .8, 0};
+            CHECK(voiced ? ns_line_tuning(e, 0, tune, 2) : ns_tuning(e, 0, tune, 2));
+            const ns_line line{0, .005, 0, .04, 0};
+            const ns_command note{NS_NOTE, 1, 0, 57, 0, 0, 1.65 - offset, offset, 65};
+            std::array<float, 2 * NS_LINE_POINTS> flat{};
+            if (motion)
+                CHECK(ns_send_line_motion(e, note, .08, line, flat.data(), flat.size()));
+            else
+                CHECK(ns_send_line(e, note, .08, line));
+            std::vector<float> out(4 * rate);
+            ns_render(e, out.data(), 2 * rate);
+            CHECK(!ns_read(e).voices && !ns_read(e).dropped);
+            ns_destroy(e);
+            return out;
+        };
+        for (int rate : {32000, 44100, 48000, 96000}) {
+            const auto energy = [&](const std::vector<float> &out, int frequency) {
+                double x = 0, y = 0;
+                for (int i = rate; i < rate + rate * 2 / 5; ++i) {
+                    const auto phase = tau * i * frequency / rate;
+                    x += out[2 * i] * std::cos(phase);
+                    y += out[2 * i] * std::sin(phase);
+                }
+                return std::hypot(x, y) / rate;
+            };
+            const auto raw = render(rate, false, false, true);
+            CHECK(raw == render(rate, true, false, true));
+            const auto line = render(rate, true, true, true);
+            const auto peak = energy(line, 440);
+            CHECK(peak > .01 && energy(line, 220) > .22 * peak && energy(line, 660) > .22 * peak);
+            CHECK(energy(line, 440 + 5 * direction) < .02 * peak);
+            // 缺少独立的第三谐波时不能重排第二谐波。
+            const auto uncertain = render(rate, true, true, false);
+            CHECK(energy(uncertain, 440) < .7 * peak);
+            for (double offset : {.31, 1.07}) {
+                const auto from = render(rate, true, true, true, offset);
+                const int skip = std::lround(offset * rate);
+                for (int i = rate / 100; i < 1.64 * rate - skip; ++i)
+                    CHECK(std::abs(from[2 * i] - line[2 * (i + skip)]) < 1.e-5);
+            }
+        }
+    }
+    std::puts("PASS: split partials, fallback, unmodified plain notes and seek at 4 rates");
+}

@@ -44,7 +44,11 @@ export function verifyIntonation(openAudio) {
     ['guzheng', 50],
     ['flute', 74],
   ])
-  const engine = openAudio('offline', undefined, new Set([...probes.keys(), 'harp', 'marimba']))
+  const engine = openAudio(
+    'offline',
+    undefined,
+    new Set([...probes.keys(), 'harp', 'marimba', 'organ']),
+  )
   const errors = {}
   let id = 0
   try {
@@ -67,6 +71,7 @@ export function verifyIntonation(openAudio) {
     verifyHammer(engine)
     verifySteadyLine(engine)
     verifyCelloBody(engine)
+    verifyRegisters(engine)
     assert.equal(engine.poll().dropped, 0)
     console.log('乐队示范持续音偏差（音分）', errors)
     for (const [tone, cents] of Object.entries(errors))
@@ -77,13 +82,13 @@ export function verifyIntonation(openAudio) {
 }
 
 // 测量相对目标频率的相位漂移。分开检查基频、二次泛音和两个声道。
-function phaseDrift(pcm, hz, ch, end = 112, start = 26) {
+function phaseDrift(pcm, hz, ch, end = 112, start = 26, radius = 960) {
   function angle(ms) {
     let re = 0,
       im = 0
-    for (let i = -960; i <= 960; i++) {
+    for (let i = -radius; i <= radius; i++) {
       const frame = ms * 48 + i
-      const sample = pcm[frame * 2 + ch] * (1 + Math.cos((Math.PI * i) / 960))
+      const sample = pcm[frame * 2 + ch] * (1 + Math.cos((Math.PI * i) / radius))
       const phase = (2 * Math.PI * hz * frame) / 48000
       re += sample * Math.cos(phase)
       im -= sample * Math.sin(phase)
@@ -93,6 +98,66 @@ function phaseDrift(pcm, hz, ch, end = 112, start = 26) {
   }
   const shift = angle(end) - angle(start)
   return Math.atan2(Math.sin(shift), Math.cos(shift))
+}
+
+// 实际录音跨三个相邻琴键。分别测基音和第二谐波，避免仅仅把强泛音
+// 拉回目标，却让基音跑得更远。低音用 80 毫秒窗，弓弦中音用 40 毫秒窗。
+function verifyRegisters(engine) {
+  let id = 900
+  for (const [tone, first] of [
+    ['violin', 58],
+    ['cello', 39],
+    ['organ', 38],
+  ]) {
+    const totals = [0, 0, 0, 0]
+    let count = 0
+    for (let midi = first; midi <= first + 2; midi++) {
+      for (const entry of [0, 0.11]) {
+        const note = {
+          id: ++id,
+          tone,
+          midi,
+          at: engine.poll().seconds,
+          velocity: 68,
+          manual: false,
+          duration: 1.85,
+          offset: 0,
+          leadRms: 0.09,
+          line: {
+            entry,
+            attack: entry ? 0.032 : 0.005,
+            before: 0,
+            after: 0.04,
+            endDb: 0,
+            motion: new Float32Array(50),
+          },
+        }
+        assert.ok(engine.command({ type: 'strike', note }))
+        const body = engine.render(48000)
+        const loop = engine.render(48000)
+        for (let start = 75; start < 725; start += 10) {
+          count++
+          for (const [i, pcm] of [body, loop].entries()) {
+            if (tone === 'organ' && i === 0) continue
+            for (const order of [1, 2]) {
+              const hz = 440 * 2 ** ((midi - 69) / 12) * order
+              const shift = phaseDrift(pcm, hz, 0, start + 40, start, midi < 45 ? 1920 : 960)
+              totals[2 * i + order - 1] += Math.abs(
+                1200 * Math.log2(1 + shift / (2 * Math.PI * hz * 0.04)),
+              )
+            }
+          }
+        }
+      }
+    }
+    const limits =
+      tone === 'violin' ? [9, 3, 8, 4] : tone === 'cello' ? [10, 6, 6, 5] : [0, 0, 5, 5]
+    const means = totals.map((sum) => sum / count)
+    assert.ok(
+      means.every((mean, i) => mean <= limits[i]),
+      tone + ' 琴身或循环段偏差 ' + means,
+    )
+  }
 }
 
 // 以同一颗音的零偏移曲线代表唱稳的元音。录音本身的揉弦仍应保留一些，
