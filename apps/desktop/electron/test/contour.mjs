@@ -210,3 +210,86 @@ export function verifyHandover(openAudio) {
     engine.close()
   }
 }
+
+export function verifyDecay(openAudio) {
+  const tones = [
+    'acoustic',
+    'box',
+    'guzheng',
+    'electric',
+    'bass',
+    'harp',
+    'marimba',
+    'vibraphone',
+    'epiano',
+  ]
+  const engine = openAudio('offline', undefined, new Set(tones))
+  const contour = { softness: 0.36, before: 0.02, after: 0.04, support: 4 }
+  let id = 0
+  try {
+    for (const tone of tones) {
+      const render = (change = {}, block = rate) => {
+        const at = engine.poll().seconds
+        const note = {
+          id: ++id,
+          at,
+          tone,
+          midi: 62,
+          velocity: 65,
+          manual: false,
+          duration: 0.74,
+          offset: 0,
+          leadRms: 0.11,
+          ...change,
+        }
+        assert.ok(engine.command({ type: 'strike', note }))
+        const out = new Float32Array(rate * 2)
+        for (let i = 0; i < rate; i += block)
+          out.set(engine.render(Math.min(rate - i, block)), i * 2)
+        if (engine.poll().voices) {
+          engine.render(48000)
+          engine.render(24000)
+        }
+        assert.equal(engine.poll().voices, 0)
+        return out
+      }
+      const plain = render()
+      const shaped = render({ contour })
+      assert.ok(power(shaped, 0, 55) > 0.5 * power(plain, 0, 55), tone + ' 原始起音过弱')
+      assert.ok(power(shaped, 0, 55) < power(plain, 0, 55), tone + ' 连句没有调整起音')
+      assert.ok(power(shaped, 440, 620) >= 0.99 * power(plain, 440, 620), tone + ' 长音过早消失')
+      if (['box', 'acoustic', 'guzheng', 'harp', 'marimba'].includes(tone)) {
+        assert.ok(power(shaped, 440, 620) < power(shaped, 40, 180), tone + ' 衰减逆转')
+        assert.ok(power(shaped, 360, 560) > 1.5 * power(plain, 360, 560), tone + ' 尾声被伴奏掩蔽')
+      }
+      assert.equal(power(shaped, 781, 1000), 0)
+      assert.deepEqual(shaped, render({ contour }, 157))
+      if (tone === 'box') {
+        assert.ok(power(plain, 805, 885) > 0, '普通八音盒保留自然余响')
+        const at = engine.poll().seconds
+        const note = {
+          at,
+          id: ++id,
+          tone,
+          midi: 62,
+          velocity: 70,
+          manual: false,
+          duration: 0.7,
+          offset: 0,
+          leadRms: 0.1,
+          contour,
+        }
+        assert.ok(engine.command({ type: 'strike', note }))
+        engine.render(4800)
+        assert.ok(engine.command({ type: 'retime', id, end: at + 0.24 }))
+        const rest = engine.render(24000)
+        assert.ok(power(rest, 105, 140) > 0)
+        assert.equal(power(rest, 181, 490), 0)
+      }
+    }
+    assert.equal(engine.poll().dropped, 0)
+    console.log('通过拨弦与敲击起音、自然衰减、连续渲染和变速制音', tones.length)
+  } finally {
+    engine.close()
+  }
+}

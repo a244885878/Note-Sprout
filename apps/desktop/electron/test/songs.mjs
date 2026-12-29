@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
-import { verifyContour, verifyHandover } from './contour.mjs'
+import { verifyContour, verifyDecay, verifyHandover } from './contour.mjs'
 import { verifyIntonation } from './intonation.mjs'
 import { verifyPlucked } from './plucked.mjs'
 import { verifySinging } from './accompaniment.mjs'
@@ -108,6 +108,7 @@ async function verify(paths) {
   verifyIntonation(openAudio)
   verifyContour(openAudio)
   verifyHandover(openAudio)
+  verifyDecay(openAudio)
   // 复用曲库和对照界面的 TypeScript 读谱逻辑，无监听端口、开发页面或文件监听。
   const modules = await createServer({
     root: fileURLToPath(new URL('../../', import.meta.url)),

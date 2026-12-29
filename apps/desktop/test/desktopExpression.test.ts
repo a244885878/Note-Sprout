@@ -125,7 +125,11 @@ it('按切换后的音色重新预排，保留手弹、无表情音符、独奏�
   engine.playDemo(track, 0, 1)
   expect(notes[0]!.contour).toBeDefined()
   engine.changeTone('box')
+  expect(notes.at(-1)!.line).toBeUndefined()
+  expect(notes.at(-1)!.contour).not.toEqual(notes[0]!.contour)
+  engine.changeTone('violin')
   expect(notes.at(-1)!.contour).toBeUndefined()
+  expect(notes.at(-1)!.line).toBeDefined()
   engine.changeTone('piano')
   expect(notes.at(-1)!.contour).toEqual(notes[0]!.contour)
   notes.length = 0
@@ -191,4 +195,52 @@ it('使用原有强弱曲线塑造持续音，不添加新事件、不移动原�
   engine.beginTake()
   engine.playDemo(track, 1, 0)
   expect(notes.at(-1)!.line).toBeUndefined()
+})
+
+it('拨弦、敲击和电钢保留不同起音，换音色及预排时沿用同一颗音的位置', () => {
+  const { engine, notes } = setup()
+  const track = [note(0), note(0.2, 62, 0.5), note(0.7, 62)]
+  engine.playDemo(track, 1, 1, 0.18, 0.5)
+  const piano = notes.at(-1)!
+  for (const tone of [
+    'acoustic',
+    'box',
+    'guzheng',
+    'electric',
+    'bass',
+    'harp',
+    'marimba',
+    'vibraphone',
+    'epiano',
+  ] as const) {
+    engine.changeTone(tone)
+    const next = notes.at(-1)!
+    expect(next.tone).toBe(tone)
+    expect(next.line).toBeUndefined()
+    expect(next.contour).toBeDefined()
+    expect(next.offset).toBe(piano.offset)
+    expect(next.duration).toBe(piano.duration)
+    expect(next.contour!.softness).toBeLessThanOrEqual(piano.contour!.softness)
+    expect(next.contour!.after).toBeLessThan(0.11)
+  }
+  engine.beginTake()
+  engine.playDemo(track, 1, 0)
+  expect(notes.at(-1)!.contour).toBeUndefined()
+})
+
+it('没有下一键的长尾只在后半段伴奏持续增强时提高主奏，单次鼓点不触发', () => {
+  const pcm = new DataView(new ArrayBuffer(22050 * 4 * 2))
+  const { engine, notes } = setup(pcm)
+  const track = [note(0, 60, 1.6)]
+  const fill = (from: number, to: number) => {
+    for (let j = from; j < to; j++) pcm.setInt16(j * 4, 12800, true)
+  }
+  engine.playDemo(track, 0, 0)
+  fill(7300, 8200)
+  engine.playDemo(track, 0, 0)
+  expect(notes[1]!.leadRms).toBe(notes[0]!.leadRms)
+  fill(8200, 34000)
+  engine.playDemo(track, 0, 0)
+  expect(notes[2]!.leadRms).toBeGreaterThan(notes[0]!.leadRms!)
+  expect(notes[2]!.leadRms).toBeLessThan(1.7 * notes[0]!.leadRms!)
 })

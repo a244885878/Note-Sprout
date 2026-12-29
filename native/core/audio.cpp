@@ -314,7 +314,8 @@ struct ns_engine {
                                                          std::max(1.f, 1 + v->envelope.endChange)));
                 v->end += v->envelope.tail;
             }
-            if (message.shape.after && !profile && !source && !(bank && bank->keyUp)) {
+            if (message.shape.after && !source &&
+                (!z.isPiano || (!profile && !(bank && bank->keyUp)))) {
                 v->envelope.begin(z.response, message.shape, rate, v->phase, v->step);
                 v->end += v->envelope.tail;
             }
@@ -326,11 +327,11 @@ struct ns_engine {
             }
             if (z.pluck) {
                 v->pluck.begin(z.pluck, rate, pitch, c.velocity, c.offset, z.strength, v->level,
-                               v->sustain.fade);
+                               v->sustain.fade, v->envelope.source ? v->envelope.support : -1.);
                 // 簧片拨动后自由衰减。重排的未来事件和停止命令仍可立即取消。
                 const auto box = z.pluck == NS_MUSIC_BOX;
                 v->pluck.limit = at + frame(std::max(0., (box ? 2.35 : 6.0) - c.offset));
-                v->end = box ? v->pluck.limit : std::min(v->end, v->pluck.limit);
+                v->end = box && !v->envelope.source ? v->pluck.limit : std::min(v->end, v->pluck.limit);
             } else {
                 // 钢琴沿用独立的对照设置。其他示范主奏沿着原录音时间校准，手弹和伴奏不变。
                 const int settings = z.isPiano ? profile : (message.leadRms > 0 ? NS_TUNE : 0);
@@ -343,7 +344,7 @@ struct ns_engine {
             bool cancel = false;
             for (auto &v : voices)
                 if (v.id == c.id) {
-                    if (v.pluck.kind == NS_MUSIC_BOX &&
+                    if (v.pluck.kind == NS_MUSIC_BOX && !v.envelope.source &&
                         ((v.hand && v.start <= cursor) || c.op == NS_RETIME))
                         continue;
                     if (c.op == NS_RETIME) {
@@ -351,7 +352,7 @@ struct ns_engine {
                         const auto current = std::max(cursor, v.start);
                         v.envelope.retime(stop > current ? stop - current : 0);
                         v.end = stop + v.envelope.tail;
-                        if (v.pluck.kind == NS_GUITAR)
+                        if (v.pluck.kind)
                             v.end = std::min(v.end, v.pluck.limit);
                         if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
                             zones[v.zone].isPiano)
@@ -521,7 +522,7 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     }
     if (tailDepth >= 0 && c.op == NS_NOTE && (c.zone >= local || !e->zones[c.zone].isPiano))
         return 0;
-    if (shape.after && (c.zone >= local || !e->zones[c.zone].isPiano))
+    if (shape.after && c.zone >= local)
         return 0;
     if (line.attack && (c.zone >= local || e->zones[c.zone].isPiano || e->zones[c.zone].pluck))
         return 0;
@@ -707,12 +708,15 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     }
                     v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
                 }
+                auto amplitude = static_cast<float>(v.gain * v.level);
+                if (v.envelope.source)
+                    amplitude *= v.envelope.next(e->cursor + i, v.end);
                 if (v.pluck.kind) {
                     const auto k = static_cast<int>(v.phase);
                     const auto next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
                     const auto value =
                         v.pluck.sound(interpolate(z.samples[k], z.samples[next], v.phase - k)) *
-                        static_cast<float>(v.gain * v.level);
+                        amplitude;
                     out[2 * i] += value;
                     out[2 * i + 1] += value;
                     if (stem) {
@@ -720,12 +724,11 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[1] += value;
                     }
                 } else {
-                    auto amplitude = static_cast<float>(v.gain * v.level);
-                    if (v.envelope.source)
-                        amplitude *= v.envelope.next(e->cursor + i, v.end);
                     mix(z, v.phase, amplitude, out + 2 * i, stem);
                 }
                 v.sustain.advance(v.phase, v.step, v.level);
+                if (v.pluck.transient && !--v.pluck.transient)
+                    v.sustain.fade = v.pluck.tailFade;
                 if (v.level < 1e-7 && v.sustain.fade < 1) {
                     v.id = 0;
                     break;

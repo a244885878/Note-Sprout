@@ -1,6 +1,12 @@
-import { demoBackingGain, sustainedTones, type Studio, type Strike } from '../host/bridge'
+import {
+  demoBackingGain,
+  struckTones,
+  sustainedTones,
+  type Studio,
+  type Strike,
+} from '../host/bridge'
 import { backingLevel, leadTarget } from './demoMix'
-import { leadTouch } from './lead'
+import { leadTouch, struckContour } from './lead'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
 import type { Expression } from '../../src/library/expression'
@@ -215,10 +221,10 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       if (backingDb !== undefined) {
         const touch = (note.velocity * 1.35) / timbres[tone].gain
         note.leadRms = leadTarget(backingDb, touch)
-        if (plan && (tone === 'piano' || sustainedTones.has(tone))) {
+        if (plan && (struckTones.has(tone) || sustainedTones.has(tone))) {
           // offset 是原谱秒数；采样实际振动时间与剩余时长一样随演奏速度换算。
           note.offset = offset / plan.speed
-          if (tone === 'piano') note.contour = plan.contour
+          if (struckTones.has(tone)) note.contour = struckContour(tone, plan.contour)
           else note.line = plan.line
           note.leadRms = Math.min(0.18, note.leadRms * plan.gain)
         }

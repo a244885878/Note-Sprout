@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { demoBackingGain, sustainedTones, type Command } from './bridge'
+import { demoBackingGain, struckTones, sustainedTones, type Command } from './bridge'
 import { liveSamples } from './samples'
 import type { Recording } from './previewRequest'
 
@@ -201,7 +201,7 @@ export function openAudio(
             (!n.contour ||
               !n.leadRms ||
               n.tail !== undefined ||
-              !['piano', 'gentle', 'normal', 'firm'].includes(n.tone) ||
+              !struckTones.has(n.tone) ||
               !range(n.contour.softness, 0, 1) ||
               !range(n.contour.before, 0, 0.05) ||
               !range(n.contour.after, 0.01, 0.11) ||

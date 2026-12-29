@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -19,17 +20,24 @@ struct Mode {
 };
 struct Voice {
     int kind = 0;
-    std::uint64_t limit = 0;
+    std::uint64_t limit = 0, transient = 0;
+    double tailFade = 1;
+    double recovery = 0, position = 0, step = 0;
     std::array<Mode, 3> modes{};
     double prev = 0, prev2 = 0;
     void begin(int type, unsigned rate, double pitch, double velocity, double offset, double strength,
-               double &level, double &fade);
+               double &level, double &fade, double support);
     float sound(float dry) {
         const double excitation = dry - prev2;
         prev2 = prev;
         prev = dry;
-        return static_cast<float>(dry + modes[0].step(excitation) + modes[1].step(excitation) +
-                                  modes[2].step(excitation));
+        const double sample =
+            dry + modes[0].step(excitation) + modes[1].step(excitation) + modes[2].step(excitation);
+        if (!recovery)
+            return static_cast<float>(sample);
+        const auto t = std::clamp(position, 0., 1.);
+        position += step;
+        return static_cast<float>(sample * (1 + recovery * t * t * (3 - 2 * t)));
     }
 };
 } // namespace pluck

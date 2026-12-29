@@ -32,6 +32,21 @@ export const sustainedTones: ReadonlySet<string> = new Set([
   'trombone',
   'organ',
 ])
+export const struckTones: ReadonlySet<string> = new Set([
+  'piano',
+  'gentle',
+  'normal',
+  'firm',
+  'epiano',
+  'harp',
+  'marimba',
+  'vibraphone',
+  'bass',
+  'box',
+  'guzheng',
+  'acoustic',
+  'electric',
+])
 export type Strike = {
   id: number
   tone: string

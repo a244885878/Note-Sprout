@@ -44,13 +44,22 @@ function balance(
 
   // 弱起后乐队持续进入，只有琴身和下一键都确认时，才把部分补偿分摊到整颗音。
   let increase = 0
+  let confirmation = following
   if (note.seconds > 0.3) {
     const start = Math.round((note.start + 0.14) * 22050)
     const end = Math.round((note.start + Math.min(1.6, note.seconds)) * 22050)
     const body = windowLevel(pcm, start, end)
     if (body !== undefined) increase = Math.max(0, rise(body)) * unit((note.seconds - 0.3) / 0.15)
+    // 句末可能没有下一键。长音中段和尾段分别确认，避免孤立的鼓点把整颗音抬高。
+    if (note.seconds >= 1 && increase > 2) {
+      const middle = Math.round((start + end) * 0.5)
+      const first = windowLevel(pcm, start, middle)
+      const last = windowLevel(pcm, middle, end)
+      if (first !== undefined && last !== undefined)
+        confirmation = Math.max(confirmation, Math.min(rise(first), rise(last)))
+    }
   }
-  const sustained = increase > 2 && following > 0 ? 0.56 * Math.min(increase, following) : 0
+  const sustained = increase > 2 && confirmation > 0 ? 0.56 * Math.min(increase, confirmation) : 0
   const shift = Math.min(
     4.5,
     sustained ? Math.max(sustained, smooth) : Math.max(-1.25, Math.min(2.7, smooth)),
@@ -98,6 +107,19 @@ function phraseEnd(n: DemoEvent) {
   }
   const change = 10 * Math.log10((last + 0.01) / (first + 0.01))
   return Math.max(-3.5, Math.min(1.5, 0.45 * change)) * unit((n.seconds - 0.15) / 0.24)
+}
+
+// 拨弦和敲击都有自己的瞬态。木质、弦类留住拨弦声，金属簧片保留更清楚的敲击和稍长的尾音。
+export function struckContour(tone: string, base: LeadContour): LeadContour {
+  if (tone === 'piano' || tone === 'epiano') return base
+  const ringing = tone === 'box' || tone === 'vibraphone'
+  const amount = ringing ? 0.28 : tone === 'marimba' ? 0.48 : 0.8
+  return {
+    ...base,
+    softness: base.softness * amount,
+    before: base.before * (ringing ? 0.5 : 0.85),
+    after: Math.min(0.11, base.after + (ringing ? 0.032 : 0.009)),
+  }
 }
 
 export function leadTouch(

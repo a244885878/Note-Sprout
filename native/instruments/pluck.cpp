@@ -28,7 +28,7 @@ void Mode::tine(unsigned rate, double hz, double lifetime, double level, double 
 }
 
 void Voice::begin(int type, unsigned rate, double pitch, double velocity, double offset,
-                  double strength, double &level, double &fade) {
+                  double strength, double &level, double &fade, double support) {
     kind = type;
     const auto touch = velocity / 127.;
     const auto height = std::clamp(std::log2(pitch / 110.), 0., 5.);
@@ -47,7 +47,23 @@ void Voice::begin(int type, unsigned rate, double pitch, double velocity, double
         loss = 1.75 + .20 * height;
     }
     // 包络独立于采样循环位置，长按、跨块和跳入后半音时都保持衰减。
-    level *= std::exp(-loss * offset);
-    fade = std::exp(-loss / rate);
+    // 最初 70 毫秒保留与手弹相同的木质、金属起音。旋律在稳定段已有逐音收声，
+    // 不再叠加第二次快速衰减。跳转时从两段衰减的积分值继续。
+    if (support >= 0) {
+        constexpr double split = .07, damping = .13;
+        const auto first = std::min(offset, split);
+        level *= std::exp(-loss * first - damping * (offset - first));
+        transient = std::llround((split - first) * rate);
+        // 伴奏持续变强时，在接下来的 180 毫秒内逐步补回额外阻尼损失，不触碰起音。
+        constexpr double span = .18;
+        position = (offset - split) / span;
+        step = 1 / (span * rate);
+        recovery = std::expm1(split * loss + span * damping) * support;
+        tailFade = std::exp(-damping / rate);
+        fade = transient ? std::exp(-loss / rate) : tailFade;
+    } else {
+        level *= std::exp(-loss * offset);
+        fade = std::exp(-loss / rate);
+    }
 }
 } // namespace pluck
