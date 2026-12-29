@@ -36,6 +36,10 @@ struct Response {
     void measureOpening(const int16_t *samples, int frames, int channels, double head);
 };
 
+// 只给无循环、基音稳定的单声道敲击采样制作示范余振。原录音仍供手弹和伴奏使用。
+std::vector<int16_t> resonance(const int16_t *pcm, int frames, double hz, double rms,
+                               const Response &response);
+
 // 控制线程把原唱曲线转换为速率与线性增益，随指令复制。音频线程不持有
 // 脚本缓冲区，也不用在每个采样点分配内存或做指数运算。
 struct Motion {

@@ -298,6 +298,73 @@ export function verifyHandover(openAudio) {
   }
 }
 
+// 长音的余响必须还能听见，也不能重新触槌。原声对照按原采样和簧片时限结束。
+function checkResonance(engine, tone, id) {
+  const contour = { softness: 0.3, before: 0.02, after: 0.06, support: 2 }
+  function render(midi, offset = 0, shape = contour, block = rate) {
+    const note = {
+      id: ++id,
+      at: engine.poll().seconds,
+      tone,
+      midi,
+      velocity: 68,
+      manual: false,
+      duration: 2.7 - offset,
+      offset,
+      leadRms: 0.1,
+      ...(shape && { contour: shape }),
+    }
+    const count = engine.poll().started
+    assert.ok(engine.command({ type: 'strike', note }))
+    const out = new Float32Array(6 * rate)
+    for (let i = 0; i < 3 * rate; i += block)
+      out.set(engine.render(Math.min(3 * rate - i, block)), i * 2)
+    assert.equal(engine.poll().started, count + 1)
+    assert.equal(engine.poll().voices, 0)
+    return out
+  }
+  for (const midi of [48, 60, 66, 72, 78, 84]) {
+    const held = render(midi)
+    const early = power(held, 40, 140)
+    const late = power(held, 2450, 2600)
+    assert.ok(late > early * 0.0001 && late < early * 0.65, tone + ' 长音应留下衰减的余振 ' + midi)
+    assert.equal(power(held, 2760, 3000), 0)
+    if (midi !== 66) continue
+    const plain = render(midi, 0, null)
+    assert.equal(power(plain, 2500, 2700), 0)
+    assert.deepEqual(held, render(midi, 0, contour, 187))
+    const resumed = render(midi, 1.5)
+    for (let k = 480; k < 1200 * 96; k++)
+      assert.ok(Math.abs(resumed[k] - held[k + 1500 * 96]) < 0.00002, tone + ' 余振续播不一致')
+
+    // 变速延长后跨过原录音末端，再将剩余时长缩短。不能重新起音或跳过制音。
+    const at = engine.poll().seconds
+    const note = {
+      id: ++id,
+      at,
+      midi,
+      tone,
+      duration: 0.7,
+      offset: 0,
+      velocity: 68,
+      manual: false,
+      leadRms: 0.1,
+      contour,
+    }
+    assert.ok(engine.command({ type: 'strike', note }))
+    engine.render(rate / 2)
+    assert.ok(engine.command({ type: 'retime', id, end: at + 4 }))
+    engine.render(rate)
+    engine.render(rate)
+    assert.ok(engine.command({ type: 'retime', id, end: at + 2.6 }))
+    const final = engine.render(rate)
+    assert.ok(power(final, 0, 60) > 0)
+    assert.equal(power(final, 161, 990), 0)
+    assert.equal(engine.poll().voices, 0)
+  }
+  return id
+}
+
 export function verifyDecay(openAudio) {
   const tones = [
     'acoustic',
@@ -315,6 +382,7 @@ export function verifyDecay(openAudio) {
   let id = 0
   try {
     for (const tone of tones) {
+      if (tone === 'box' || tone === 'marimba') id = checkResonance(engine, tone, id)
       const render = (change = {}, block = rate) => {
         const at = engine.poll().seconds
         const note = {

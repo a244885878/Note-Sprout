@@ -220,6 +220,62 @@ double Response::lineGain(double entry, double ratio, double seconds, double lim
     return std::min(adjust, limit / peak);
 }
 
+std::vector<int16_t> resonance(const int16_t *pcm, int frames, double hz, double rms,
+                               const Response &response) {
+    constexpr int rate = 24000, width = 1200, hop = 600;
+    if (frames < rate / 2 || frames > 2 * rate || rms < 1e-4 || hz < 80 || hz > 2400)
+        return {};
+    const auto level = [&](int frame) {
+        const auto time = std::min(double(Response::last), frame / 2400.);
+        const auto i = std::min(Response::last - 1, static_cast<int>(time));
+        return response.level[i] + (response.level[i + 1] - response.level[i]) * (time - i);
+    };
+    // 原录音仍足够响时完全保留。只在木片自由衰减到较慢的共振尾音附近交接。
+    // 扣除已有琴身补偿，连唱时的额外支撑和按谱制音仍由原包络控制。
+    const auto tail = [&](int frame) {
+        return .5 * rms * 32768 * std::exp(-.6 * frame / rate) / level(frame);
+    };
+    constexpr double tau = 6.283185307179586;
+    const auto step = tau * hz / rate;
+    for (int at = rate * 3 / 10; at + width < frames; at += hop) {
+        double power = 0;
+        for (int i = at - width; i < at + width; ++i)
+            power += double(pcm[i]) * pcm[i];
+        power /= 2 * width;
+        const auto target = tail(at);
+        if (power > target * target)
+            continue;
+        if (power < .5 * target * target)
+            return {};
+
+        // 用实际录音提取同相和正交分量。噪声、多音或已失谐时不延长。
+        double cosine = 0, sine = 0;
+        for (int i = at - width; i < at + width; ++i) {
+            cosine += pcm[i] * std::cos(step * i);
+            sine += pcm[i] * std::sin(step * i);
+        }
+        if (cosine * cosine + sine * sine < .88 * 2 * power * width * width)
+            return {};
+        const auto phase = std::atan2(sine, cosine);
+        // 在注册时生成有限长度的衰减尾声，播放和定位走相同的分数帧插值。
+        constexpr int size = 8 * rate;
+        const int blend = std::min(2 * width, frames - at);
+        std::vector<int16_t> out(size);
+        std::copy_n(pcm, at - blend, out.begin());
+        for (int i = at - blend; i < size; ++i) {
+            const double fade = std::clamp(double(size - 1 - i) / (4 * rate), 0., 1.);
+            double value = std::sqrt(2.) * tail(i) * std::cos(step * i - phase) * fade * fade;
+            if (i < at + blend) {
+                const double x = double(i - at + blend) / (2 * blend);
+                value = pcm[i] + (value - pcm[i]) * x * x * (3 - 2 * x);
+            }
+            out[i] = static_cast<int16_t>(std::lround(value));
+        }
+        return out;
+    }
+    return {};
+}
+
 bool Motion::set(const float *pairs, int length) {
     if (!pairs || length != NS_LINE_POINTS * 2)
         return false;

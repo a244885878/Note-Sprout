@@ -22,6 +22,7 @@ struct Zone {
     piano::Sample voiced{};
     lead::Response response{};
     lead::Attack touch{};
+    std::vector<int16_t> ring{};
     bool isPiano = false;
     int pluck = 0;
     double strength = 0, rms = 0, peak = 0, attack = 0;
@@ -372,10 +373,12 @@ struct ns_engine {
             if (z.pluck) {
                 v->pluck.begin(z.pluck, rate, pitch, c.velocity, c.offset, z.strength, v->level,
                                v->sustain.fade, v->envelope.source ? v->envelope.support : -1.);
-                // 簧片拨动后自由衰减。重排的未来事件和停止命令仍可立即取消。
-                const auto box = z.pluck == NS_MUSIC_BOX;
-                v->pluck.limit = at + frame(std::max(0., (box ? 2.35 : 6.0) - c.offset));
-                v->end = box && !v->envelope.source ? v->pluck.limit : std::min(v->end, v->pluck.limit);
+                // 乐队示范已经按谱面和制音包络收声，不能再被手弹的自由衰减时限截断。
+                if (!v->envelope.source) {
+                    const bool box = z.pluck == NS_MUSIC_BOX;
+                    v->pluck.limit = at + frame(std::max(0., (box ? 2.35 : 6.0) - c.offset));
+                    v->end = box ? v->pluck.limit : std::min(v->end, v->pluck.limit);
+                }
             } else {
                 // 钢琴沿用独立的对照设置。其他示范主奏沿着原录音时间校准，手弹和伴奏不变。
                 const int settings = z.isPiano ? profile : (message.leadRms > 0 ? NS_TUNE : 0);
@@ -403,7 +406,7 @@ struct ns_engine {
                             v.envelope.breath.retime(v.end > tailStart ? v.end - tailStart : 0, length);
                         }
                         v.end = stop + v.envelope.tail;
-                        if (v.pluck.kind)
+                        if (v.pluck.kind && !v.envelope.source)
                             v.end = std::min(v.end, v.pluck.limit);
                         if (message.tailDepth >= 0 && !v.hand && !v.fade && v.zone < local &&
                             zones[v.zone].isPiano)
@@ -492,6 +495,10 @@ int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
         !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0))
         return 0;
     z.voiced.curve.clear();
+    z.ring.clear();
+    if (!z.loop && z.channels == 1 && !z.sample.curve.empty())
+        z.ring = lead::resonance(z.samples.data(), z.frames, z.hz / z.sample.curve.back().ratio,
+                                 z.rms, z.response);
     return 1;
 }
 int ns_line_tuning(ns_engine *e, int zone, const double *pairs, int count) {
@@ -768,6 +775,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             if (v.start >= e->cursor + frames)
                 continue;
             const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
+            const bool ring = v.envelope.source && !v.envelope.attack && !z.ring.empty();
+            const auto size = ring ? static_cast<int>(z.ring.size()) : z.frames;
             if (v.start >= e->cursor) {
                 ++e->started;
                 if (v.zone >= local)
@@ -806,7 +815,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 } else if (!v.damper.caught) {
                     v.gain = std::min(1.f, v.gain + 500.f / e->rate);
                 }
-                if (v.phase >= z.frames) {
+                if (v.phase >= size) {
                     if (!z.loop) {
                         v.id = 0;
                         break;
@@ -816,12 +825,12 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 auto amplitude = static_cast<float>(v.gain * v.level);
                 if (v.envelope.source)
                     amplitude *= v.envelope.next(e->cursor + i, v.end);
-                if (v.pluck.kind) {
+                if (v.pluck.kind || ring) {
                     const auto k = static_cast<int>(v.phase);
-                    const auto next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
-                    const auto value =
-                        v.pluck.sound(strike(z, z.samples.data(), 0, k, next, v.phase - k, v.warmth)) *
-                        amplitude;
+                    const auto next = k + 1 < size ? k + 1 : (z.loop ? z.loop : k);
+                    const auto &data = ring ? z.ring : z.samples;
+                    const auto sample = strike(z, data.data(), 0, k, next, v.phase - k, v.warmth);
+                    const auto value = (ring ? sample : v.pluck.sound(sample)) * amplitude;
                     out[2 * i] += value;
                     out[2 * i + 1] += value;
                     if (stem) {

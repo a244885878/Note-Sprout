@@ -651,6 +651,48 @@ static void touchLevel() {
     std::puts("PASS: high partial touch level, stereo, short samples and early loops");
 }
 
+// 单次敲击后同相衰减的校验信号。复合音、失谐和短采样仍在原录音末尾结束。
+static void oneShot() {
+    for (int kind : {0, 1, 2, 3}) {
+        const int size = kind == 3 ? 8000 : 24000;
+        std::vector<int16_t> wave(size);
+        for (int i = 0; i < size; ++i) {
+            const auto t = i / 24000.;
+            const auto phase = 6.283185307179586 * t;
+            double x = std::cos((kind == 2 ? 240 : 220) * phase);
+            if (kind == 1)
+                x += std::cos(405 * phase);
+            wave[i] = std::lround(8000 * x * std::exp(-4.5 * t));
+        }
+        for (int rate : {32000, 44100, 48000, 96000}) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, wave.data(), size, 1, 0, 220) == 0);
+            const double points[] = {0, 0, .1, 0};
+            CHECK(ns_tuning(e, 0, points, 2));
+            const ns_contour contour{0, 0, .04, 0};
+            CHECK(ns_send_lead(e, {NS_NOTE, 1, 0, 57, 0, 0, 1.8, 0, 65}, .1, contour));
+            std::vector<float> out(rate * 4);
+            ns_render(e, out.data(), rate * 2);
+            if (!kind) {
+                CHECK(std::abs(motionCents(out, rate, 1.1, 1.7)) < .1);
+                CHECK(ns_send_lead(e, {NS_NOTE, 2, 0, 57, 0, 2, .6, 1.2, 65}, .1, contour));
+                std::vector<float> resumed(rate * 2);
+                ns_render(e, resumed.data(), rate);
+                for (int k = rate / 100; k < rate; ++k)
+                    CHECK(std::abs(resumed[k] - out[k + rate * 12 / 5]) < .00001);
+            } else {
+                // 24 kHz 转 44.1 kHz 的分数帧累加可能恰好停在末帧，下一帧起必须静音。
+                const int after = static_cast<int>(std::ceil(double(size) * rate / 24000)) + 1;
+                for (int k = 2 * after; k < 4 * rate; ++k)
+                    CHECK(out[k] == 0);
+            }
+            CHECK(!ns_read(e).voices && !ns_read(e).dropped);
+            ns_destroy(e);
+        }
+    }
+    std::puts("PASS: one-shot resonance, pitch, offset and fallback at 4 rates");
+}
+
 int main() {
     captureTest();
     plucked();
@@ -658,6 +700,7 @@ int main() {
     articulationCheck();
     pianoHead();
     leadAttacks();
+    oneShot();
     touchLevel();
     motionTest();
     recordedMotionTest();
