@@ -133,13 +133,38 @@ async function verifyBand(modules, openAudio, song, pcm, fixture) {
           backing.from === 0 &&
           backing.until === pcm.length / 88200,
       )
-      for (const [i, n] of track.entries()) engine.playDemo(track, i, n.start)
+      const playback = engine.prepareDemo(track, 1)
+      assert.equal(playback.length, track.length)
+      for (const [i, n] of playback.entries()) engine.playDemo(playback, i, n.start)
       const events = commands.filter((c) => c.type === 'strike').map((c) => c.note)
       assert.equal(events.length, track.length)
       for (const [i, note] of events.entries()) {
-        assert.equal(frame(note.at), frame(track[i].start))
+        const src = track[i],
+          prev = track[i - 1]
+        assert.equal(frame(note.at), frame(playback[i].start))
+        assert.equal(frame(note.duration), frame(playback[i].seconds))
+        assert.ok(note.duration >= src.seconds * 0.56 - 1e-6)
+        // 逐帧核对两侧共用的交界。休止、无表情、首尾以及同键都不能平移。
+        const shift = frame(note.at) - frame(src.start)
+        if (shift) {
+          assert.ok(prev?.expression?.brightness && src.expression?.brightness)
+          assert.notEqual(prev.midi, src.midi)
+          assert.equal(frame(prev.start + prev.seconds), frame(src.start))
+          assert.ok(
+            Math.abs(shift) <= frame(Math.min(0.045, 0.22 * prev.seconds, 0.22 * src.seconds)),
+          )
+        }
+        if (prev) {
+          const last = events[i - 1]
+          assert.equal(
+            frame(note.at) - frame(last.at + last.duration),
+            frame(src.start) - frame(prev.start + prev.seconds),
+          )
+        }
+        if (i === events.length - 1)
+          assert.equal(frame(note.at + note.duration), frame(src.start + src.seconds))
         assert.equal(note.midi, track[i].midi)
-        assert.equal(frame(note.duration), frame(track[i].seconds))
+        assert.equal(playback[i].velocity, track[i].velocity)
         if (track[i].expression?.backingDb !== undefined) {
           assert.ok(note.leadRms > 0 && note.leadRms <= 0.18, label + ' 主奏电平异常')
           assert.ok(

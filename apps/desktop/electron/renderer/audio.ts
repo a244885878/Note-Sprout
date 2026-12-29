@@ -6,9 +6,11 @@ import {
   type Strike,
 } from '../host/bridge'
 import { backingLevel, leadTarget } from './demoMix'
+import { vocalTiming } from './vocalTiming'
 import { leadTouch, struckContour } from './lead'
 import type { createSynth, Tone } from '../../src/piano/sound'
 import type { Release } from '../../src/piano/legato'
+import type { DemoEvent } from '../../src/library/phrasing'
 import type { Expression } from '../../src/library/expression'
 import { pitchDelay } from '../../src/band/recordingPitch'
 import { prepareMedia, alignMedia, stopMedia } from './media/route'
@@ -26,6 +28,7 @@ export type NativeEngine = Pick<
 > & {
   context: Pick<AudioContext, 'state' | 'resume' | 'close' | 'currentTime'>
   volume: { value: number; setTargetAtTime(value: number): void }
+  prepareDemo(track: DemoEvent[], speed: number): DemoEvent[]
   beginTake(): void
   nativeBand: (
     player: HTMLAudioElement,
@@ -283,6 +286,9 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
       tone = next
       prune()
       for (const item of scheduled.values()) item.replace()
+    },
+    prepareDemo(track, speed) {
+      return balanceDemo && !selectedShape(track) ? vocalTiming(track, tone, speed) : track
     },
     beginTake() {
       balanceDemo = false

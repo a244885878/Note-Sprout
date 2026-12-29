@@ -1,5 +1,6 @@
 import { original } from './demo'
 import { maxRing, releaseTime } from './articulation'
+import type { DemoEvent } from '../library/phrasing'
 import { vocalExpression } from '../library/expression'
 import { slotsPerBar, type ScoreData } from '../library/score'
 import type { createBand } from '../band/transport'
@@ -14,6 +15,7 @@ type Audio = {
   context: Pick<AudioContext, 'currentTime'>
   play: ReturnType<typeof createSynth>['play']
   playDemo?: ReturnType<typeof createSynth>['playDemo']
+  prepareDemo?(track: DemoEvent[], speed: number): DemoEvent[]
 }
 type Voice = { start: number; end: number; release: Release }
 // 示范钢琴会连住短辅音并保留制音尾声，在此期间暂停、切曲仍能关掉声源。
@@ -38,6 +40,9 @@ export function createPlayback(
 ) {
   const { eighth } = score
   let { notes, demo } = score
+  // 只在桌面乐队示范排入第一颗音之前对齐边界。进度、续播和调速共用这份临时轨。
+  if (import.meta.env.MODE === 'desktop' && mode === 'demo' && demo && audio.prepareDemo)
+    demo = audio.prepareDemo(demo, speed)
   // 分轨示范的录音和 Web Audio 都独立于画面播放。渲染卡住时，
   // 给音频线程留出约三秒的短音。只预排声音，谱面、歌词仍读当前时间。
   const recorded =
@@ -267,6 +272,8 @@ export function createPlayback(
     score = next
     notes = next.notes
     demo = next.demo
+    if (import.meta.env.MODE === 'desktop' && demo && audio.prepareDemo)
+      demo = audio.prepareDemo(demo, speed)
     band?.setPitch(next.transposition ?? 0)
     if (paused) return
     cancelAnimationFrame(frame)
