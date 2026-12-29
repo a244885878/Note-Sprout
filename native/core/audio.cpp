@@ -17,7 +17,7 @@ struct Zone {
     std::vector<int16_t> samples;
     int frames, channels, loop;
     double hz;
-    piano::Sample piano;
+    piano::Sample sample;
     bool isPiano = false;
     int pluck = 0;
     double strength = 0, rms = 0, peak = 0, attack = 0;
@@ -308,8 +308,11 @@ struct ns_engine {
                 const auto box = z.pluck == NS_MUSIC_BOX;
                 v->pluck.limit = at + frame(std::max(0., (box ? 2.35 : 6.0) - c.offset));
                 v->end = box ? v->pluck.limit : std::min(v->end, v->pluck.limit);
-            } else
-                v->sustain.begin(z.piano, profile, z.loop, rate, v->phase, v->step, v->level);
+            } else {
+                // 钢琴沿用独立的对照设置。其他示范主奏沿着原录音时间校准，手弹和伴奏不变。
+                const int settings = z.isPiano ? profile : (message.leadRms > 0 ? NS_TUNE : 0);
+                v->sustain.begin(z.sample, settings, z.loop, rate, v->phase, v->step, v->level);
+            }
             break;
         }
         case NS_RETIME:
@@ -391,17 +394,25 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
         return 0;
     auto &z = e->zones[zone];
-    if (z.pluck || !z.piano.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
+    if (z.pluck || (!z.isPiano && !z.sample.curve.empty()) ||
+        !z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, z.loop))
         return 0;
     z.isPiano = true;
     return 1;
+}
+int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
+    if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size())
+        return 0;
+    auto &z = e->zones[zone];
+    return !z.pluck && !z.isPiano &&
+           z.sample.setup(pairs, count, z.samples.data(), z.frames, z.channels, 0);
 }
 int ns_pluck(ns_engine *e, int zone, int kind) {
     if (!e || e->frames || zone < 0 || static_cast<size_t>(zone) >= e->zones.size() ||
         (kind != NS_GUITAR && kind != NS_MUSIC_BOX))
         return 0;
     auto &z = e->zones[zone];
-    if (z.channels != 1 || z.isPiano || z.pluck)
+    if (z.channels != 1 || z.isPiano || z.pluck || !z.sample.curve.empty())
         return 0;
     z.pluck = kind;
     return 1;

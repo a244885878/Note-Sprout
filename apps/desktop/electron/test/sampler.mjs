@@ -6,15 +6,22 @@ const audio = createRequire(import.meta.url)(process.argv[2])
 const rate = 48000
 
 // 只调用离线接口，测试不创建设备或输出音频文件。
-function render(zone, profile, seconds, offset = 0, size = rate) {
+function render(zone, profile, seconds, offset = 0, size = rate, route = 'piano') {
   const { wave, frames, loop, hz, key, channels, tuning } = zone
   assert.equal(audio.init(1), 1)
   try {
     const index = audio.zone(wave, frames, channels, loop, hz)
     assert.equal(index, 0)
-    if (tuning) assert.equal(audio.piano(index, new Float64Array(tuning.flat())), 1)
+    if (tuning) {
+      const configure = route === 'piano' ? audio.piano : audio.tuning
+      assert.equal(configure(index, new Float64Array(tuning.flat())), 1)
+    }
     assert.equal(audio.send(8, 0, profile, 0, 0, 0, 0, 0, 0), 1)
-    assert.equal(audio.send(0, 1, index, key, 1, 0, seconds, offset, 82), 1)
+    const lead = route === 'lead'
+    assert.equal(
+      audio.send(0, 1, index, key, lead ? 0 : 1, 0, seconds, offset, 82, ...(lead ? [0, 0.1] : [])),
+      1,
+    )
     // 改回原声时已触发的按键不应变调。
     assert.equal(audio.send(8, 0, 0, 0, 0, 0, 0, 0, 0), 1)
     const length = Math.round((seconds - offset) * rate)
@@ -65,6 +72,14 @@ function checkTuning() {
     for (let i = 240; i < seek.length; i++)
       assert.ok(Math.abs(seek[i] - both[both.length - seek.length + i]) < 2e-6)
   }
+  // 乐器分区有独立的校音路径，钢琴开关和录音伴奏之外的手弹均不受影响。
+  const lead = render(zone, 0, 2, 0, rate, 'lead')
+  assert.equal(pitch(lead), 440)
+  assert.deepEqual(lead, render(zone, 3, 2, 0, 133, 'lead'))
+  assert.deepEqual(original, render(zone, 3, 2, 0, 151, 'manual'))
+  const resumed = render(zone, 0, 2, 0.07, 173, 'lead')
+  for (let i = 240; i < resumed.length; ++i)
+    assert.ok(Math.abs(resumed[i] - lead[lead.length - resumed.length + i]) < 2e-6)
   audio.init(1)
   audio.zone(zone.wave, pcm.length, 1, 4800, 440)
   const scratch = new Float32Array(260).fill(1)
@@ -83,15 +98,25 @@ function checkTuning() {
   assert.ok(block.every((value) => value === 0))
   assert.deepEqual([scratch[0], scratch[1], scratch[258], scratch[259]], [1, 1, 1, 1])
   assert.equal(audio.send(8, 0, 256, 0, 0, 0, 0, 0, 0), 0)
+  audio.close()
+  audio.init(1)
+  assert.equal(audio.zone(zone.wave, pcm.length, 1, 4800, 440), 0)
   for (const points of [
     [0.1, 0, 0, 1],
     [0.3, NaN],
     [0.01, 200],
     [0.6, 10],
-  ])
+  ]) {
     assert.equal(audio.piano(0, new Float64Array(points)), 0)
-  for (const points of [new Uint8Array(), new Float64Array(1), new Float64Array(130)])
+    assert.equal(audio.tuning(0, new Float64Array(points)), 0)
+  }
+  for (const points of [new Uint8Array(), new Float64Array(1), new Float64Array(130)]) {
     assert.throws(() => audio.piano(0, points))
+    assert.throws(() => audio.tuning(0, points))
+  }
+  assert.equal(audio.tuning(0, new Float64Array(zone.tuning.flat())), 1)
+  assert.equal(audio.pluck(0, 1), 0)
+  assert.equal(audio.piano(0, new Float64Array()), 0)
   audio.close()
   console.log('PASS: piano 445 -> 440 Hz, seeks, block sizes, unaffected instruments, input bounds')
 }

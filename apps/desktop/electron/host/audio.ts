@@ -26,6 +26,7 @@ type Addon = {
   init(version: number): number
   zone(samples: Uint8Array, frames: number, channels: number, loop: number, hz: number): number
   piano(index: number, points: Float64Array): number
+  tuning(index: number, points: Float64Array): number
   pluck(index: number, kind: number): number
   stage(samples: Uint8Array, frames: number, channels: number, hz: number): number
   discard(): void
@@ -72,16 +73,15 @@ export function openAudio(
           const pcm = view.byteOffset % 2 ? Uint8Array.from(view) : view
           const index = addon.zone(pcm, frames, channels, loop, hz)
           if (index < 0) throw new Error('采样分区损坏')
-          if (
-            (bank === 'Grand' || name === 'piano') &&
-            !addon.piano(index, new Float64Array(tuning.flat()))
-          )
-            throw new Error('钢琴采样校正数据损坏')
-          if (
-            (name === 'acoustic' || name === 'box') &&
-            !addon.pluck(index, name === 'acoustic' ? 1 : 2)
-          )
-            throw new Error('拨弦采样配置无效')
+          if (bank === 'Grand' || name === 'piano') {
+            if (!addon.piano(index, new Float64Array(tuning.flat())))
+              throw new Error('钢琴采样校正数据损坏')
+          } else if (name === 'acoustic' || name === 'box') {
+            if (!addon.pluck(index, name === 'acoustic' ? 1 : 2))
+              throw new Error('拨弦采样配置无效')
+          } else if (tuning.length && !addon.tuning(index, new Float64Array(tuning.flat()))) {
+            throw new Error('乐器采样校音数据损坏')
+          }
           return { key, index }
         }),
       )
