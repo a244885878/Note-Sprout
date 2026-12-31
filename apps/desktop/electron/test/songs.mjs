@@ -6,6 +6,7 @@ import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
 import { verifyContour, verifyDecay, verifyHandover } from './contour.mjs'
 import { verifyIntonation } from './intonation.mjs'
+import { verifySpectrum } from './quality.mjs'
 import { verifyPlucked } from './plucked.mjs'
 import { verifySinging } from './accompaniment.mjs'
 import { continuous } from './continuous.mjs'
@@ -202,6 +203,10 @@ async function verify(paths, band) {
     logLevel: 'silent',
   })
   try {
+    if (band) {
+      const { toneLabels } = await modules.ssrLoadModule('/src/piano/timbres.ts')
+      verifySpectrum(load, toneLabels)
+    }
     const { readPair } = await modules.ssrLoadModule('/electron/renderer/import.ts')
     const { plan } = await modules.ssrLoadModule('/electron/renderer/compare/plan.ts')
     const { phrasePlan, interpret } = await modules.ssrLoadModule(

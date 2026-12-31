@@ -1,4 +1,5 @@
 #include "lead.h"
+#include "resample.h"
 #include <cmath>
 
 namespace lead {
@@ -109,15 +110,18 @@ void Attack::prepare(const int16_t *data, int frames, int channels, int loop, do
         select((width + longer) / 2);
 }
 
-void PeakMap::include(const std::vector<int16_t> &pcm, int channels, int loop, bool interleaved) {
+void PeakMap::include(const std::vector<int16_t> &pcm, int channels, int loop, bool interleaved,
+                      std::vector<float> *observed) {
     if (pcm.empty())
         return;
     const int frames = static_cast<int>(pcm.size()) / channels;
     const int blocks = (frames + hop - 1) / hop;
     const int stride = interleaved ? channels : 1;
+    if (observed)
+        observed->resize(blocks);
     peaks.resize(std::max(peaks.size(), static_cast<std::size_t>(blocks + 1)));
     for (int i = 0; i < blocks; ++i) {
-        // 左右节点都包含整窗和下一采样，线性插值也不会低估窗口里的峰值。
+        // 左右节点共用整窗与下一采样。原伴奏保持线性插值，琴音还要复核采样间的峰值。
         int high = 0;
         const auto end = std::min(frames, (i + 1) * hop + 1);
         for (int ch = 0; ch < channels; ++ch) {
@@ -125,11 +129,23 @@ void PeakMap::include(const std::vector<int16_t> &pcm, int channels, int loop, b
             for (int k = i * hop; k < end; ++k)
                 high = std::max(high, std::abs(int(data[k * stride])));
         }
-        const auto peak = high / 32768.f;
+        const auto raw = high / 32768.f;
+        float peak = raw;
+        if (!interleaved && high > 0) {
+            const int repeat = loop < frames ? loop : 0;
+            for (int ch = 0; ch < channels; ++ch) {
+                const auto *data = pcm.data() + ch * frames;
+                const auto value = sampling::reconstructedPeak(data, frames, repeat, i * hop, end, raw);
+                peak = std::max(peak, value);
+            }
+        }
+        if (observed)
+            (*observed)[i] = peak;
         peaks[i] = std::max(peaks[i], peak);
         peaks[i + 1] = std::max(peaks[i + 1], peak);
     }
-    // 每窗最多改变约 1.2 dB。跨循环也提前收拢，避免遇到瞬态时突然缩小音量。
+    // 原伴奏的每窗变化仍限制在约 1.2 dB。琴音按重建峰值提前收拢，
+    // 峰前后每窗最多约 1.94 dB，避免一个窄峰压住整次触弦。
     const int count = static_cast<int>(peaks.size()) - 1;
     auto connect = [&] {
         if (!loop)
@@ -141,14 +157,15 @@ void PeakMap::include(const std::vector<int16_t> &pcm, int channels, int loop, b
     connect();
     for (int pass = 0; pass < (loop ? 2 : 1); ++pass) {
         for (int i = 1; i <= count; ++i)
-            peaks[i] = std::max(peaks[i], peaks[i - 1] * .87f);
+            peaks[i] = std::max(peaks[i], peaks[i - 1] * (interleaved ? .87f : .8f));
         for (int i = count; i > 0; --i)
-            peaks[i - 1] = std::max(peaks[i - 1], peaks[i] * .87f);
+            peaks[i - 1] = std::max(peaks[i - 1], peaks[i] * (interleaved ? .87f : .8f));
         connect();
     }
 }
 
-void Response::measure(const int16_t *samples, int frames, int channels, int loop) {
+void Response::measure(const int16_t *samples, int frames, int channels, int loop,
+                       const std::vector<float> &peaks) {
     level.fill(1);
     masked.fill(1);
     held.fill(1);
@@ -210,34 +227,28 @@ void Response::measure(const int16_t *samples, int frames, int channels, int loo
         const double loss = 10 * std::log10((head + 1) / (early / (1200 * channels) + 1));
         held[0] = static_cast<float>(std::pow(10., std::clamp(.7 * loss, -2., 6.) / 20));
     }
-    // 对稳定段按处理后的实际峰值留余量。晚到的运弓峰值不能再次压低句首。
-    // 线性插值不会超出相邻端点，循环后的增益也要计入。
+    // 复用按 5 ms 统计的重建峰值。演奏时起音增益会回落，按同一小窗
+    // 两侧的实际增益预留空间，不将第一帧的补偿套在稍后才出现的峰上。
     const auto repeat = *std::max_element(held.begin() + std::min(last, frames / stride), held.end());
     heldPeak = 0;
-    for (int i = 0; i <= last && i * stride < frames; ++i) {
-        const auto end = i == last ? frames : std::min(frames, (i + 1) * stride);
+    for (std::size_t j = 0; j < peaks.size(); ++j) {
+        const auto start = int(j) * PeakMap::hop;
+        const auto i = std::min(last, start / stride);
+        const auto end = std::min(frames, start + PeakMap::hop);
         const auto next = held[std::min(last, i + 1)];
         auto gain = std::max(held[i], next);
+        if (!i) {
+            const auto slope = (next - held[0]) / stride;
+            gain = held[0] + slope * (slope > 0 ? end : start);
+        }
         if (loop && end >= loop)
             gain = std::max(gain, repeat);
-        int peak = 0;
-        for (int ch = 0; ch < channels; ++ch)
-            for (int k = i * stride; k < end; ++k) {
-                const auto sample = std::abs(static_cast<int>(samples[ch * frames + k]));
-                if (!i && (!loop || k < loop)) {
-                    // 最初 100 ms 内的补偿会随起音回落，不能把开头的补偿
-                    // 和接近稳定段时才出现的峰值相乘。两者按同一帧计算。
-                    const auto factor = held[0] + (next - held[0]) * (double(k) / stride);
-                    heldPeak = std::max(heldPeak, factor * sample / 32768.);
-                } else
-                    peak = std::max(peak, sample);
-            }
-        heldPeak = std::max(heldPeak, gain * peak / 32768.);
+        heldPeak = std::max(heldPeak, double(gain) * peaks[j]);
     }
     measureOpening(samples, frames, channels, head);
     body.clear();
     if (loop && channels == 1)
-        measureBody(samples, frames, loop, head);
+        measureBody(samples, frames, loop, head, peaks);
 }
 
 // 采样首段的强弱并不代表连奏切入时的音量。加载时按实际包络累计，
@@ -285,7 +296,8 @@ double Response::lineGain(double entry, double ratio, double seconds) const {
 }
 
 // 只测原录音。比较稳定段内 40 ms 与邻近 240 ms 的功率，保留自然起伏和缓慢的强弱。
-void Response::measureBody(const int16_t *pcm, int frames, int loop, double head) {
+void Response::measureBody(const int16_t *pcm, int frames, int loop, double head,
+                           const std::vector<float> &peaks) {
     if (frames < 32 * hop || frames > 48000 || loop < 16 * hop || frames - loop < 8 * hop || head <= 1)
         return;
     // 以 10 ms 为单位累计功率。最后一个分析窗按原路径继续读取循环段。
@@ -304,12 +316,13 @@ void Response::measureBody(const int16_t *pcm, int frames, int loop, double head
     for (int i = 0; i < 10; ++i)
         changes[i] = held[0] + (held[1] - held[0]) * (i * .1f);
     int count = 0;
-    // 两个插值端点都要给原始峰值留出空间。
+    // 两个增益端点都覆盖重建波峰，包括循环接缝处的前瞻窗口。
     const auto room = [&](int from, int until) {
-        int high = 1;
-        for (int k = from; k <= std::min(frames - 1, until); ++k)
-            high = std::max(high, std::abs(int(pcm[k])));
-        return heldPeak * 32768 / high;
+        float high = 1 / 32768.f;
+        const int end = std::min(frames - 1, until) / PeakMap::hop;
+        for (int i = from / PeakMap::hop; i <= end; ++i)
+            high = std::max(high, peaks[i]);
+        return heldPeak / high;
     };
     for (int i = 10; i < n; ++i) {
         const auto power = [&](int radius) {

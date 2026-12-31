@@ -18,6 +18,7 @@
 
 #include "capture_test.h"
 #include "motion_test.h"
+#include "quality_test.h"
 
 // 立体声基频在前 80 ms 漂移，泛音稳定。只在默认主奏校正，并确保续奏从同一帧接入。
 static void pianoHead() {
@@ -801,6 +802,11 @@ static void vocalTrack() {
 }
 
 int main() {
+    quality();
+    spectralEdges();
+    leadHeadroom();
+    seamPeak();
+    localPeak();
     vocalTrack();
     captureTest();
     plucked();

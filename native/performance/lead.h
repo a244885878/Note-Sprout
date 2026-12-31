@@ -45,7 +45,8 @@ struct Attack {
 struct PeakMap {
     static constexpr int hop = 120;
     std::vector<float> peaks;
-    void include(const std::vector<int16_t> &pcm, int channels, int loop = 0, bool interleaved = false);
+    void include(const std::vector<int16_t> &pcm, int channels, int loop = 0,
+                 bool interleaved = false, std::vector<float> *observed = nullptr);
     float at(double phase) const {
         const auto position = phase / hop;
         const auto i = static_cast<std::size_t>(position);
@@ -65,7 +66,8 @@ struct Response {
     // 起音后 480 ms 内的累计功率，每 5 ms 一个点，已计入持续音包络。
     static constexpr int block = 120, blocks = 96;
     std::array<float, blocks + 1> opening{};
-    void measure(const int16_t *samples, int frames, int channels, int loop);
+    void measure(const int16_t *samples, int frames, int channels, int loop,
+                 const std::vector<float> &peaks);
     double lineGain(double entry, double ratio, double seconds) const;
     static constexpr int hop = 240;
     std::vector<float> body;
@@ -76,7 +78,8 @@ struct Response {
     }
 
   private:
-    void measureBody(const int16_t *pcm, int frames, int loop, double head);
+    void measureBody(const int16_t *pcm, int frames, int loop, double head,
+                     const std::vector<float> &peaks);
     void measureOpening(const int16_t *samples, int frames, int channels, double head);
 };
 

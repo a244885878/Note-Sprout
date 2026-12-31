@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "resample.h"
 #include "tap.h"
 #include "lead.h"
 #include <memory>
@@ -30,7 +31,7 @@ struct Zone {
     int pluck = 0;
     double strength = 0, rms = 0, peak = 0, attack = 0;
     // 在注册采样的控制线程上测量起音的前 200 毫秒。声道按平面排列。
-    void measure() {
+    void measure(const std::vector<float> &observed = {}) {
         const int count = std::min(4800, frames);
         double energy = 0, early = 0;
         for (int ch = 0; ch < channels; ++ch) {
@@ -44,11 +45,26 @@ struct Zone {
         }
         rms = std::sqrt(energy / (channels * count));
         attack = std::sqrt(early / (channels * (count / 2)));
+        const auto estimate = [&](int size, float high) {
+            const int repeat = size == frames ? loop : 0;
+            float value = high;
+            for (int ch = 0; ch < channels; ++ch) {
+                const auto *data = samples.data() + ch * frames;
+                value = std::max(value, sampling::reconstructedPeak(data, size, repeat, 0, size, high));
+            }
+            return value;
+        };
         // 弓弦和管乐可能在起音之后才达到峰值，保留渐强空间。
-        int maximum = 0;
-        for (const auto s : samples)
-            maximum = std::max(maximum, std::abs(int(s)));
-        peak = maximum / 32768.;
+        if (observed.empty()) {
+            // 本地扩展没有逐窗增益图，加载时直接复核整段采样间的峰值。
+            int maximum = 0;
+            for (const auto s : samples)
+                maximum = std::max(maximum, std::abs(int(s)));
+            peak = estimate(frames, maximum / 32768.f);
+        } else
+            peak = *std::max_element(observed.begin(), observed.end());
+        // 起奏只看前 200 ms，不把后面的渐强用于限制前面的弱起。
+        strength = estimate(count, static_cast<float>(strength));
     }
     double demoLevel(double level, double target, double seconds, bool sustained, bool struck) const {
         if (target <= 0 || rms < 1e-6)
@@ -122,6 +138,7 @@ struct KeyUp {
     const Zone *sample = nullptr;
     double phase = 0, step = 0;
     float level = 0, stop = 0;
+    const sampling::Filter *filter = nullptr;
 };
 struct Voice {
     uint32_t id = 0;
@@ -141,6 +158,8 @@ struct Voice {
     bool band = false;
     float warmth = 0;
     float recovery = 1, ceiling = 0;
+    const sampling::Filter *filter = nullptr;
+    bool wrapped = false;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -149,21 +168,28 @@ float limit(float value) {
 float interpolate(int16_t a, int16_t b, double t) {
     return static_cast<float>((a + (b - a) * t) / 32768.);
 }
-float strike(const Zone &z, const int16_t *p, int ch, int k, int next, double fraction, float warmth) {
-    const auto dry = interpolate(p[k], p[next], fraction);
-    if (!warmth || k + 1 >= lead::Attack::length || z.touch.soft.empty())
+template <int channels>
+std::array<float, channels> strike(const Zone &z, const sampling::Filter &filter, const int16_t *data,
+                                   int frames, int loop, bool wrapped, double phase, float warmth) {
+    const int k = static_cast<int>(phase);
+    auto dry = filter.read<channels>(data, frames, loop, wrapped, k, phase - k);
+    if (!warmth || k + filter.span >= lead::Attack::length || z.touch.soft.empty())
         return dry;
-    const auto *soft = z.touch.soft.data() + ch * lead::Attack::length;
-    return dry + warmth * (interpolate(soft[k], soft[k + 1], fraction) - dry);
+    const auto soft =
+        filter.read<channels>(z.touch.soft.data(), lead::Attack::length, 0, false, k, phase - k);
+    for (int ch = 0; ch < channels; ++ch)
+        dry[ch] += warmth * (soft[ch] - dry[ch]);
+    return dry;
 }
-float monoStrike(const Zone &z, const std::vector<int16_t> &data, double phase, float warmth) {
-    const auto k = static_cast<int>(phase);
-    const auto next = k + 1 < static_cast<int>(data.size()) ? k + 1 : (z.loop ? z.loop : k);
-    return strike(z, data.data(), 0, k, next, phase - k, warmth);
+float monoStrike(const Zone &z, const sampling::Filter &filter, const std::vector<int16_t> &data,
+                 bool wrapped, double phase, float warmth) {
+    return strike<1>(z, filter, data.data(), static_cast<int>(data.size()), z.loop, wrapped, phase,
+                     warmth)[0];
 }
 // 在发送指令的控制线程上恢复琴箱，不在音频回调里回放整段历史。
 // 最慢模态的时间常数为 41 ms，半秒前的振动已衰减到约百万分之五。
-pluck::History guitarHistory(const Zone &z, unsigned rate, const ns_command &c, float warmth) {
+pluck::History guitarHistory(const Zone &z, const sampling::Bank &bank, unsigned rate, const ns_command &c,
+                             float warmth) {
     const double pitch = 440 * std::exp2((c.midi - 69) / 12.);
     const double step = 24000. / rate * pitch / z.hz;
     const double end = c.offset * 24000 * pitch / z.hz;
@@ -171,29 +197,42 @@ pluck::History guitarHistory(const Zone &z, unsigned rate, const ns_command &c, 
         return {};
     const auto count = std::min<uint64_t>(std::llround(c.offset * rate), rate / 2);
     auto phase = std::max(0., end - count * step);
+    const auto &filter = bank.forStep(step);
+    bool wrapped = false;
     pluck::Voice body;
     body.tuneBody(rate, c.velocity / 127.);
     for (uint64_t i = 0; i < count; ++i) {
-        if (phase >= z.frames)
+        if (phase >= z.frames) {
+            if (!z.loop)
+                break;
             phase = z.loop + std::fmod(phase - z.loop, z.frames - z.loop);
-        body.sound(monoStrike(z, z.samples, phase, warmth));
+            wrapped = true;
+        }
+        body.sound(monoStrike(z, filter, z.samples, wrapped, phase, warmth));
         phase += step;
     }
     return body.history;
 }
-void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr, bool lead = false,
-         float warmth = 0, const int16_t *line = nullptr) {
+void mix(const Zone &z, const sampling::Filter &filter, bool wrapped, double phase, float gain,
+         float *out, float *stem = nullptr, bool lead = false, float warmth = 0,
+         const int16_t *line = nullptr) {
     const int k = static_cast<int>(phase);
-    const int next = k + 1 < z.frames ? k + 1 : (z.loop ? z.loop : k);
-    const bool head = lead && k + 1 < piano::Sample::headFrames && !z.sample.head.empty();
+    const bool head = lead && k + filter.span < piano::Sample::headFrames && !z.sample.head.empty();
     const auto *data = head ? z.sample.head.data() : (line ? line : z.samples.data());
     const int stride = head ? piano::Sample::headFrames : z.frames;
-    for (int ch = 0; ch < 2; ++ch) {
-        const auto *p = data + (z.channels == 2 ? ch * stride : 0);
-        const auto sample = gain * strike(z, p, z.channels == 2 ? ch : 0, k, next, phase - k, warmth);
-        out[ch] += sample;
-        if (stem)
-            stem[ch] += sample;
+    const int loop = head ? 0 : z.loop;
+    float left, right;
+    if (z.channels == 2) {
+        const auto samples = strike<2>(z, filter, data, stride, loop, wrapped, phase, warmth);
+        left = gain * samples[0];
+        right = gain * samples[1];
+    } else
+        left = right = gain * strike<1>(z, filter, data, stride, loop, wrapped, phase, warmth)[0];
+    out[0] += left;
+    out[1] += right;
+    if (stem) {
+        stem[0] += left;
+        stem[1] += right;
     }
 }
 } // namespace
@@ -201,6 +240,7 @@ void mix(const Zone &z, double phase, float gain, float *out, float *stem = null
 struct ns_engine {
     explicit ns_engine(unsigned hz) : rate(hz), strings(hz) {}
     const unsigned rate;
+    const sampling::Bank &filters = sampling::Bank::shared();
     piano::Strings strings;
     std::vector<Zone> zones;
     // staging 和 banks 只由控制端修改。音频线程只读已发布的不可变采样。
@@ -223,6 +263,12 @@ struct ns_engine {
     std::array<Message, 2048> queue{};
     std::atomic<unsigned> head{0}, tail{0};
     std::atomic<bool> overflow{false};
+    // 弓弦和管乐连续换音时，前一音的余振和下一个字头共用剩余空间。
+    // 在同一块里累加两个声道和预估峰值，不假设前后音的起收时长相等。
+    struct LineFrame {
+        float signal[2]{}, peak = 0, room = 0;
+    };
+    std::array<LineFrame, 512> lineMix{};
     std::array<Voice, 160> voices{};
     uint64_t cursor = 0;
     float volume = 0.65f, target = 0.65f;
@@ -415,10 +461,12 @@ struct ns_engine {
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
-                v->release = {&up, 0, 24000. / rate * pitch / up.hz,
-                              static_cast<float>(0.075 * v->level), 0};
+                const double step = 24000. / rate * pitch / up.hz;
+                v->release = {&up, 0, step, static_cast<float>(0.075 * v->level), 0,
+                              &filters.forStep(step)};
             }
             if (z.pluck) {
+                v->filter = &filters.forStep(v->step);
                 v->pluck.begin(z.pluck, rate, pitch, c.velocity, c.offset, z.strength, v->level,
                                v->sustain.fade, v->envelope.source ? v->envelope.support : -1.);
                 if (z.pluck == NS_GUITAR && c.offset > 0 && v->envelope.source)
@@ -436,6 +484,23 @@ struct ns_engine {
                     message.line.attack && message.motion.active() && !z.voiced.curve.empty()
                         ? z.voiced
                         : z.sample;
+                double fastest = v->step;
+                if ((settings & NS_TUNE) && !sample.curve.empty()) {
+                    double factor = 0;
+                    for (const auto &point : sample.curve)
+                        factor = std::max(factor, point.ratio);
+                    fastest *= factor;
+                }
+                // 循环校音的斜率和原唱的速度曲线会同时作用于同一采样点。
+                if (message.line.attack && message.motion.active()) {
+                    const auto &rates = message.motion.rate;
+                    fastest *= *std::max_element(rates.begin(), rates.end());
+                    double slope = 0;
+                    for (const auto &point : z.tuning.points)
+                        slope = std::max(slope, point.slope);
+                    fastest *= 1 + slope * z.tuning.scale;
+                }
+                v->filter = &filters.forStep(fastest);
                 v->sustain.begin(sample, settings, z.loop, rate, v->phase, v->step, v->level);
             }
             break;
@@ -521,10 +586,11 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
         return -1;
     e->zones.push_back({{data, data + frames * channels}, frames, channels, loop, hz, {}});
     auto &z = e->zones.back();
-    z.measure();
-    z.response.measure(z.samples.data(), z.frames, z.channels, z.loop);
+    std::vector<float> observed;
+    z.peaks.include(z.samples, z.channels, z.loop, false, &observed);
+    z.measure(observed);
+    z.response.measure(z.samples.data(), z.frames, z.channels, z.loop, observed);
     z.touch.prepare(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
-    z.peaks.include(z.samples, z.channels, z.loop);
     z.peaks.include(z.touch.soft, z.channels, z.loop);
     return static_cast<int>(e->zones.size() - 1);
 }
@@ -695,7 +761,7 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     message.shape = shape;
     message.warmth = warmth;
     if (shape.after && c.offset > 0 && e->zones[c.zone].pluck == NS_GUITAR)
-        message.guitar = guitarHistory(e->zones[c.zone], e->rate, c, message.warmth);
+        message.guitar = guitarHistory(e->zones[c.zone], e->filters, e->rate, c, message.warmth);
     return e->push(message);
 }
 int ns_send(ns_engine *e, ns_command c) {
@@ -844,14 +910,21 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
     std::fill_n(out, 2 * frames, 0.f);
     unsigned count = 0;
     auto oldest = e->bank ? e->bank->revision : 0;
-    auto voices = [&](bool coupled) {
+    const auto leadRoom = [&](uint64_t now) {
+        // 默认主音量 .65 下给合奏留到 .91，低于软限幅起点 .93。
+        if (!e->track || now < e->from || now >= e->until)
+            return 1.4f;
+        const auto sample = e->offset + (now - e->from) * 22050. / e->rate;
+        return 1.4f - e->backingGain * e->track->peaks.at(sample);
+    };
+    auto voices = [&](bool coupled, unsigned begin, unsigned limit, ns_engine::LineFrame *lines = nullptr) {
         for (auto &v : e->voices) {
             if (!v.id || v.coupled != coupled)
                 continue;
             // 尚未到起音时间的声部也持有它排入队列时的录音。
             if (v.bank)
                 oldest = std::min(oldest, v.bank->revision);
-            if (v.start >= e->cursor + frames)
+            if (v.start >= e->cursor + limit)
                 continue;
             const auto &z = v.zone >= local ? v.bank->entries[v.zone - local] : e->zones[v.zone];
             const bool ring = v.envelope.source && !v.envelope.attack && !z.ring.empty();
@@ -859,13 +932,13 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
             const bool tune = expressive && !z.tuning.points.empty();
             const auto *line = expressive && !z.aligned.empty() ? z.aligned.data() : nullptr;
             const auto size = ring ? static_cast<int>(z.ring.size()) : z.frames;
-            if (v.start >= e->cursor) {
+            if (v.start >= e->cursor + begin) {
                 ++e->started;
                 if (v.zone >= local)
                     ++e->localStarts;
             }
-            const auto first = v.start > e->cursor ? static_cast<unsigned>(v.start - e->cursor) : 0;
-            for (unsigned i = first; i < frames; ++i) {
+            const auto first = static_cast<unsigned>(std::max(v.start, e->cursor + begin) - e->cursor);
+            for (unsigned i = first; i < limit; ++i) {
                 // 共鸣琴音经琴弦网络后整体抄入主奏轨，其他声部分别累加。
                 auto *stem = tap && !coupled ? tap->channel(i, v.band) : nullptr;
                 if (e->cursor + i >= v.end && v.envelope.source) {
@@ -881,7 +954,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     if (up.sample) {
                         if (!up.phase)
                             ++e->localStarts;
-                        mix(*up.sample, up.phase, up.level, out + 2 * i, stem);
+                        mix(*up.sample, *up.filter, false, up.phase, up.level, out + 2 * i, stem);
                         up.phase += up.step;
                         up.level -= up.stop;
                         if (up.phase >= up.sample->frames || up.level <= 0)
@@ -902,6 +975,7 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         v.id = 0;
                         break;
                     }
+                    v.wrapped = true;
                     v.phase = z.loop + std::fmod(v.phase - z.loop, z.frames - z.loop);
                 }
                 const auto phase = tune && v.phase >= z.loop
@@ -910,23 +984,25 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 auto amplitude = static_cast<float>(v.gain * v.level);
                 if (v.envelope.source)
                     amplitude *= v.envelope.next(e->cursor + i, v.end, phase);
-                if (v.recovery > 1.001f) {
-                    auto budget = v.ceiling;
-                    const auto now = e->cursor + i;
-                    if (e->track && now >= e->from && now < e->until) {
-                        const auto sample = e->offset + (now - e->from) * 22050. / e->rate;
-                        // 默认主音量 .65 下给合奏留到 .91，低于软限幅起点 .93。
-                        const auto bed = e->backingGain * e->track->peaks.at(sample);
-                        budget = std::min(budget, 1.4f - bed);
+                auto *target = lines && v.envelope.attack ? &lines[i - begin] : nullptr;
+                if (v.recovery > 1.001f || target) {
+                    const auto peak = z.peaks.at(phase);
+                    if (v.recovery > 1.001f) {
+                        const auto room = target ? target->room : leadRoom(e->cursor + i);
+                        const auto budget = std::min(v.ceiling, room);
+                        const auto original = static_cast<float>(v.level) * v.envelope.unshaped;
+                        const auto high = std::max(amplitude, original) * peak;
+                        amplitude *= std::clamp(budget / std::max(1e-7f, high), 1.f, v.recovery);
                     }
-                    const auto original = static_cast<float>(v.level) * v.envelope.unshaped;
-                    const auto reference = std::max(amplitude, original);
-                    const auto peak = reference * z.peaks.at(phase);
-                    amplitude *= std::clamp(budget / std::max(1e-7f, peak), 1.f, v.recovery);
+                    if (target)
+                        target->peak += amplitude * peak;
                 }
-                if (v.pluck.kind || ring) {
+                if (target) {
+                    mix(z, *v.filter, v.wrapped, phase, amplitude, target->signal, nullptr, true,
+                        v.warmth, line);
+                } else if (v.pluck.kind || ring) {
                     const auto &data = ring ? z.ring : z.samples;
-                    const auto sample = monoStrike(z, data, v.phase, v.warmth);
+                    const auto sample = monoStrike(z, *v.filter, data, v.wrapped, v.phase, v.warmth);
                     const auto value = (ring ? sample : v.pluck.sound(sample)) * amplitude;
                     out[2 * i] += value;
                     out[2 * i + 1] += value;
@@ -935,8 +1011,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                         stem[1] += value;
                     }
                 } else {
-                    mix(z, phase, amplitude, out + 2 * i, stem, v.envelope.source != nullptr,
-                        v.warmth, line);
+                    mix(z, *v.filter, v.wrapped, phase, amplitude, out + 2 * i, stem,
+                        v.envelope.source != nullptr, v.warmth, line);
                 }
                 v.sustain.advance(v.phase, v.step, v.level, v.envelope.ratio);
                 if (v.pluck.transient && !--v.pluck.transient)
@@ -946,20 +1022,46 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     break;
                 }
             }
-            if (v.id)
+            if (v.id && limit == frames)
                 ++count;
         }
     };
     // 先混入参与共鸣的琴声。其他乐器、原声对照和伴奏随后加入。
     if (e->strings.active() || std::any_of(e->voices.begin(), e->voices.end(),
                                            [](const Voice &v) { return v.id && v.coupled; })) {
-        voices(true);
+        voices(true, 0, frames);
         e->strings.apply(out, frames, e->pedal);
         if (tap)
             for (unsigned i = 0; i < frames; ++i)
                 std::copy_n(out + 2 * i, 2, tap->channel(i, false));
     }
-    voices(false);
+    const bool hasLines = std::any_of(e->voices.begin(), e->voices.end(), [&](const Voice &v) {
+        return v.id && v.envelope.attack && v.start < e->cursor + frames;
+    });
+    if (!hasLines)
+        voices(false, 0, frames);
+    else {
+        for (unsigned begin = 0; begin < frames;) {
+            const auto length = std::min(frames - begin, static_cast<unsigned>(e->lineMix.size()));
+            for (unsigned j = 0; j < length; ++j)
+                e->lineMix[j] = {{}, 0, leadRoom(e->cursor + begin + j)};
+            voices(false, begin, begin + length, e->lineMix.data());
+            for (unsigned j = 0; j < length; ++j) {
+                const auto &line = e->lineMix[j];
+                const auto i = begin + j;
+                // 与伴奏及其他琴键分开，只收窄超出实际余量的主奏。
+                const auto gain = line.peak > line.room ? line.room / line.peak : 1.f;
+                auto *stem = tap ? tap->channel(i, false) : nullptr;
+                for (int ch = 0; ch < 2; ++ch) {
+                    const auto sample = line.signal[ch] * gain;
+                    out[2 * i + ch] += sample;
+                    if (stem)
+                        stem[ch] += sample;
+                }
+            }
+            begin += length;
+        }
+    }
     e->oldest.store(oldest, std::memory_order_release);
     uint64_t backing = 0;
     float peak = e->peak.load();
