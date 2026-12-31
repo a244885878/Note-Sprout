@@ -92,6 +92,8 @@ async function optional<T>(fn: () => Promise<T>, ms: number) {
   if (ms <= 0) return
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    // Infinity 不能传给 setTimeout，计时器溢出会让完整分析立即回退。
+    if (ms === Infinity) return await fn()
     return await Promise.race([
       fn(),
       new Promise<undefined>((resolve) => {
@@ -112,9 +114,9 @@ globalThis.onmessage = async ({ data }: MessageEvent<Input>) => {
       const { retryPitch } = await import(/* @vite-ignore */ url)
       data.resources = await retryPitch((value: RetryProgress) => globalThis.postMessage(value))
     }
-    // 同一个 Worker 内按需加载两个本机模型。额外核对与基频分析共用
-    // 等待预算，慢设备或缺少某个模型时仍保留已完成的分轨和谱面。
-    const deadline = performance.now() + 20000
+    // 网页共用等待预算。桌面端由创建 Worker 的线程负责取消和超时，
+    // 避免忙时把未复核的尾段当成没有起音。缺少模型时仍可回退。
+    const deadline = import.meta.env.MODE === 'desktop' ? Infinity : performance.now() + 20000
     const source = data.detector + '?v=' + analysisVersion + '&resources=1'
     if (data.backing) {
       await instrument(data, data.backing, source)

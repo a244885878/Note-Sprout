@@ -8,7 +8,7 @@ import { demoTrack } from '../../library/score/phrasing'
 import { recover } from '../layers/residual'
 import { maxAudioBytes } from './audio'
 import VocalWorker from './vocal.worker?worker&inline'
-import { analysisResource, type Download, type RetryProgress } from './resources'
+import { analysisResource, analysisTimeout, type Download, type RetryProgress } from './resources'
 
 type VocalTake = { sheet: ReturnType<typeof import('./vocalScore').vocalScore> }
 export type Recovered = Pick<Song, 'solo' | 'vocal' | 'harmony'> & { fallback?: true }
@@ -54,7 +54,8 @@ export async function rebuildVoice(
         // 只在主动重试时按下载进度续期，自动选用旧曲仍限制等待时间。
         if (!onDownload || signal.aborted) return
         window.clearTimeout(timeout)
-        timeout = window.setTimeout(stop, 30000)
+        const analyzing = 'ready' in data && import.meta.env.MODE === 'desktop'
+        timeout = window.setTimeout(stop, analyzing ? analysisTimeout : 30000)
         onDownload('ready' in data ? undefined : data)
         return
       }

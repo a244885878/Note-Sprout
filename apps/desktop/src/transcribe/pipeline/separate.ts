@@ -2,7 +2,7 @@ import { analyzeSolo, checkDuration, maxAudioBytes, maxAudioSeconds, type Melody
 import { clearSolo } from '../pitch/pitch'
 import type { Stems, vocalScore, instrumentalScore } from './vocalScore'
 import VocalWorker from './vocal.worker?worker&inline'
-import { analysisResource, type Download, type PitchResources } from './resources'
+import { analysisResource, analysisTimeout, type Download, type PitchResources } from './resources'
 
 export type ImportOptions = {
   mode: 'auto' | 'solo' | 'song' | 'instrumental'
@@ -75,7 +75,7 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
     function monitor() {
       if (!worker) return
       window.clearTimeout(timer)
-      timer = window.setTimeout(fail, 180000)
+      timer = window.setTimeout(fail, analysisTimeout)
       worker.onerror = worker.onmessageerror = fail
     }
     signal.addEventListener('abort', abort, { once: true })

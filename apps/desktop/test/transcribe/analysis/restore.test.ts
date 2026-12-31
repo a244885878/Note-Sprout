@@ -32,11 +32,11 @@ vi.mock('../../../src/transcribe/pipeline/vocal.worker?worker&inline', () => ({
   default: class {
     onmessage?: (event: { data: unknown }) => void
     postMessage(input: { detector: string; retry?: boolean }) {
-      detect(input.detector)
+      const elapsed = detect(input.detector) ?? 52000
       if (input.retry) {
         setTimeout(() => this.onmessage?.({ data: { received: 1200000, total: 15214386 } }), 19000)
         setTimeout(() => this.onmessage?.({ data: { ready: true } }), 36000)
-        setTimeout(() => this.onmessage?.({ data: { sheet: automatic().sheet } }), 52000)
+        setTimeout(() => this.onmessage?.({ data: { sheet: automatic().sheet } }), elapsed)
         return
       }
       this.onmessage?.({ data: { sheet: automatic().sheet } })
@@ -87,6 +87,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 test('载入曲库不读音频，首次选用当前自动谱只复核一次，不重新识别人声或改动原谱', async () => {
@@ -557,6 +558,21 @@ test('主动重试音高时按实际流量续期，取消后不接收完成消�
   await vi.advanceTimersByTimeAsync(40000)
   expect(await stopped).toBeUndefined()
   expect(progress).toHaveBeenCalledTimes(2)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test.each([
+  ['desktop', 78000, true],
+  ['desktop', 217000, false],
+  ['production', 78000, false],
+] as const)('主动重试 %s 到 %i ms 时按模型就绪后的分析时限处理', async (mode, elapsed, ok) => {
+  vi.stubEnv('MODE', mode)
+  vi.useFakeTimers()
+  const { song } = saved(automatic({ vocalAnalysis: 'periodic' }))
+  detect.mockReturnValueOnce(elapsed)
+  const result = rebuildVoice(song, original, backing, signal, vi.fn())
+  await vi.advanceTimersByTimeAsync(elapsed)
+  expect(!!(await result)).toBe(ok)
   expect(vi.getTimerCount()).toBe(0)
 })
 
