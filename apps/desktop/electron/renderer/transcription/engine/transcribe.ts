@@ -15,6 +15,7 @@ export type Decision = {
   transitionMs: number
   landingMs: number
   releaseMs: number
+  shortSupport: number
 }
 
 function describe(note: Note, e: Evidence) {
@@ -42,6 +43,7 @@ function describe(note: Note, e: Evidence) {
     transitionMs: (note.tail ?? 0) * tick,
     landingMs: (start.landing ?? 0) * tick,
     releaseMs: (note.release ?? 0) * tick,
+    shortSupport: note.shortSupport ?? 0,
   }
   const velocity = Math.round(40 + 50 * unit((peak - e.vocal.reference + 23) / 28))
   return { decision, velocity }

@@ -1,3 +1,4 @@
+import { shortVowel, type Nucleus } from '../evidence/attack/nucleus.ts'
 import { approach, maxApproach, release } from '../phrase/approach.ts'
 import { keys, lowestKey, tick } from '../input.ts'
 import type { Evidence } from '../evidence/blend.ts'
@@ -11,6 +12,7 @@ type Start = {
   edge: Boundary
   until?: number
   landing?: number
+  core?: Nucleus
 }
 export type Note = {
   key: number
@@ -18,6 +20,7 @@ export type Note = {
   end: number
   tail?: number
   release?: number
+  shortSupport?: number
 }
 type Path = { value: number; last: Note | undefined }
 type Active = {
@@ -39,6 +42,7 @@ function close(s: Active, key: number, end: number, duration: number): Path | un
       if (!s.mature || oldest.value > s.mature.value) s.mature = oldest
     }
   }
+  let shortSupport = 0
   let start = s.mature,
     value = start?.value ?? -Infinity
   for (const trial of s.recent) {
@@ -49,12 +53,20 @@ function close(s: Active, key: number, end: number, duration: number): Path | un
       Math.max(0, 140 - ms) ** 2 *
       0.00048 *
       (trial.edge.detached ? 1 - 0.65 * trial.edge.onset ** 2 : 1)
-    if (trial.value - penalty > value) {
+    // 必须走完整个稳定元音才能减免。越接近常规时值，减免越小。
+    // 保留短音也需要在同一路径竞争中胜过休止和前一音的延续。
+    const support =
+      trial.core && end >= trial.core.until && ms < 140
+        ? trial.core.strength * unit((140 - ms) / 45)
+        : 0
+    const score = trial.value - penalty + support * (0.9 * penalty + 1.25)
+    if (score > value) {
       start = trial
-      value = trial.value - penalty
+      value = score
+      shortSupport = support
     }
   }
-  if (start) return { last: { key, start, end }, value: value + s.sum }
+  if (start) return { last: { key, start, end, shortSupport }, value: value + s.sum }
 }
 
 function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary): Start {
@@ -162,7 +174,12 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       start.value -= s.sum
       s.recent.push(start)
     }
-    for (const key of choices) enter(key, begin(from, rest, key, i, boundary(e, i, key)))
+    for (const key of choices) {
+      const start = begin(from, rest, key, i, boundary(e, i, key))
+      const core = shortVowel(e, i, key, start.edge)
+      if (core) start.core = core
+      enter(key, start)
+    }
     if (turn) {
       const start = begin(from, rest, turn.key, i, boundary(e, i, turn.origin))
       start.value += turn.credit
