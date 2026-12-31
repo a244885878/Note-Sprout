@@ -1,7 +1,7 @@
 import type { EnhancementTask } from '../../src/importer/enhanceCore'
 import { runEnhancement as webReview } from '../../src/importer/runEnhancement'
 import { studio } from './audio'
-import type { ReviewTask } from '../host/reviewRequest'
+import { reviewLength, type ReviewTask } from '../host/reviewRequest'
 
 let seq = 0
 
@@ -18,10 +18,11 @@ export async function inspect(
   const cancel = () => api.cancelReview(id)
   signal.addEventListener('abort', cancel, { once: true })
   try {
-    const output = await api.review({ id, mode, pcm, notes: Int32Array.from(notes.flat()) })
+    const request = { id, mode, pcm, notes: Int32Array.from(notes.flat()) }
+    const output = await api.review(request)
     signal.throwIfAborted()
     if (output === null) throw new DOMException('已取消人声复核', 'AbortError')
-    if (!(output instanceof Int32Array) || output.length !== notes.length * 4)
+    if (!(output instanceof Int32Array) || output.length !== reviewLength(request))
       throw new Error('复核结果长度不符')
     return output
   } finally {

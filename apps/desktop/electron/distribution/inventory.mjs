@@ -38,10 +38,16 @@ function fixed(files, strict) {
     'renderer/downloads/NoteSprout-Converter.html',
   ])
     expected.set(name, null)
+  expected.set(
+    'WORLD-LICENSE.txt',
+    '6921ef0a65a931509b4055075fd847d7257c4094609075dd0615e8e997215f7e',
+  )
   for (const name of filesIn(join(desktop, 'electron/host')))
     if (name.endsWith('.ts') && !name.endsWith('.d.ts'))
       expected.set(name.slice(0, -3) + '.js', null)
   for (const name of banks) expected.set('renderer/banks/' + name, approved.assets[name])
+  for (const [name, hash] of Object.entries(approved.syllables))
+    expected.set('renderer/electron/models/' + name, hash)
   for (const [name, hash] of Object.entries(approved.public)) expected.set('renderer/' + name, hash)
   const included = {}
   for (const group of ['voice', 'lyrics']) {

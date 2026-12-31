@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "inspect.h"
+#include "voice.h"
 #include "phrasing.h"
 #include <algorithm>
 #include <cstdio>
@@ -779,7 +780,28 @@ static void oneShot() {
     std::puts("PASS: one-shot resonance, pitch, offset and fallback at 4 rates");
 }
 
+static void vocalTrack() {
+    constexpr int rate = 22050;
+    CHECK(notesprout::contourFrames(360 * rate) == 72000);
+    for (int size : {1, 661, rate - 1, rate, 10 * rate, 10 * rate + 1, 11 * rate + 97}) {
+        std::vector<int16_t> pcm(size);
+        for (int i = 0; i < size; i++)
+            pcm[i] = std::lround(7000 * std::sin(6.283185307179586 * 440 * i / rate));
+        const int count = notesprout::contourFrames(size);
+        std::vector<int32_t> out(count + 1, -1);
+        notesprout::voiceContour(pcm.data(), size, out.data());
+        CHECK(out.back() == -1);
+        for (int i = 0; i < count; ++i) {
+            CHECK(out[i] >= 0);
+            if (i >= 15 && i + 15 < count)
+                CHECK(std::abs(out[i] - 6900) <= 4);
+        }
+    }
+    std::puts("PASS: continuous voice pitch, partial frames and ten-second seams");
+}
+
 int main() {
+    vocalTrack();
     captureTest();
     plucked();
     guitarResume();

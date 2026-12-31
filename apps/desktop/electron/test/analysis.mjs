@@ -30,6 +30,7 @@ export async function analysis(page, app) {
     const next = api.review({ ...input, id: 4 })
     api.cancelReview(3)
     const result = await next
+    const pitch = await api.review({ ...input, id: 5, notes: new Int32Array(), mode: 'contour' })
     return [
       invalid,
       (await cancelled) === null,
@@ -38,9 +39,11 @@ export async function analysis(page, app) {
       result?.length,
       input.pcm.length,
       input.notes[3],
+      pitch?.length,
+      pitch?.[100],
     ]
   })
-  assert.deepEqual(cases, [true, true, true, true, 12, 22050, 66])
+  assert.deepEqual(cases, [true, true, true, true, 12, 22050, 66, 200, 6900])
   // 合成的单键诊断信号。连续六分钟的输入只驻留内存，覆盖真实音高分析路径。
   await page.evaluate(() => {
     const pcm = new Int16Array(360 * 22050)
@@ -50,7 +53,7 @@ export async function analysis(page, app) {
     const notes = new Int32Array(4 * 1440)
     for (let i = 0; i < 1440; i++) notes.set([i * 250, i * 250 + 210, 69, 70], i * 4)
     globalThis.pendingReview = globalThis.noteSprout
-      .review({ id: 5, mode: 'performance', notes, pcm })
+      .review({ id: 6, mode: 'performance', notes, pcm })
       .then(
         (output) => output?.length ?? 0,
         () => -1,

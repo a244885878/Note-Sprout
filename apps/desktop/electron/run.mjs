@@ -92,6 +92,7 @@ async function compile(out) {
     join(out, 'Node-API-LICENSE.txt'),
   )
   copyFileSync(resolve(desktop, '../../LICENSE'), join(out, 'LICENSE'))
+  copyFileSync(join(cache, 'world/LICENSE.txt'), join(out, 'WORLD-LICENSE.txt'))
   writeFileSync(
     join(out, 'package.json'),
     JSON.stringify({

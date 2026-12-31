@@ -88,12 +88,19 @@ export async function separate(page, app, args) {
             const sheet = request.result.find((item) => item.data?.title === '分轨复核验收')?.data
               ?.sheet
             db.close()
-            resolve([sheet?.nativeVersion, sheet?.performanceVersion, sheet?.phrasing?.length])
+            resolve([
+              sheet?.nativeVersion,
+              sheet?.performanceVersion,
+              sheet?.phrasing?.length,
+              sheet?.melodyVersion,
+              sheet?.expression?.length,
+            ])
           }
         }
       }),
   )
   assert.ok(info[0] === 1 && info[1] === 6 && info[2] > 0, '未保存完整复核结果')
+  assert.ok(info[3] === 1 && info[4] === info[2], '人声谱与实际落键没有一起复核')
   const before = await stats()
   await click('播放示范')
   await button('暂停示范').waitFor()

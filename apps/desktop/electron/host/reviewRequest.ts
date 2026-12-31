@@ -1,9 +1,21 @@
-export const modes = { performance: 0, timing: 1, layers: 2, boundary: 3, pitch: 4 } as const
+export const modes = {
+  performance: 0,
+  timing: 1,
+  layers: 2,
+  boundary: 3,
+  pitch: 4,
+  contour: 5,
+} as const
 export type ReviewTask = {
   id: number
   pcm: Int16Array
   notes: Int32Array
   mode: keyof typeof modes
+}
+
+// 整轨复核不传原谱，每 5 ms 返回一帧基频音分。旧协议仍为每音四列。
+export function reviewLength({ mode, pcm, notes }: Omit<ReviewTask, 'id'>) {
+  return mode === 'contour' ? Math.ceil((pcm.length * 200) / 22050) : notes.length
 }
 
 // 只接受完整视图，不把视图之外的文件内容、曲名和歌词交给子进程。
@@ -21,7 +33,7 @@ export function isReview(input: unknown): input is ReviewTask {
     pcm.byteLength !== pcm.buffer.byteLength ||
     !(pcm.buffer instanceof ArrayBuffer) ||
     !(notes instanceof Int32Array) ||
-    !notes.length ||
+    (mode === 'contour') !== (notes.length === 0) ||
     notes.length % 4 ||
     notes.length > 8000 * 4 ||
     notes.byteLength !== notes.buffer.byteLength ||

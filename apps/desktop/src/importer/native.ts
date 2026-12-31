@@ -28,7 +28,7 @@ export const nativeDownloads = [
 
 type VocalDraft = Extract<Definition, { format: 'JSON' }>
 
-function automatic(data: Definition): data is VocalDraft {
+export function automatic(data: Definition): data is VocalDraft {
   return (
     data.format === 'JSON' &&
     data.backing === true &&
@@ -287,7 +287,7 @@ export async function applyResult(
 
 // 所有拆音、合音和换键都已完成。两遍校准使用最终按键和相同的原声时间窗。
 // 先去掉上一版的自动补偿，保留原力度、重音和音高曲线。第二遍只补偿剩余偏差。
-async function calibrate(
+export async function calibrate(
   track: Phrasing,
   curves: unknown[],
   pcm: ArrayBuffer,

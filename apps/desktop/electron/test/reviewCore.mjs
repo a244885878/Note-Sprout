@@ -114,6 +114,16 @@ const invalid = [
   ].map((fields) => [tone, new Int32Array(fields), 0]),
 ]
 for (const args of invalid) assert.throws(() => review(...args))
+// 整轨基频不能以已有音符为边界，否则漏掉的音永远不会进入复核。
+const empty = new Int32Array()
+assert.throws(() => review(tone, key, 5))
+assert.throws(() => review(tone, empty, 0))
+assert.throws(() => review(tone, empty, 6))
+const track = review(tone, empty, 5)
+assert.equal(track.length, 200)
+assert.ok(track.slice(10, -10).every((cents) => Math.abs(cents - 6900) <= 4))
+assert.ok(review(new Int16Array(rate), empty, 5).every((v) => v === 0))
+assert.equal(review(new Int16Array(rate + 1), empty, 5).length, 201)
 for (const offset of [0, 359000]) {
   const signal = new Int16Array(rate * (offset / 1000 + 1))
   signal.set(tone, signal.length - tone.length)

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { isReview } from '../electron/host/reviewRequest'
-import { runEnhancement } from '../electron/renderer/review'
+import { inspect, runEnhancement } from '../electron/renderer/review'
 import type { EnhancementTask } from '../src/importer/enhanceCore'
 
 const api = vi.hoisted(() => ({ review: vi.fn(), cancelReview: vi.fn(), web: vi.fn() }))
@@ -42,6 +42,19 @@ it('在主进程拒绝非完整的 PCM 视图、越界音符、重叠、异常�
     ].map((fields) => ({ notes: Int32Array.from(fields) })),
   ])
     expect(isReview({ ...job, ...part })).toBe(false)
+})
+
+it('整轨基频不传曲谱，截断结果和错用逐音协议都不能进入修谱', async () => {
+  const pcm = new Int16Array(22051)
+  const job = { id: 1, mode: 'contour', notes: new Int32Array(), pcm }
+  expect(isReview(job)).toBe(true)
+  expect(isReview({ ...job, notes: new Int32Array([0, 100, 69, 80]) })).toBe(false)
+  expect(isReview({ ...job, mode: 'pitch' })).toBe(false)
+  const run = () => inspect('contour', pcm, [], new AbortController().signal)
+  api.review.mockResolvedValueOnce(new Int32Array(200)).mockResolvedValueOnce(new Int32Array(201))
+  await expect(run()).rejects.toThrow('长度')
+  expect(await run()).toHaveLength(201)
+  expect(api.web).not.toHaveBeenCalled()
 })
 
 it('将复核结果还原为导入流程要求的四列，按原样保留输入谱和 PCM', async () => {

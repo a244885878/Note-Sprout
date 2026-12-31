@@ -42,6 +42,7 @@ for (const [name] of manifest.files) {
 const notices = readFileSync(join(file, 'renderer/THIRD-PARTY.md'), 'utf8')
 assert.ok(notices.includes('music-metadata') && notices.includes('signalsmith-stretch'))
 assert.match(readFileSync(join(file, 'miniaudio-LICENSE.txt'), 'utf8'), /MIT No Attribution/)
+assert.match(readFileSync(join(file, 'WORLD-LICENSE.txt'), 'utf8'), /Copyright .*M\. Morise/)
 const resources = dirname(file)
 const base = process.platform === 'darwin' ? resources : appPath
 for (const name of ['LICENSE', 'LICENSES.chromium.html']) assert.ok(existsSync(join(base, name)))

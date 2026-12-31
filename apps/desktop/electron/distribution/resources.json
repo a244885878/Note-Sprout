@@ -13,6 +13,10 @@
     "sprout.svg": "7c05936e44d99fb835b61f27340f5e2f26ad596d822eb05d25e15efad2c5e074",
     "windowsill.jpg": "d36e6207256068b95c5ce4b6ec667d8a4cd190da824064f49df05a2d3c3a45ff"
   },
+  "syllables": {
+    "syllables-LICENSE.txt": "17299c1339b9d34683ba215df58caff43bfafadc0f3a1942e863c4540b04e56e",
+    "syllables.onnx": "b963792f7a3f628a0abe6726e07a571abdc585c3344bb7dfaecb17b489f9d1ad"
+  },
   "public": {
     "Enhance-LICENSE.txt": "b1436c16e8c651be25bfc4c699225bf7c88d0737bcbaa557e71852a2ead4770d",
     "FluidR3-LICENSE.txt": "2c32fec804c1a8e98975931a3f01f93e334854ac430fad0a1251086f729fd6d6",

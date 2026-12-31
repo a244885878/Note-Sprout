@@ -39,6 +39,12 @@ export default defineConfig(({ command, mode }) => ({
             './runEnhancement': fileURLToPath(
               new URL('./electron/renderer/review.ts', import.meta.url),
             ),
+            './native': fileURLToPath(
+              new URL('./electron/renderer/transcription/review.ts', import.meta.url),
+            ),
+            '../importer/native': fileURLToPath(
+              new URL('./electron/renderer/transcription/review.ts', import.meta.url),
+            ),
           }
         : {}),
     },

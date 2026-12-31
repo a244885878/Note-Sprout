@@ -124,6 +124,11 @@ export function desktopBuild(outDir) {
       handler({ dir }) {
         if (!dir || dir !== outDir) throw Error('桌面构建输出目录无效')
         copyBanks(dir)
+        copyGroup(
+          join(desktop, 'electron/models'),
+          join(dir, 'electron/models'),
+          approved.syllables,
+        )
         publicResources(join(desktop, 'public'), dir)
       },
     },
