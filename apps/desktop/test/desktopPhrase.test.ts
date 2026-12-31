@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createNative } from '../electron/renderer/audio'
 import { backingLevel, phraseTarget, prepareMix } from '../electron/renderer/demoMix'
+import { shapePhrases } from '../electron/renderer/phraseDynamics'
 import { finishRelease, phraseRelease } from '../electron/renderer/phraseRelease'
 import { linePoints, type Command, type LeadLine, type Studio } from '../electron/host/bridge'
 import { toneLabels, type Tone } from '../src/piano/timbres'
@@ -69,6 +70,65 @@ it('全部音色按整句字头起伏，保持原有时间、力度分区和可�
     expect(notes.map((n) => n.leadRms)).toEqual(play(pcm, track, tone).map((n) => n.leadRms))
   }
   expect(track).toEqual(original)
+})
+
+it('长句逐步推进再回落，整句的力度差大于单独字头，保留轻重对称性', () => {
+  const track = Array.from({ length: 25 }, (_, i) => {
+    const n = phrase()[2]!
+    n.start = i * 0.2
+    n.seconds = 0.2
+    n.velocity = 74 - Math.abs(i - 12)
+    const c = n.expression!
+    c.pianoAccentDb = 0.1
+    c.levels = Array(20).fill(1)
+    c.brightness = Array(20).fill(35)
+    c.cents = Array(20).fill(0)
+    return n
+  })
+  const pcm = bed()
+  const levels = play(pcm, track).map((n) => 20 * Math.log10(n.leadRms!))
+  expect(levels[12]! - levels[0]!).toBeGreaterThan(2.3)
+  for (let i = 0; i < 12; i++) {
+    expect(levels[i]).toBeCloseTo(levels[24 - i]!)
+    expect(levels[i + 1]! - levels[i]!).toBeGreaterThan(0.1)
+    expect(levels[i + 1]! - levels[i]!).toBeLessThan(0.4)
+  }
+})
+
+it('伴奏托起轻带音时，紧邻的重音仍有空间，不能再把轻带音压下去', () => {
+  const track = phrase()
+  for (const n of track) n.expression!.levels.fill(1)
+  const weak = track[3]!
+  weak.velocity -= 12
+  weak.expression!.pianoAccentDb = -1
+  const target = new Float64Array(track.length).fill(10 ** (-23 / 20))
+  target[3] = 10 ** (-22 / 20)
+  const floor = new Float64Array(track.length).fill(-36)
+  floor[3] = -22
+  const boost = new Float64Array(track.length)
+  shapePhrases(track, target, floor, boost)
+  const levels = Array.from(target, (rms, i) => 20 * Math.log10(rms) + boost[i]!)
+  expect(levels[3]).toBeCloseTo(-22)
+  for (const i of [2, 4]) {
+    expect(levels[i]! - levels[3]!).toBeGreaterThan(0.55)
+    expect(boost[i]).toBeLessThanOrEqual(2.25)
+  }
+})
+
+it('留白达到收句条件时，下一句的重音不再改变前一句的力度', () => {
+  const first = phrase()
+  const next = phrase().map((n) => ({ ...n, start: n.start + 2.1 + 0.165 }))
+  const track = [...first, ...next]
+  const gains = () => {
+    const target = new Float64Array(track.length).fill(0.08)
+    const floor = new Float64Array(track.length).fill(-36)
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost)
+    return boost.slice(0, first.length)
+  }
+  const before = gains()
+  for (const n of next) n.velocity += 18
+  expect(gains()).toEqual(before)
 })
 
 function linkedPair() {

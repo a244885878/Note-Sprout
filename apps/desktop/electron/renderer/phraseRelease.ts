@@ -1,6 +1,7 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
 import type { LeadContour, LeadLine } from '../host/bridge'
 import { expressionOffset } from './vocalTiming'
+import { phrasePause } from './phraseDynamics'
 
 const unit = (x: number) => Math.max(0, Math.min(1, x))
 
@@ -14,7 +15,7 @@ export function phraseRelease(note: DemoEvent, next: DemoEvent | undefined, spee
     (next &&
       (!next.expression?.brightness ||
         next.expression.backingDb === undefined ||
-        noteGap(note, next) < 0.165))
+        noteGap(note, next) < phrasePause))
   )
     return
   const { levels, step } = curve

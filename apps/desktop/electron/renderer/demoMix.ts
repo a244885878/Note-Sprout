@@ -68,6 +68,8 @@ export function phraseTarget(
   const note = track[index]!
   const curve = note.expression
   if (curve?.backingDb === undefined || !curve.brightness) return
+  // 换气时乐队仍在演奏，伴奏测量窗可以延续到 200 ms。这里只借用时间范围，
+  // 不把下一句的力度和重音带进来。
   const joined = (left: DemoEvent | undefined, right: DemoEvent | undefined) =>
     left?.expression?.backingDb !== undefined &&
     right?.expression?.backingDb !== undefined &&
@@ -142,7 +144,9 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
     const attack = windowLevel(pcm, start + 221, Math.min(end, start + 3087)) ?? head
     const whole = windowLevel(pcm, start, end) ?? head
     const decay = Math.max(0, Math.min(2.7, (n.seconds - 0.35) / 0.175))
-    floor[i] = Math.max(whole + decay, attack - 0.4) + trim - 5.5
+    // 短音的字头和整音大多重合，少预留最多 0.6 dB 的长音衰减余量。
+    const short = Math.max(0, Math.min(1, (0.35 - n.seconds) / 0.175))
+    floor[i] = Math.max(whole + decay, attack - 0.4) + trim - 5.5 - 0.6 * short
     if (n.seconds < 0.1) continue
     // 长音的后半段很安静时，整音可能漏掉开头持续一百多毫秒的遮蔽。
     // 同样要求两窗确认，短窗的阈值再提高 0.5 dB。
