@@ -80,6 +80,9 @@ export function boundary(e: Evidence, i: number, key: number): Boundary {
   // 网格偏移改变同音重起。仅有闭合或仅有模型尖峰仍走普通竞争。
   if (detached && v.change && v.contrast > 0.35 && word > 0.45)
     repeat = Math.max(repeat, 0.68 + 0.32 * onset)
+  // 与已有起音证据取较强者，不给同一处换字重复加权。
+  const vowel = e.vowels[i]
+  if (vowel?.key === key) repeat = Math.max(repeat, vowel.strength)
   const event = e.openings[i]
   if (event) {
     const edge = openingEdge(e.vocal, event, i, k, repeat)

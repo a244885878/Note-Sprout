@@ -2,6 +2,7 @@ import { glides } from '../phrase/motion.ts'
 import { keys, lowestKey, tick, type Recording } from '../input.ts'
 import { observe, type Lane } from './channel.ts'
 import { similarity, type Matches } from '../phrase/similarity.ts'
+import { vowelChanges } from './attack/vowel/change.ts'
 import { openings } from './attack/closure.ts'
 import { pitchPreference, preference } from './pitch/chroma.ts'
 import { overlap } from './pitch/overlap.ts'
@@ -10,6 +11,7 @@ export type Evidence = {
   vocal: Lane
   mix: Lane
   matches: Matches
+  vowels: ReturnType<typeof vowelChanges>
   openings: ReturnType<typeof openings>
   /** 每 10 ms 每个键相对于休止的发声收益。 */
   scores: Float32Array
@@ -87,6 +89,7 @@ export function gather(input: Recording, duration: number, signal?: AbortSignal)
     vocal,
     mix,
     matches,
+    vowels: vowelChanges(vocal, mix, signal),
     openings: openings(vocal, signal),
     ...emissions(vocal, mix, matches, signal),
   }

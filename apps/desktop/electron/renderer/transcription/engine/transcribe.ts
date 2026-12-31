@@ -15,6 +15,7 @@ export type Decision = {
   transitionMs: number
   landingMs: number
   releaseMs: number
+  vowelSupport: number
   stepSupport: number
   shortSupport: number
   overlapMs: number
@@ -37,6 +38,7 @@ function describe(note: Note, e: Evidence) {
   }
   const len = end - start.at
   const support = unit((0.8 * vocal + 0.2 * mix) / len)
+  const vowel = e.vowels[start.at]
   const decision: Decision = {
     from: prev?.end !== start.at ? 'rest' : prev.key === key ? 'repeat' : 'change',
     support,
@@ -47,6 +49,8 @@ function describe(note: Note, e: Evidence) {
     transitionMs: (note.tail ?? 0) * tick,
     landingMs: (start.landing ?? 0) * tick,
     releaseMs: (note.release ?? 0) * tick,
+    vowelSupport:
+      prev?.end === start.at && prev.key === key && vowel?.key === key ? vowel.strength : 0,
     stepSupport: start.stepSupport ?? 0,
     shortSupport: note.shortSupport ?? 0,
     overlapMs,
