@@ -1,3 +1,4 @@
+import { continuousTone } from './periodicity.ts'
 import type { Direct } from './focus.ts'
 export type Measurements = {
   direct?: Direct
@@ -23,6 +24,21 @@ export function pauseEdges(first: number, last: number) {
 }
 
 export const pitchFrame = (ms: number) => Math.max(0, Math.round((ms * 22.05) / 256))
+
+// 逐键持续声采用原始 256 样本帧，不能和 5 ms 的基频帧共用下标。
+// 两个键都在持续发声时，仅凭单音高模型切换不能认定已经换了主音。
+export function keyLevels(map: Uint8Array, start: number, end: number, key: number, other: number) {
+  const first = pitchFrame(start),
+    last = Math.min(map.length / 176, pitchFrame(end))
+  let own = 0,
+    extra = 0
+  for (let i = first; i < last; i++) {
+    own += map[88 * i + key - 21]!
+    extra += map[88 * i + other - 21]!
+  }
+  const size = Math.max(1, last - first) * 255
+  return { own: own / size, extra: extra / size }
+}
 
 export const frame = (ms: number) => Math.max(0, Math.round(ms / 5))
 
@@ -260,6 +276,7 @@ export function measure({
     floor,
     range,
     interrupted,
+    continuousTone: (time: number, key: number) => continuousTone(pcm, time, key),
     restBefore,
     pause,
     peak,

@@ -130,6 +130,8 @@ export async function separate(page, app, args) {
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.reload()
   await click('我的曲库')
+  await button('选择曲目 分轨复核验收').waitFor()
+  assert.equal(await button('重新识别 分轨复核验收').count(), 0, '本版复核结果被当成旧谱')
   await click('选择曲目 分轨复核验收')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.locator('[aria-label="播放示范"][aria-disabled="false"]').first().waitFor()
@@ -158,7 +160,7 @@ export async function separate(page, app, args) {
       }),
   )
   assert.ok(native === 1 && performanceVersion === 6 && notes?.length, '未保存完整复核结果')
-  assert.ok(melody === 1 && curves === notes.length, '人声谱与表情没有一起复核')
+  assert.ok(melody === 2 && curves === notes.length, '人声谱与表情没有一起复核')
   const before = await stats()
   const demo = await playDemo(app, button, seconds)
   const after = await stats()

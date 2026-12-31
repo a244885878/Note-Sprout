@@ -254,7 +254,14 @@ export default function SongRow({
           >
             {listening ? '收起原音' : '试听原音'}
           </Button>
-          {(song.legacyInstrumental || song.legacyVoice) && (
+          {((import.meta.env.MODE === 'desktop' &&
+            entry.data?.format === 'JSON' &&
+            entry.data.backing &&
+            !entry.data.sheet.title &&
+            !song.solo.instrumental &&
+            entry.data.sheet.melodyVersion === 1) ||
+            song.legacyInstrumental ||
+            song.legacyVoice) && (
             <Button
               type="link"
               size="small"

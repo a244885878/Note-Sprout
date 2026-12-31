@@ -164,3 +164,23 @@ it('同一时间的两个持续音跨分析窗仍可同时读到，保留末尾�
   } as unknown as ort.InferenceSession
   await expect(simultaneous(ort, missing, pcm)).rejects.toThrow('多音高测量不完整')
 }, 30000)
+
+it('与原生人声测量共用高音范围，短句越过 860 Hz 时不把高音漏掉或折低八度', async () => {
+  ort.env.wasm.numThreads = 1
+  // 每段用独立相位，检查稳定位置，保留边缘的过渡窗。
+  const hz = [440, 880, 987.77, 440]
+  const samples = Int16Array.from({ length: 22050 }, (_, i) => {
+    const time = i / 22050
+    const frequency = hz[Math.floor(time * 4)]!
+    const phase = 2 * Math.PI * frequency * (time % 0.25)
+    return Math.round(7600 * Math.sin(phase) + 2400 * Math.sin(2 * phase))
+  })
+  await withModel('../../../public/pitch/swift-f0-0.3.0.onnx', async (model) => {
+    const track = await fundamental(ort, model, resample(samples))
+    for (const [i, midi] of [69, 81, 83, 69].entries()) {
+      const at = 2 * Math.round((i * 250 + 125) / 16)
+      expect(Math.abs(track[at]! - midi)).toBeLessThan(0.25)
+      expect(track[at + 1]!).toBeGreaterThan(0.6)
+    }
+  })
+})

@@ -42,7 +42,9 @@ export async function fundamental(ort: Runtime, session: Session, voice: Float32
     const { pitch, confidence } = await session.run({
       audio: new ort.Tensor('float32', x, [1, x.length]),
       fmin: scalar(70),
-      fmax: scalar(860),
+      // 与 native/analysis/voice.cpp 中 WORLD 的上限一致。
+      // 过低的上限会让 880 Hz 等高音丢失用于双路核对的置信度。
+      fmax: scalar(1050),
     })
     // SwiftF0 0.3.0 的频率是双精度，置信度是单精度。按模型实际
     // 输出核对两条轨的完整帧数，避免把缺失的一段当作无声。

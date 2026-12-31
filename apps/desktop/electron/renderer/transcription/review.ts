@@ -15,6 +15,7 @@ import { studio } from '../playback/audio'
 import { traceVoice } from './trace'
 import { channels, measureSong } from './analysis/measure'
 import { expressions } from './curves'
+import { shortContacts } from './phrase/rapid/contacts'
 
 export {
   applyResult,
@@ -69,21 +70,21 @@ export async function enhanceHere(
   }
   touchChanges += old.size
   const changed = !!(touchChanges || pitchChanges)
-  const expression = changed
-    ? await calibrate(
-        notes,
-        expressions(source, curves, notes, pcm, samples, result.voice),
-        pcm.buffer,
-        samples,
-        signal,
-      )
+  const measuredCurves = changed
+    ? expressions(source, curves, notes, pcm, samples, result.voice)
     : curves
+  const { curves: phrased, contacts } = shortContacts(result.voice, notes, measuredCurves)
+  const expression =
+    changed || contacts.length
+      ? await calibrate(notes, phrased, pcm.buffer, samples, signal)
+      : curves
   signal.throwIfAborted()
   const sections = changed ? reviewedSections(base.sheet, notes) : base.sheet.sections
-  const nativeKey = await fileKey(
-    new Blob([JSON.stringify([base.sheet.nativeKey, 'voice-1', notes])]),
-    signal,
-  )
+  // 主动另存时要区分仅衔接有变化的版本。没有新增实测值时沿用
+  // 旧摘要，同一原音的常规导入仍按文件内容判重。
+  const identity: unknown[] = [base.sheet.nativeKey, 'voice-1', notes]
+  if (contacts.length) identity.push(contacts)
+  const nativeKey = await fileKey(new Blob([JSON.stringify(identity)]), signal)
   return {
     data: {
       ...base,
@@ -91,7 +92,7 @@ export async function enhanceHere(
         ...base.sheet,
         nativeVersion: 1,
         performanceVersion: 6,
-        melodyVersion: 1,
+        melodyVersion: 2,
         nativeKey,
         phrasing: notes,
         expression,

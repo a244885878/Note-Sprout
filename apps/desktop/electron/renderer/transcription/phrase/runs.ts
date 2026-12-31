@@ -1,3 +1,4 @@
+import { fadingTail, oneTone } from './rapid/continuity.ts'
 import type { Phrasing } from '../../../../src/library/score/phrasing'
 import { heldVowel, newSyllable } from './articulation.ts'
 import { frame, pitchFrame as tick, type Voice } from '../analysis/frames.ts'
@@ -188,12 +189,14 @@ export function vocalRuns(v: Voice, notes: Phrasing) {
   for (const [i, note] of notes.entries()) {
     const prev = out.at(-1),
       next = notes[i + 1]
+    if (prev && fadingTail(v, prev, note)) continue
     const simultaneous = prev && note[0] - prev[1] <= 12 ? overlap(v, prev, note) : undefined
     if (prev && simultaneous !== undefined) {
       if (simultaneous === note[2]) prev[3] = note[3]
       prev[2] = simultaneous
       prev[1] = note[1]
-    } else if (prev && next && continues(v, prev, note, next)) prev[1] = note[1]
+    } else if (prev && (oneTone(v, prev, note) || (next && continues(v, prev, note, next))))
+      prev[1] = note[1]
     else out.push(note)
   }
   for (let i = 1; i < out.length; ++i) {

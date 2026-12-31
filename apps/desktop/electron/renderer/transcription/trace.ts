@@ -1,9 +1,11 @@
+import { rapidRestarts } from './phrase/rapid/reattacks.ts'
+import { alignTransitions, recoverTransitions, transitions } from './phrase/rapid/transitions.ts'
 import { vocalRuns } from './phrase/runs.ts'
 import { newSyllable } from './phrase/articulation.ts'
 import { inserted, joinVowels, restarts, steps, sustain } from './phrase/connections.ts'
 import type { Phrasing } from '../../../src/library/score/phrasing'
 import { frame, measure, type Voice, type Measurements } from './analysis/frames.ts'
-import { leadNotes, verifiedKey } from './phrase/lead.ts'
+import { leadNotes, shortLanding, verifiedKey } from './phrase/lead.ts'
 import { position } from './analysis/focus.ts'
 export type { Measurements }
 
@@ -388,15 +390,21 @@ export function traceVoice(data: Measurements, source: Phrasing) {
       return { notes: source, voice, verified: false }
     return { notes, voice, verified: true }
   }
-  const candidates = joinVowels(voice, landings(voice, leadNotes(voice, source)))
+  const turns = transitions(voice)
+  const aligned = alignTransitions(voice, leadNotes(voice, source), turns)
+  const candidates = joinVowels(voice, landings(voice, aligned))
   // 先拆出独立起声，防止长音吞掉前面的短音。按新边界分别纠音后，
   // 再检查同键是否真的起了两次。初稿里几毫秒的间隔本身不是合音依据。
   recover(voice, candidates)
-  for (const n of candidates) n[2] = verifiedKey(voice, n[0], n[1], n[2])
+  for (const [i, n] of candidates.entries())
+    n[2] = verifiedKey(voice, n[0], n[1], n[2], candidates[i + 1])
   const separated = clean(voice, candidates)
   steps(voice, separated)
+  recoverTransitions(voice, separated, turns)
   restarts(voice, separated)
+  rapidRestarts(voice, separated)
   const notes = vocalRuns(voice, separated)
+  for (const [i, note] of notes.entries()) shortLanding(voice, note, notes[i + 1])
   sustain(voice, notes)
   if (!notes.length || notes.length > 8000) throw new Error('可用人声音符数量异常')
   return { notes, voice, verified: true }
