@@ -1,3 +1,4 @@
+import { attach } from '../../electron/renderer/singing/attach'
 import { analysisVersion, instrumentalVersion } from '../transcribe/version'
 import { arrange } from '../library/arrangement'
 import type { Song } from '../library/catalog'
@@ -18,6 +19,13 @@ export function buildSong(data: Definition, localId?: string): Song {
     throw new Error('请检查曲名和作者。')
   if (data.format === 'JSON') {
     const arranged = arrange({ ...data.sheet, title, author })
+    if (
+      import.meta.env.MODE === 'desktop' &&
+      data.backing &&
+      !arranged.solo.instrumental &&
+      data.sheet.accompanimentVersion === 1
+    )
+      attach(arranged, data.sheet.accompaniment)
     // 转谱工具保存的曲谱自带曲名，可能已被手工校正，不能按旧版自动谱处理。
     const automatic = !!data.backing && !data.sheet.title
     return {

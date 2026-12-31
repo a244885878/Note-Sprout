@@ -362,7 +362,16 @@ export function createNative(api: Studio, tone: Tone): NativeEngine {
     },
     playBand(hit, at, seconds) {
       const note = accompanimentNote(hit, at, seconds)
-      return voice(note.midi, note.at, note.duration, note.velocity, false, 0, undefined, note.tone)
+      return voice(
+        note.midi,
+        note.at,
+        note.duration,
+        note.velocity,
+        false,
+        note.offset,
+        undefined,
+        note.tone,
+      )
     },
   }
 }

@@ -13,6 +13,7 @@ import { studio } from '../audio'
 import {
   initial,
   lanes,
+  laneOf,
   names,
   passage,
   sections,
@@ -74,6 +75,7 @@ function Grid({
 }
 
 function Mixer({
+  available,
   part,
   harmony,
   open,
@@ -81,6 +83,7 @@ function Mixer({
   update,
   volume,
 }: {
+  available: ReadonlySet<Lane>
   part: Passage
   harmony: Source['harmony']
   open: boolean
@@ -159,6 +162,7 @@ function Mixer({
       <div className="singing-tracks">
         {lanes.map((lane) => {
           const label = names[lane]
+          const present = available.has(lane)
           const absent = !!clip && !clip.parts[lane]
           const current = solo === lane
           return (
@@ -168,10 +172,12 @@ function Mixer({
                 ariaLabelForHandle={label + '音量'}
                 tooltip={{ open: false }}
                 value={levels[lane]}
-                disabled={absent || !!solo}
+                disabled={!present || !!solo}
                 onChange={(v) => update({ ...levels, [lane]: v })}
               />
-              <span>{absent ? '无声' : levels[lane] + '%'}</span>
+              <Tooltip title={absent && present ? '当前片段无声，仍可调节全曲音量' : undefined}>
+                <span>{present ? levels[lane] + '%' : '无声'}</span>
+              </Tooltip>
               <Tooltip title={current ? '回到合奏' : '按原力度单独试听'}>
                 <Button
                   size="small"
@@ -265,11 +271,22 @@ export default function Dialog({ vocal, harmony, close, volume }: Props) {
   const [levels, setLevels] = useState(() => current?.levels ?? initial)
   const apply = useRef(false)
   const native = !!studio()?.native
-  const [bar, setBar] = useState(0)
+  const [bar, setBar] = useState(() => {
+    // 前两小节全是休止时，试听从第一个有演奏的片段打开。整曲时钟不动。
+    const first = vocal.measures.findIndex((row) => row.some((n) => !n.rest))
+    return first < 2 ? 0 : first
+  })
   const choices = useMemo(() => sections(harmony), [harmony])
   const track = useMemo(() => support({ vocal, harmony }), [vocal, harmony])
+  const available = useMemo(() => {
+    const found = new Set<Lane>(['hand'])
+    for (const row of track) for (const hit of row) found.add(laneOf(hit))
+    return found
+  }, [track])
+  const enabled = lanes.some((k) => k !== 'hand' && available.has(k) && levels[k] > 0)
   const part = useMemo(() => passage({ vocal, harmony }, track, bar), [vocal, harmony, track, bar])
   function install(on: boolean) {
+    if (on && !enabled) return
     if (on) setMix(vocal, track, levels)
     else clearMix(vocal)
     apply.current = true
@@ -327,6 +344,7 @@ export default function Dialog({ vocal, harmony, close, volume }: Props) {
         </Flex>
         <Mixer
           key={bar}
+          available={available}
           part={part}
           harmony={harmony}
           open={open}
@@ -344,11 +362,7 @@ export default function Dialog({ vocal, harmony, close, volume }: Props) {
             ) : (
               <span>只在本次打开的曲谱中生效</span>
             )}
-            <Button
-              type="primary"
-              onClick={() => install(true)}
-              disabled={!levels.chord && !levels.bass && !levels.beat}
-            >
+            <Button type="primary" onClick={() => install(true)} disabled={!enabled}>
               {current ? '更新弹唱编配' : '在演奏室启用'}
             </Button>
           </Flex>

@@ -215,7 +215,7 @@ async function verify(paths, band) {
       const bytes = paths.length ? read(paths[i + 1], 44 + 360 * 22050 * 4) : silentTrack().buffer
       const wav = new File([bytes], '本机伴奏.wav')
       const start = performance.now()
-      const { preview: song } = await readPair(file, wav, new AbortController().signal)
+      const { preview: song, data } = await readPair(file, wav, new AbortController().signal)
       if (band) {
         await verifyBand(modules, openAudio, song, bytes.subarray(44), !paths.length)
         continue
@@ -375,7 +375,7 @@ async function verify(paths, band) {
           }
         }
       }
-      await verifySinging(song, modules, load)
+      await verifySinging(song, modules, load, data.sheet?.accompanimentVersion === 1)
       console.table(results)
     }
     console.log(

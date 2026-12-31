@@ -24,7 +24,7 @@ import { endurance } from './endurance.mjs'
 import { toolbar } from './toolbar.mjs'
 import { keyboard } from './keyboard.mjs'
 import { guitar } from './guitar.mjs'
-import { singing } from './singing.mjs'
+import { singing, sparseSinging } from './singing.mjs'
 import { whole } from './whole.mjs'
 import { performanceTrial, passages } from './performance.mjs'
 import { stems } from './stems.mjs'
@@ -465,9 +465,11 @@ else if (process.argv[2] === '--keyboard') await desktop(keyboard)
 else if (process.argv[2] === '--guitar') await desktop(guitar)
 else if (process.argv[2] === '--singing-live')
   await desktop((page, app) => singingLive(page, app, process.argv.slice(3)))
-else if (process.argv[2] === '--singing')
-  await desktop((page, app) => singing(page, app, process.argv.slice(3)))
-else if (process.argv[2] === '--whole')
+else if (process.argv[2] === '--singing') {
+  const files = process.argv.slice(3)
+  await desktop((page, app) => singing(page, app, files))
+  if (!files.length) await desktop(sparseSinging)
+} else if (process.argv[2] === '--whole')
   await desktop((page, app) => whole(page, app, process.argv.slice(3)))
 else if (process.argv[2] === '--ensemble')
   await desktop((page, app) =>

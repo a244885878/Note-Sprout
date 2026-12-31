@@ -36,6 +36,9 @@ export default defineConfig(({ command, mode }) => ({
       // 只在桌面构建接入本机人声复核。网页和单文件工具沿用原来的 Worker。
       ...(mode === 'desktop'
         ? {
+            './vocalScore': fileURLToPath(
+              new URL('./electron/renderer/singing/analysis/ensemble.ts', import.meta.url),
+            ),
             './runEnhancement': fileURLToPath(
               new URL('./electron/renderer/review.ts', import.meta.url),
             ),

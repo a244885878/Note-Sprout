@@ -1,3 +1,5 @@
+import { sourceParts } from './attach'
+import { performed } from './performed'
 import { arrangeBand, type Hit, type BandTrack } from '../../../src/band/parts'
 import { voicings, type Harmony } from '../../../src/library/arrangement'
 import type { ScoreData } from '../../../src/library/score'
@@ -18,6 +20,8 @@ export type Source = { vocal: ScoreData; harmony: Harmony[] }
 export function support({ vocal, harmony }: Source): BandTrack {
   if (!harmony.length || vocal.totalSlots !== 8 * harmony.length)
     throw new Error('弹唱谱和和弦的小节数不同。')
+  const recording = sourceParts(vocal)
+  if (recording) return performed(vocal, recording)
   const basic = arrangeBand(harmony, 'vocal')
   const track: BandTrack = Array.from({ length: vocal.totalSlots }, () => [])
   const starts = harmony.map((bar, i) => i * 8 + (bar.beatOffset ?? 0))
@@ -63,12 +67,12 @@ export function support({ vocal, harmony }: Source): BandTrack {
   return track
 }
 
-export function accompanimentNote(hit: Hit, time: number, seconds: number) {
+export function accompanimentNote(hit: Hit & { offset?: number }, time: number, seconds: number) {
   return {
     tone: hit.part === 'chord' ? 'epiano' : hit.part,
     midi: hit.midi || 69,
     at: time + hit.delay,
-    offset: 0,
+    offset: hit.offset ?? 0,
     duration: hit.slots * seconds,
     velocity: hit.level * (hit.part === 'chord' ? 32 : 60),
   }
@@ -111,7 +115,7 @@ export function passage(source: Source, track: BandTrack, bar: number) {
       velocity: note.velocity,
     })
   }
-  for (let i = Math.max(0, first - 24); i < until; i++)
+  for (let i = sourceParts(vocal) ? 0 : Math.max(0, first - 24); i < until; i++)
     for (const hit of track[i]!) add(laneOf(hit), accompanimentNote(hit, i * seconds, seconds))
   return { groups, frames, offset, seconds, len, first, until }
 }

@@ -1,3 +1,5 @@
+import { sourceParts } from './attach'
+import { recordedBand } from './recordedBand'
 import type { ScoreData } from '../../../src/library/score'
 import type { BandTrack } from '../../../src/band/parts'
 import { createBand, type PlayBand } from '../../../src/band/transport'
@@ -35,5 +37,8 @@ export function setMix(score: ScoreData, source: BandTrack, levels: Levels) {
 // 每次开始才读取选项。已经在演奏的曲目持有自己的声部，不会被试听面板改写。
 export function singingBand(score: ScoreData, play: PlayBand) {
   const mix = optionsFor(score)
-  return mix ? createBand(mix.track, play, true) : undefined
+  if (!mix) return
+  return sourceParts(score)
+    ? recordedBand(mix.track, score.eighth, play)
+    : createBand(mix.track, play, true)
 }
