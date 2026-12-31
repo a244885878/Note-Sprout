@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -138,17 +138,17 @@ export function converter(readScores: () => unknown[], local: boolean): Plugin {
           }
           const score = JSON.parse(Buffer.concat(chunks).toString('utf8'))
           const { arrange } = await server.ssrLoadModule('/src/library/arrangement.ts')
-          const song = arrange(score)
+          arrange(score)
           const encoded = JSON.stringify(score)
           if (Buffer.byteLength(encoded) > 262144)
             return reply(413, '曲谱超过 256 KB，请分段保存。')
+          const key = createHash('sha256').update(encoded).digest('hex')
           if (
-            song.title === '窗台上的芽' ||
             readScores().some(
-              (row) => row && typeof row === 'object' && 'title' in row && row.title === song.title,
+              (row) => row && typeof row === 'object' && 'fileKey' in row && row.fileKey === key,
             )
           )
-            return reply(409, '已有同名曲目，请修改曲名再保存。')
+            return reply(409, '项目里已有这份曲谱。')
           const localDir = join(root, 'local-resources')
           mkdirSync(localDir, { recursive: true })
           if (realpathSync(localDir) !== localDir) throw new Error()

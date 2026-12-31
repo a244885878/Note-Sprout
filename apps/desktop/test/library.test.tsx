@@ -64,8 +64,9 @@ test('曲名、作者、搜索别名与来源标签都可搜索，坏文件和�
     { ...input, title: '窗台上的芽' },
     { ...input, bpm: 900 },
   ])
-  expect(songs).toHaveLength(3)
-  expect(invalid).toBe(4)
+  expect(songs).toHaveLength(4)
+  expect(songs[3]?.title).toBe(songs[0]?.title)
+  expect(invalid).toBe(3)
   for (const word of ['《雨点》', '示例', '雨', 'Yu Dian', 'YD', '第三方'])
     expect(matches(song, word)).toBe(true)
   expect(matches(song, '原创')).toBe(false)

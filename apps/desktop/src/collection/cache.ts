@@ -1,11 +1,12 @@
-import { enhancedKey } from '../importer/fileKey'
+import { duplicateOf, enhancedKey } from '../importer/fileKey'
 import type { Definition } from '../importer/definition'
 
 // 曲谱与歌词在同一条记录内。音频另存，打开曲库不读取大文件。
 export type Saved = {
   id: string
-  name?: string
   fileKey?: string
+  // 转谱工具可同时保存校对谱与伴奏的组合文件和原始录音。
+  sourceKey?: string
   data?: Definition
   raw: string
   aligned?: string
@@ -17,9 +18,8 @@ function open() {
     const req = indexedDB.open('notesprout.collection', 1)
     req.onupgradeneeded = () => {
       const db = req.result
-      db.createObjectStore('scores', { keyPath: 'id' }).createIndex('name', 'name', {
-        unique: true,
-      })
+      // 旧库的 name 唯一索引保留兼容。新记录不写这个字段，无需升级或重写旧谱。
+      db.createObjectStore('scores', { keyPath: 'id' })
       db.createObjectStore('audio')
     }
     req.onsuccess = () => resolve(req.result)
@@ -84,6 +84,7 @@ export async function commit(
                 id: change.id,
                 revision: change.revision,
                 deleted: true,
+                fileKey: change.fileKey,
                 raw: '',
               } satisfies Saved)
             }
@@ -105,12 +106,12 @@ export async function commit(
         const query = scores.getAll()
         query.onsuccess = () => {
           const rows = query.result as Saved[]
+          // 本机目录谱的歌词覆盖记录不含曲谱，原文件可能已经移走。
           if (
-            rows.some(
-              (row) =>
-                !row.deleted &&
-                ((key && enhancedKey(row.data) === key) ||
-                  (!reanalyze && change.fileKey && row.fileKey === change.fileKey)),
+            duplicateOf(
+              rows.filter((row) => row.data),
+              change,
+              reanalyze,
             )
           ) {
             reject(new Error(duplicate))
@@ -130,8 +131,6 @@ export async function commit(
 }
 export function storageError(error: unknown) {
   if (error instanceof Error && error.message === duplicate) return duplicate
-  if (error instanceof DOMException && error.name === 'ConstraintError')
-    return '曲名已存在，请换一个名字。'
   if (error instanceof DOMException && error.name === 'QuotaExceededError')
     return '浏览器空间不足，请清理不用的曲目或选择较小的文件。'
   if (

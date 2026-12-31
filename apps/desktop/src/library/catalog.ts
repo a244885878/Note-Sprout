@@ -6,6 +6,7 @@ import type { ScoreData } from './score'
 
 export interface Song {
   localId?: string
+  fileKey?: string
   preset?: 'fingerstyle'
   backing?: boolean
   legacyVoice?: boolean
@@ -36,17 +37,22 @@ export const sprout: Song = {
 
 export function catalog(data: unknown) {
   const songs: Song[] = [sprout, qingtian]
+  const seen = new Set<string>()
   let invalid = 0
   if (Array.isArray(data)) {
     for (const item of data) {
       try {
         const song: Song = item?.fingerstyle ? fingerstyleSong(item) : arrange(item)
-        const existing = songs.findIndex((s) => s.title === song.title)
-        // 仅本机定名的指弹谱可以替换内置版本。旧文件失效时仍可用内置谱。
-        if (existing < 0) songs.push(song)
-        else if (song.preset === 'fingerstyle' && songs[existing] === qingtian)
-          songs[existing] = song
-        else throw new Error('重名曲谱')
+        const key = item.fileKey ?? JSON.stringify(item)
+        if (seen.has(key)) throw new Error('曲谱文件重复')
+        if (item.fileKey) song.fileKey = item.fileKey
+        if (song.preset === 'fingerstyle') {
+          // 只有本机指定的指弹预设可以替换内置谱。同名普通曲目始终单独列出。
+          const index = songs.indexOf(qingtian)
+          if (index < 0 || song.title !== qingtian.title) throw new Error('指弹预设无效')
+          songs[index] = song
+        } else songs.push(song)
+        seen.add(key)
       } catch {
         invalid++
       }
@@ -64,7 +70,7 @@ export const library = catalog(local ? JSON.parse(local) : import.meta.env.NS_PE
 
 export function initialSong(search: string) {
   if (new URLSearchParams(search).get('song') !== 'qingtian') return sprout
-  return library.songs.find((song) => song.title === qingtian.title) ?? qingtian
+  return library.songs.find((song) => song.preset === 'fingerstyle') ?? qingtian
 }
 
 export function matches(song: Song, text: string) {

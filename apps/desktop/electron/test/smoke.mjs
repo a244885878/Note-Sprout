@@ -32,6 +32,7 @@ import { trace } from './trace.mjs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { preview } from 'vite'
+import { duplicates, oldLibrary } from './library/duplicate.mjs'
 import { backing, file, lyric } from './timing.mjs'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -440,15 +441,20 @@ async function web() {
   let browser
   try {
     browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--mute-audio'] })
-    const page = await browser.newPage({ viewport: { width: 1360, height: 880 } })
+    const context = await browser.newContext({ viewport: { width: 1360, height: 880 } })
+    const page = await context.newPage()
+    const dedupe = process.argv.includes('--duplicates')
+    if (dedupe) await page.addInitScript(oldLibrary)
     await page.goto(server.resolvedUrls.local[0])
-    await check(page)
+    if (dedupe) await duplicates(page)
+    else await check(page)
   } finally {
     await browser?.close()
     await server.close()
   }
 }
 if (process.argv.includes('--web')) await web()
+else if (process.argv[2] === '--duplicates') await desktop(duplicates)
 else if (process.argv[2] === '--review') await desktop(analysis)
 else if (process.argv[2] === '--timbres') await desktop(timbres)
 else if (process.argv[2] === '--capture') await desktop(capture)

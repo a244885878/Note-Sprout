@@ -27,12 +27,12 @@ import {
   sample,
 } from '../importer/read'
 import { type Definition } from '../importer/definition'
-import { enhancedKey } from '../importer/fileKey'
+import { duplicateOf } from '../importer/fileKey'
 import { reviewImport } from '../importer/reviewImport'
 import type { Song } from '../library/catalog'
 import { useCollection, type Entry } from './context'
 import { originalFile } from './cache'
-import { byTitle, inspectImport } from './duplicate'
+import { inspectImport } from './duplicate'
 import LocalUpload from '../importer/LocalUpload'
 import Preview from './Preview'
 import ImportProgress from './ImportProgress'
@@ -68,6 +68,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     backing?: Blob
     original: boolean
     paired?: boolean
+    reanalyze?: boolean
     audioLyrics?: string[]
   }>()
   const [enhancing, setEnhancing] = useState(false)
@@ -81,7 +82,6 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const [duplicate, setDuplicate] = useState<{
     id: string
     revision: number
-    otherVersion?: File[]
     suggestedTitle?: string
   }>()
   const [reading, setReading] = useState<Pick<File, 'name'>>()
@@ -92,18 +92,10 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
   const [drag, setDrag] = useState(false)
   const preview = item?.preview
   const existing = duplicate && entries.find((row) => row.id === duplicate.id)
-  const otherVersion = duplicate?.otherVersion
-  // 提示显示期间，另一页可能更改这份谱，或用建议的名称保存了另一首曲子。
+  // 提示显示期间，另一页可能已修改这份谱。
   const suggestion =
-    duplicate?.suggestedTitle &&
-    existing?.revision === duplicate.revision &&
-    !byTitle(entries, duplicate.suggestedTitle)
-      ? duplicate.suggestedTitle
-      : undefined
-  const sameFile = !source && item?.fileKey && entries.find((row) => row.fileKey === item.fileKey)
-  const nativeKey = enhancedKey(item?.data)
-  const sameResult = nativeKey && entries.find((row) => enhancedKey(row.data) === nativeKey)
-  const conflict = sameResult || sameFile || (item && byTitle(entries, title))
+    existing?.revision === duplicate?.revision ? duplicate?.suggestedTitle : undefined
+  const conflict = item && duplicateOf(entries, item, item.reanalyze)
   const recommendation = preview && recommendScore(preview.solo)
   const words = useMemo(
     () => (item ? importWords(item.preview, item.audioLyrics, raw) : (raw ?? '')),
@@ -141,7 +133,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
     setAuthor('')
     setError('')
   }
-  async function read(files: File[], original = false, version = false) {
+  async function read(files: File[], original = false) {
     if ((!files.length && !original) || busy || loading || enhancing) return
     if (files.some((file) => /\.ns(job|result)$/i.test(file.name))) {
       setError('请先选择原音频。网页会自动复核人声旋律，无需导入任务文件。')
@@ -203,7 +195,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
             backing = blob
           },
         }
-        const result = await inspectImport(file, request.signal, options, entries, source, version)
+        const result = await inspectImport(file, request.signal, options, entries, source)
         if (request.signal.aborted) return
         if (result.duplicate) {
           previousHeight.current = fileBlock.current?.getBoundingClientRect().height ?? 0
@@ -211,7 +203,6 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
             id: result.duplicate.id,
             revision: result.duplicate.revision,
             suggestedTitle: result.suggestedTitle,
-            otherVersion: result.identical ? undefined : files,
           })
           return
         }
@@ -221,7 +212,15 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
         })
         if (request.signal.aborted) return
         setDuplicate(undefined)
-        setItem({ ...draft, file, fileKey: result.key, backing, audioLyrics, original })
+        setItem({
+          ...draft,
+          file,
+          fileKey: result.key,
+          backing,
+          audioLyrics,
+          original,
+          reanalyze: result.reanalyze,
+        })
         setTitle(data.title)
         setAuthor(data.author)
       }
@@ -284,7 +283,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
               ? item.file
               : undefined,
           fileKey: item.fileKey,
-          reanalyze: !!source,
+          reanalyze: item.reanalyze,
           backing: item.backing,
           aligned,
         }),
@@ -347,11 +346,7 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
                 description={
                   suggestion
                     ? '从文件名读到《' + suggestion + '》。更名会保留原谱和歌词。'
-                    : !otherVersion
-                      ? '不用重新识别，选用后就能弹。'
-                      : existing.song.preset === 'fingerstyle'
-                        ? '已有吉他指弹谱，新版本会单独保存。'
-                        : '曲名相同，新版本会单独保存。'
+                    : '文件内容相同，直接选用就能弹。'
                 }
                 action={
                   <>
@@ -370,18 +365,13 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
                         更名并选用
                       </Button>
                     )}
-                    {otherVersion && (
-                      <Button onClick={() => void read(otherVersion, false, true)}>
-                        导入新版本
-                      </Button>
-                    )}
                     <Button
                       autoFocus
                       disabled={disabled}
                       type="primary"
                       onClick={() => select(existing.song)}
                     >
-                      {otherVersion ? '选用原谱' : '直接选用'}
+                      直接选用
                     </Button>
                   </>
                 }
@@ -645,11 +635,9 @@ export default function ImportForm({ back, select, busy, setBusy, source }: Prop
           type="warning"
           showIcon
           title={
-            sameResult
-              ? '这份曲谱已保存为《' + sameResult.song.title + '》。'
-              : sameFile
-                ? '这个文件已在曲库中。'
-                : '曲库里已有同名曲目，请修改曲名。'
+            item.reanalyze
+              ? '这份曲谱已保存为《' + conflict.song.title + '》。'
+              : '这个文件已保存为《' + conflict.song.title + '》。'
           }
           action={
             <Button size="small" disabled={disabled} onClick={() => select(conflict.song)}>

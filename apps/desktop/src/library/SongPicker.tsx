@@ -124,7 +124,7 @@ function Search({
       </div>
       {!results.length && <p role="status">没有找到曲目，试试输入部分曲名。</p>}
       {library.invalid > 0 && (
-        <p role="alert">有 {library.invalid} 份本地曲谱未载入，请检查格式或曲名是否重复。</p>
+        <p role="alert">有 {library.invalid} 份本地曲谱未载入，请检查格式或文件内容是否重复。</p>
       )}
     </div>
   )

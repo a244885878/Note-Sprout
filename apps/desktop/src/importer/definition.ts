@@ -79,14 +79,11 @@ export function copyTitle(title: string, titles: string[]) {
     if (!taken.has(normalizeTitle(base + suffix))) return base + suffix
   }
 }
-export function prepare(data: Definition, raw: string, titles: string[]) {
-  const name = normalizeTitle(data.title)
-  if (!name) throw new Error('请填写曲名。')
-  if (titles.some((title) => normalizeTitle(title) === name))
-    throw new Error('曲库里已有这首曲子，请修改曲名再添加。')
-  const song = buildSong(data)
+export function prepare(data: Definition, raw: string, localId?: string) {
+  if (!normalizeTitle(data.title)) throw new Error('请填写曲名。')
+  const song = buildSong(data, localId)
   if (raw) parseLines(raw, song)
-  return name
+  return song
 }
 export function legacyKey(song: Song) {
   return JSON.stringify([

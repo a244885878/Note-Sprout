@@ -1,6 +1,6 @@
 import { saveChoice } from '../piano/recommendation'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
-import { buildSong, prepare, type Definition } from '../importer/definition'
+import { prepare, type Definition } from '../importer/definition'
 import { checkedAlignment, parseLines } from '../lyrics/timeline'
 import { commit, listSaved, storageError } from './cache'
 import { rememberVocal } from '../transcribe/restore'
@@ -70,16 +70,11 @@ export default function CollectionProvider({ children }: { children: ReactNode }
     channel.current?.postMessage('changed')
   }
   async function add(data: Definition, raw: string, details: ImportDetails) {
-    const name = prepare(
-      data,
-      raw,
-      rows.map((row) => row.song.title),
-    )
     const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-    const song = buildSong(data, id)
+    const song = prepare(data, raw, id)
     const aligned = checkedAlignment(song, raw, details.aligned)
     await write(
-      { song, data, raw, aligned, id, name, revision: 0, fileKey: details.fileKey },
+      { song, data, raw, aligned, id, revision: 0, fileKey: details.fileKey },
       false,
       details,
     )
@@ -102,15 +97,11 @@ export default function CollectionProvider({ children }: { children: ReactNode }
   async function rename(row: Entry, title: string) {
     if (!row.data || row.song.format !== '音频') throw new Error('这首曲子无法更名。')
     const data = { ...row.data, title }
-    const name = prepare(
-      data,
-      row.raw,
-      rows.filter((item) => item.id !== row.id).map((item) => item.song.title),
-    )
+    prepare(data, row.raw)
     // 沿用同一条记录和版本检查，不重写音频、分轨、歌词对齐或手工谱。
     const song = { ...row.song, title }
     rememberVocal(song, data)
-    await write({ ...row, data, song, name })
+    await write({ ...row, data, song })
     return song
   }
   async function saveWords(row: Entry, raw: string, timed?: string) {

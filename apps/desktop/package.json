@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "catalog:",
+    "@noble/hashes": "2.0.1",
     "@notesprout/music-theory": "workspace:*",
     "antd": "catalog:",
     "music-metadata": "13.6.4",

@@ -80,13 +80,13 @@ test('同一小节标出升记号和还原记号，单小节与不满页的末�
   }
 })
 
-test('示例曲谱可导入，歌词可以同传，拒绝重复曲目和错误时间标记', async () => {
+test('示例曲谱可导入，歌词可以同传，拒绝空曲名和错误时间标记', async () => {
   const json = await read('sample.notes.json', decodeURIComponent(sample.split(',')[1]!))
   const words = await readWords(new File(['[00:00.00]早安'], '晨光.LRC'))
-  expect(prepare(json, words, [])).toBe('晨间音阶')
-  expect(() => prepare(json, '', ['《晨间 音阶》'])).toThrow('已有')
-  expect(() => prepare(json, '[00:61.00]越界', [])).toThrow('时间标记')
-  expect(() => prepare(json, '[10:00.00]越界', [])).toThrow('超出')
+  expect(() => prepare(json, words)).not.toThrow()
+  expect(() => prepare({ ...json, title: '《 》' }, '')).toThrow('曲名')
+  expect(() => prepare(json, '[00:61.00]越界')).toThrow('时间标记')
+  expect(() => prepare(json, '[10:00.00]越界')).toThrow('超出')
   const row = { id: 'local', song: buildSong(json), revision: 1, raw: '' }
   expect(lyricLabel(row)).toBe('无歌词')
   expect(lyricLabel({ ...row, raw: words })).toBe('有歌词')
@@ -117,16 +117,24 @@ test('本地谱删除后刷新不再出现，保留内置示范并允许同名�
   const { rows, invalid } = restoreEntries(catalog, [removed])
   expect(invalid).toBe(0)
   expect(rows).toEqual([example])
-  const name = prepare(
-    tune,
-    '',
-    rows.map((row) => row.song.title),
-  )
-  const imported = { id: 'new', name, data: tune, raw: '', revision: 1 }
+  const imported = { id: 'new', data: tune, raw: '', revision: 1 }
   const restored = restoreEntries(catalog, [removed, imported]).rows
   expect(restored).toHaveLength(2)
   expect(restored[1]).toMatchObject({ id: 'new', raw: '', song: { title: tune.title } })
   expect(canRemove(restored[1]!)).toBe(true)
+})
+
+test('旧库含唯一曲名索引时，同名曲目的歌词和标识仍各自独立', () => {
+  const rows = [
+    { id: 'old', name: '练习曲', data: tune, raw: '原有歌词', revision: 3 },
+    { id: 'other', data: { ...tune, author: '练习' }, raw: '另填歌词', revision: 1 },
+  ]
+  const result = restoreEntries([], rows)
+  expect(result.invalid).toBe(0)
+  expect(result.rows.map(({ song, raw }) => [song.title, song.localId, raw])).toEqual([
+    ['练习曲', 'old', '原有歌词'],
+    ['练习曲', 'other', '另填歌词'],
+  ])
 })
 
 test('拒绝空白、乱码、损坏、超限和超出琴键范围的导入', async () => {
@@ -223,4 +231,25 @@ test('两处歌词入口都保留分行，兼容 GBK、UTF-16 和带 BOM 的 UTF
   await expect(decode(239, 187, 191)).rejects.toThrow('为空')
   await expect(decode(255, 254, 65)).rejects.toThrow('另存')
   await expect(decode(255, 1, 13, 2)).rejects.toThrow('另存')
+})
+
+test('旧编号中已有摘要的歌词和删除标记只跟随对应文件，不借给同名曲目', () => {
+  const oldId = legacyKey(song)
+  const local = { id: 'one', fileKey: 'key-one', song, revision: 0, raw: '' }
+  const other = { ...local, id: 'two', fileKey: 'key-two' }
+  const stored = { id: oldId, fileKey: local.fileKey, revision: 2, raw: '原有歌词' }
+  const both = restoreEntries([other, local], [stored])
+  expect(both.rows.map((r) => [r.id, r.raw])).toEqual([
+    ['two', ''],
+    [oldId, '原有歌词'],
+  ])
+  expect(restoreEntries([other], [stored]).rows).toEqual([other])
+  const removed = { ...stored, raw: '', deleted: true as const }
+  expect(restoreEntries([other], [removed]).rows).toEqual([other])
+  expect(restoreEntries([other, local], [removed]).rows).toEqual([other])
+  expect(restoreEntries([local], [{ ...stored, fileKey: undefined }]).rows[0]?.raw).toBe('原有歌词')
+  expect(restoreEntries([local, other], [{ ...stored, fileKey: undefined }]).rows).toEqual([
+    local,
+    other,
+  ])
 })

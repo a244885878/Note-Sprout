@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,17 +40,18 @@ export function readScores(
         const file = join(directory, name)
         const json = /\.json$/i.test(name)
         if (statSync(file).size > (json ? 256 * 1024 : 4 * 1024 * 1024)) return null
-        if (json) {
-          const sheet = JSON.parse(readFileSync(file, 'utf8'))
-          if (!guitarFile.test(name)) return { ...sheet, fingerstyle: undefined }
-          return { ...guitar, fingerstyle: { sheet } }
-        }
         const bytes = readFileSync(file)
+        const fileKey = createHash('sha256').update(bytes).digest('hex')
+        if (json) {
+          const sheet = JSON.parse(bytes.toString('utf8'))
+          if (!guitarFile.test(name)) return { ...sheet, fileKey, fingerstyle: undefined }
+          return { ...guitar, fileKey, fingerstyle: { sheet } }
+        }
         const fingerstyle = /xml$/i.test(name)
           ? { xml: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
           : { midi: bytes.toString('base64') }
         const syncedLyrics = pairedLyrics(directory, name, files)
-        return { ...guitar, fingerstyle, syncedLyrics }
+        return { ...guitar, fileKey, fingerstyle, syncedLyrics }
       } catch {
         return null
       }

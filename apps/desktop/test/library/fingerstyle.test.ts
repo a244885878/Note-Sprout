@@ -118,7 +118,7 @@ test('本机定名指弹谱只替换一次，损坏时使用公开版，普通�
     sheet.title,
   ])
   expect(files.load().invalid).toBe(1)
-  files.write('晴天.notes.json', JSON.stringify(sheet))
+  files.write('晴天.notes.json', JSON.stringify({ ...sheet, title: '指弹练习' }))
   const { songs, invalid } = files.load()
   expect(invalid).toBe(1)
   expect(songs).toHaveLength(3)
@@ -140,9 +140,31 @@ test('本机定名指弹谱只替换一次，损坏时使用公开版，普通�
   expect(
     restoreEntries([row], [{ id: row.id, revision: 1, raw: '', deleted: true }]).rows,
   ).toHaveLength(1)
-  files.write('qingtian.notes.json', JSON.stringify(sheet))
+  files.write('qingtian.notes.json', JSON.stringify({ ...sheet, title: '另一份指弹练习' }))
   expect(files.load().invalid).toBe(2)
-  expect(catalog([{ ...sheet, title: '晴天' }])).toEqual({ songs: [sprout, qingtian], invalid: 1 })
+  const ordinary = catalog([{ ...sheet, title: '晴天' }])
+  expect(ordinary.songs[1]).toBe(qingtian)
+  expect(ordinary.songs[2]).toMatchObject({ title: '晴天', source: 'personal' })
+  expect(ordinary.songs[2]?.preset).toBeUndefined()
+})
+
+test('本机文件按原始字节判重，同名、同速度和同小节数的不同谱可并存', ({ onTestFinished }) => {
+  const files = fixture()
+  onTestFinished(files.clear)
+  const data = JSON.stringify({
+    title: '练习',
+    author: '示例',
+    bpm: 84,
+    sections: [{ name: '练习', bars: ['C 1-------'] }],
+  })
+  files.write('a.notes.json', data)
+  files.write('b.notes.json', data.replace('1-------', '3-------'))
+  files.write('c.notes.json', data)
+  const result = files.load()
+  expect(result.songs).toHaveLength(4)
+  const [one, two] = result.songs.slice(2)
+  expect(one?.fileKey).toMatch(/^[0-9a-f]{64}$/)
+  expect(two?.fileKey).not.toBe(one?.fileKey)
 })
 
 test('本机 MIDI 指弹谱按源文件保留同时起音和不同的松弦时间', ({ onTestFinished }) => {
