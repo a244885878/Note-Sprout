@@ -252,6 +252,69 @@ it('轻收与换气分别处理，保留全部音色的时值、重音、续播�
   expect(pair).toEqual(original)
 })
 
+it('连续元音留一点余振，短促触键、重复音和饱满的下一键不延长余响', () => {
+  const pcm = bed()
+  for (const tone of ['piano', 'marimba', 'box', 'vibraphone'] as const) {
+    const pair = linkedPair()
+    const first = pair[0]!
+    const next = pair[1]!
+    first.expression!.levels.fill(1)
+    first.expression!.pianoDipDb = 0
+    next.expression!.levels.fill(1)
+    const shape = () => play(pcm, pair, tone)[0]!.contour!
+    const linked = shape()
+    next.expression!.levels.fill(1.2)
+    const full = shape()
+    expect(linked.after, tone).toBeGreaterThan(full.after + 0.001)
+    expect(linked.after, tone).toBeLessThanOrEqual(full.after + 0.012)
+    expect(linked.before).toBeLessThanOrEqual(full.before)
+    expect(linked.breath).toBeUndefined()
+    const unchanged = () => {
+      const strong = shape()
+      next.expression!.levels.fill(1)
+      expect(shape().after, tone).toBe(strong.after)
+      next.expression!.levels.fill(1.2)
+    }
+    next.midi = first.midi
+    unchanged()
+    next.midi += 2
+    first.seconds = 0.13
+    next.start = first.start + first.seconds
+    unchanged()
+  }
+})
+
+it('快句中有连续回落才略早松弓，保持交接时间、起音和原始曲线', () => {
+  const pair = linkedPair()
+  const first = pair[0]!
+  first.seconds = 0.15
+  pair[1]!.start = first.start + first.seconds
+  const c = first.expression!
+  c.pianoDipDb = 4.8
+  c.levels = Array(15).fill(1)
+  c.brightness = Array(15).fill(36)
+  c.cents = Array(15).fill(0)
+  const pcm = bed()
+  const run = () => play(pcm, pair, 'violin')
+  const steady = run()
+  c.levels.fill(0.55, -1)
+  expect(run()[0]!.line!.before).toBe(steady[0]!.line!.before)
+  c.levels.fill(0.68, -3)
+  const source = structuredClone(pair)
+  const actual = run()
+  expect(actual[0]!.line!.before).toBeGreaterThan(steady[0]!.line!.before + 0.002)
+  expect(actual[0]!.line!.before).toBeLessThanOrEqual(steady[0]!.line!.before + 0.018)
+  expect(actual[0]!.line!.after).toBe(steady[0]!.line!.after)
+  expect(actual[1]!.at).toBe(steady[1]!.at)
+  expect(actual[0]!.duration).toBe(steady[0]!.duration)
+  expect(play(pcm, pair, 'violin', 1, 0.1)[0]!.line).toEqual(actual[0]!.line)
+  expect(pair).toEqual(source)
+  for (const speed of [0.5, 1, 1.5]) {
+    const shape = play(pcm, pair, 'violin', speed)[0]!.line!
+    expect(shape.before * speed).toBeLessThanOrEqual(first.seconds - 0.12 + 1e-8)
+  }
+})
+
 it('低谷和两侧元音必须同时可靠，单帧噪声、改谱和休止不加制音', () => {
   const pcm = bed()
   const pair = linkedPair()

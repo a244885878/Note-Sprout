@@ -102,6 +102,32 @@ function power(values: number[], start: number, end: number) {
   return sum / (end - start)
 }
 
+// 两个音连在一起而且元音仍在延续时，放缓木片、簧片与琴槌的制音。
+// 只借用下一键开头的一小段，重复音仍需清晰地重新触键。
+function carry<T extends LeadContour | LeadLine>(
+  tone: string,
+  shape: T,
+  strength: number,
+  nextDuration: number,
+): T {
+  if (shape.breath || 'entry' in shape || !strength) return shape
+  const metal = tone === 'box' || tone === 'vibraphone'
+  const amount = strength * (metal || tone === 'marimba' ? 1 : tone === 'piano' ? 0.4 : 0)
+  if (!amount) return shape
+  const room = Math.max(0, Math.min(0.11, 0.43 * nextDuration) - shape.after)
+  return {
+    ...shape,
+    before: Math.max(0, shape.before - 0.009 * amount),
+    after: shape.after + Math.min(room, (metal ? 0.012 : 0.006) * amount),
+  }
+}
+
+// 弓弦和管乐按功率交接，敲击和拨弦按振幅交接。按原生包络估算已经收掉多少。
+function fadeDb(shape: LeadContour | LeadLine, early = 0) {
+  const u = unit((shape.after + early) / (shape.before + shape.after))
+  return -('entry' in shape ? 10 : 20) * Math.log10(u * u * (3 - 2 * u))
+}
+
 // 一口气里的轻收。谱面交界相对两侧的低谷、前音末尾的回落和下一音的
 // 元音都要有依据。只读 10 毫秒精度的原始曲线，不把单帧噪声当作抬指。
 export function lightRelease<T extends LeadContour | LeadLine>(
@@ -113,18 +139,16 @@ export function lightRelease<T extends LeadContour | LeadLine>(
 ): T {
   const c = note.expression
   const right = next?.expression
-  const dip = c?.pianoDipDb ?? 0
   if (
-    shape.breath ||
-    dip < 1.2 ||
+    c?.pianoDipDb === undefined ||
     !next ||
-    !c?.brightness ||
+    !c.brightness ||
     !right?.brightness ||
     c.backingDb === undefined ||
     right.backingDb === undefined ||
     c.step !== 0.01 ||
     right.step !== 0.01 ||
-    note.seconds < 0.155 ||
+    note.seconds < 0.125 ||
     next.seconds < 0.1 ||
     c.levels.length < 11 ||
     right.levels.length < 8
@@ -132,41 +156,71 @@ export function lightRelease<T extends LeadContour | LeadLine>(
     return shape
   const gap = noteGap(note, next)
   if (gap < 0 || gap > 0.02) return shape
-  const { levels } = c
+  const { levels, pianoDipDb: dip } = c
   const n = levels.length
   const vowel = power(levels, n - 11, n - 5)
   const tail = power(levels, n - 3, n)
   const last = levels[n - 1]! ** 2
+  const contact = power(right.levels, 3, 8)
+  const end = power(levels, n - 5, n)
+  const repeat = note.midi === next.midi
+  if (dip < 1.2) {
+    if (repeat || gap >= 0.01) return shape
+    const link = unit((1.2 - dip) / 1.2) * unit((end - 0.68) / 0.24)
+    const support = unit((tail - 0.52) / 0.24) * unit((contact - 0.4) / 0.4)
+    // 快音尚未站稳，或下一键的字头已经饱满时，不加长上一个音。
+    const body = unit((note.seconds / speed - 0.14) / 0.055)
+    const entry = power(right.levels, 1, Math.min(14, right.levels.length))
+    const room = unit((1.16 - entry) / 0.16)
+    return carry(tone, shape, link * support * body * room, next.seconds / speed)
+  }
   if (
-    vowel < 0.48 ||
-    power(right.levels, 3, 8) < 0.4 ||
+    vowel < 0.35 ||
+    contact < 0.36 ||
     last > 1.45 * tail ||
     last > 0.9 * vowel ||
     levels[n - 2]! ** 2 > 0.94 * vowel
   )
     return shape
 
-  // 已经调整过交接时间、下一键更重或上一键很短时，留住更多元音。
-  const offset = expressionOffset(next)
   const fall = 10 * Math.log10(vowel / Math.max(tail, 0.01))
-  const confidence = unit((fall - 0.3) / 1.1) * unit((note.seconds - 0.14) / 0.055)
+  const offset = expressionOffset(next)
   const timing = 1 - 0.65 * unit((Math.abs(offset) - 0.012) / 0.03)
   const attack = 1 - 0.56 * unit((next.velocity - note.velocity - 6) / 10)
-  const depth = Math.min(3.6, 0.82 * (dip - 0.5) + 0.18 * Math.min(dip, fall))
-
-  // 按原生平滑包络估算已经发生的制音。持续音按功率交接，敲击按振幅制音。
-  // 有余响的弦和簧片会被新音的瞬态盖住，低谷略早于落键。短余音和木片仍取交界点。
   const held = 'entry' in shape
-  const early = held || tone === 'marimba' ? 0 : 0.004 * unit((shape.after - 0.025) / 0.02)
-  const u = unit((shape.after + early) / (shape.before + shape.after))
-  const fade = -(held ? 10 : 20) * Math.log10(u * u * (3 - 2 * u))
-  const written = held ? 0 : (shape.damping?.at(-1) ?? 0)
-  const target = depth * confidence * timing * attack * (held ? 1 : damping(tone))
-  const dropDb = target - 0.53 * fade - 0.42 * written
-  if (dropDb < 0.32) return shape
-  const span = 0.044 + 0.011 * unit(fall / 4) + Math.min(0.008, offset * 0.25)
-  const seconds = Math.min(0.32, Math.min(note.seconds - 0.12, span) / speed)
-  return seconds >= 0.005 ? { ...shape, breath: { seconds, dropDb } } : shape
+  // 持续的元音才适合松弓或收气，保留已有的换气深度和时段。
+  let result = shape
+  if (!shape.breath && note.seconds >= 0.155 && vowel >= 0.48 && contact >= 0.4) {
+    const confidence = unit((fall - 0.3) / 1.1) * unit((note.seconds - 0.14) / 0.055)
+    const depth = Math.min(3.6, 0.82 * (dip - 0.5) + 0.18 * Math.min(dip, fall))
+    const early = held || tone === 'marimba' ? 0 : 0.004 * unit((shape.after - 0.025) / 0.02)
+    const written = held ? 0 : (shape.damping?.at(-1) ?? 0)
+    const target = depth * confidence * timing * attack * (held ? 1 : damping(tone))
+    const dropDb = target - 0.53 * fadeDb(shape, early) - 0.42 * written
+    const span = 0.044 + 0.011 * unit(fall / 4) + Math.min(0.008, offset * 0.25)
+    const seconds = Math.min(0.32, Math.min(note.seconds - 0.12, span) / speed)
+    if (dropDb >= 0.32 && seconds >= 0.005) result = { ...shape, breath: { seconds, dropDb } }
+  }
+
+  // 快句中短音可能还来不及收气。只在原来交接的低谷偏浅时略早松开，
+  // 不移动下一音，也不改变前一音的终点。强弱差很大时保留原来的衔接。
+  if (!held && repeat) return result
+  const clear = unit((dip - 0.75) / 2.8) * unit((fall - 0.5) / 1.75)
+  const light = unit((10 - fall) / 4) * unit((8 + 10 * Math.log10(end)) / 2)
+  const even = unit((18 - Math.abs(next.velocity - note.velocity)) / 6)
+  // 下一键起得轻时多让一点空间。短余音或制音已明显的乐器不额外预留衰减。
+  const opening = unit((1.2 - 10 * Math.log10(power(right.levels, 0, 4))) / 3)
+  const dry = tone === 'piano' || tone === 'box' || tone === 'marimba' || tone === 'guzheng'
+  const loss = 0.85 * (result.breath?.dropDb ?? 0) + 0.7 * fadeDb(shape)
+  const missing = unit((dip - loss + (held ? 1 : dry ? 0 : 0.45)) / 2.25)
+  const fast = unit((0.235 - note.seconds) / 0.085)
+  const span = held ? 0.021 + 0.009 * fast : 0.014 + 0.008 * fast
+  const amount = clear * light * timing * attack * even * missing * (0.3 + 0.7 * opening)
+  const ring = tone === 'box' || tone === 'vibraphone' ? unit((0.86 - end) / 0.3) : 1
+  // 保护原谱的前 120 毫秒，变速时按同一位置换算。
+  const room = Math.min(0.05, (note.seconds - 0.12) / speed) - shape.before
+  const shift = Math.min(room, 0.018, amount * span * ring * (repeat ? 0.45 : 1))
+  return shift > 0.0001 ? { ...result, before: shape.before + shift } : result
 }
 
 export function finishRelease<T extends LeadContour | LeadLine>(
