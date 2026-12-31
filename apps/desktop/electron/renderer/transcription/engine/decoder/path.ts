@@ -1,3 +1,4 @@
+import { reinforcement } from '../evidence/attack/burst/detect.ts'
 import { leadIn } from '../phrase/leadIn.ts'
 import { transfer, type Transfer } from '../evidence/pitch/transfer.ts'
 import { steps, type Step } from '../evidence/pitch/step.ts'
@@ -17,6 +18,7 @@ type Start = {
   leadIn?: number
   landing?: number
   core?: Nucleus
+  burst?: Nucleus
   transferSupport?: number
   stepSupport?: number
 }
@@ -66,10 +68,13 @@ function close(s: Active, key: number, end: number, duration: number): Path | un
     const penalty = durationCost(ms, trial.edge)
     // 必须走完整个稳定元音才能减免。越接近常规时值，减免越小。
     // 保留短音也需要在同一路径竞争中胜过休止和前一音的延续。
-    const support =
-      trial.core && end >= trial.core.until && ms < 140
-        ? trial.core.strength * unit((140 - ms) / 45)
-        : 0
+    // 起声模型和实测周期可能覆盖相同的一次发声。两项分别走完后取最大值。
+    let support = 0
+    if (ms < 140) {
+      if (trial.core && end >= trial.core.until) support = trial.core.strength
+      if (trial.burst && end >= trial.burst.until) support = Math.max(support, trial.burst.strength)
+      support *= unit((140 - ms) / 45)
+    }
     const score = trial.value - penalty + support * (0.9 * penalty + 1.25)
     if (score > value) {
       start = trial
@@ -228,6 +233,8 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       const start = begin(from, rest, key, i, boundary(e, i, key), returns[i])
       const core = shortVowel(e, i, key, start.edge)
       if (core) start.core = core
+      const pulse = e.bursts[i]
+      if (pulse?.key === key && i <= pulse.from) start.burst = pulse
       enter(key, start)
       if (link?.to === key) {
         const next = crossing(paths, link, i, start.edge)
@@ -255,7 +262,8 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
     ending = endingAt(e, history, i)
     paths = []
     for (const [key, s] of active) {
-      s.sum += e.scores[i * keys + key - lowestKey]!
+      const observed = e.scores[i * keys + key - lowestKey]!
+      s.sum += observed + reinforcement(e.bursts[i], i, key, observed)
       const p = close(s, key, i + 1, duration)
       if (p) paths.push(p)
       // 无近期起点，且连重新从休止进入同一键都更有利，不会再成为最优路径。

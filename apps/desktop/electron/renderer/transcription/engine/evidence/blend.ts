@@ -1,3 +1,4 @@
+import { bursts, type Burst } from './attack/burst/detect.ts'
 import { continuity } from './pitch/continuity.ts'
 import { vibrato } from './pitch/vibrato.ts'
 import { glides } from '../phrase/motion.ts'
@@ -11,6 +12,7 @@ import { overlap } from './pitch/overlap.ts'
 
 export type Evidence = {
   vocal: Lane
+  bursts: (Burst | undefined)[]
   mix: Lane
   matches: Matches
   vowels: ReturnType<typeof vowelChanges>
@@ -111,12 +113,12 @@ export function gather(input: Recording, duration: number, signal?: AbortSignal)
   const vocal = observe(input.vocal, steps, signal)
   const mix = observe(input.mix, steps, signal)
   const matches = similarity({ vocal }, signal)
+  const measured = { vocal, mix, ...emissions(vocal, mix, matches, signal) }
   return {
-    vocal,
-    mix,
+    ...measured,
     matches,
     vowels: vowelChanges(vocal, mix, signal),
     openings: openings(vocal, signal),
-    ...emissions(vocal, mix, matches, signal),
+    bursts: bursts(measured, signal),
   }
 }

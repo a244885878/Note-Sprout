@@ -1,7 +1,7 @@
 import { sharedPitch } from './evidence/pitch/vibrato.ts'
 import { comparable } from './evidence/coverage.ts'
 import type { Phrasing } from '../../../../src/library/score/phrasing'
-import { checkRecording, lowestKey, tick, type Recording } from './input.ts'
+import { checkRecording, keys, lowestKey, tick, type Recording } from './input.ts'
 import { gather, type Evidence } from './evidence/blend.ts'
 import { unit } from './evidence/channel.ts'
 import { decode, type Note } from './decoder/path.ts'
@@ -22,15 +22,17 @@ export type Decision = {
   stepSupport: number
   transferSupport: number
   shortSupport: number
+  burstMs: number
   sustainedMs: number
   vibratoMs: number
   overlapMs: number
 }
 
-function describe(note: Note, e: Evidence) {
+function describe(note: Note, e: Evidence, duration: number) {
   const { key, start, end } = note
   const prev = start.previous
   let fixed = 0
+  let burstMs = 0
   let sustainedMs = 0
   let vibratoMs = 0
   let overlapMs = 0
@@ -40,13 +42,23 @@ function describe(note: Note, e: Evidence) {
   for (let i = start.at; i < end; i++) {
     const a = e.vocal.points[i]!,
       b = e.mix.points[i]!
+    // 录音结尾可能不足一整帧，追溯时长不能越过实际音尾。
+    const ms = Math.min(tick, duration - i * tick)
     let shared = 0
     if (e.centers[i] === key) {
-      vibratoMs += tick
+      vibratoMs += ms
       shared = sharedPitch(e.vocal, e.mix, i, key)
     }
-    if (e.sustained[i] === key) sustainedMs += tick
-    if (e.supported[i] === key) overlapMs += tick
+    const p = e.bursts[i]
+    if (
+      p?.key === key &&
+      i < end - (note.tail ?? 0) - (note.release ?? 0) &&
+      i >= p.from &&
+      e.scores[i * keys + key - lowestKey]! > 0
+    )
+      burstMs += ms
+    if (e.sustained[i] === key) sustainedMs += ms
+    if (e.supported[i] === key) overlapMs += ms
     peak = Math.max(peak, a.level)
     const voice = a.pitch[key - lowestKey]! * a.loud
     const raw = b.pitch[key - lowestKey]! * b.loud
@@ -57,6 +69,8 @@ function describe(note: Note, e: Evidence) {
   const len = end - start.at
   const support = unit((0.8 * vocal + 0.2 * mix) / len)
   const vowel = e.vowels[start.at]
+  const endingMs = (frames = 0) =>
+    Math.max(0, Math.min(duration, end * tick) - (end - frames) * tick)
   const decision: Decision = {
     from: prev?.end !== start.at ? 'rest' : prev.key === key ? 'repeat' : 'change',
     support,
@@ -65,15 +79,16 @@ function describe(note: Note, e: Evidence) {
     mix: mix / len >= 0.32,
     onset: start.edge.onset,
     context: e.matches.weight[start.at]!,
-    transitionMs: (note.tail ?? 0) * tick,
+    transitionMs: endingMs(note.tail),
     leadInMs: (start.leadIn ?? 0) * tick,
     landingMs: (start.landing ?? 0) * tick,
-    releaseMs: (note.release ?? 0) * tick,
+    releaseMs: endingMs(note.release),
     vowelSupport:
       prev?.end === start.at && prev.key === key && vowel?.key === key ? vowel.strength : 0,
     stepSupport: start.stepSupport ?? 0,
     transferSupport: start.transferSupport ?? 0,
     shortSupport: note.shortSupport ?? 0,
+    burstMs,
     sustainedMs,
     vibratoMs,
     overlapMs,
@@ -92,7 +107,7 @@ export function transcribe(recording: Recording, signal?: AbortSignal) {
     shared = 0,
     clear = 0
   for (const event of path) {
-    const { decision, velocity } = describe(event, evidence)
+    const { decision, velocity } = describe(event, evidence, duration)
     const a = tick * event.start.at,
       b = Math.min(duration, tick * event.end)
     notes.push([a, b, event.key, velocity])
