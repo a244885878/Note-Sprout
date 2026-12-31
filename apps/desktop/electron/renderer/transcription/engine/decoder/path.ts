@@ -1,3 +1,4 @@
+import { steps, type Step } from '../evidence/pitch/step.ts'
 import { shortVowel, type Nucleus } from '../evidence/attack/nucleus.ts'
 import { approach, maxApproach, release } from '../phrase/approach.ts'
 import { keys, lowestKey, tick } from '../input.ts'
@@ -13,6 +14,7 @@ type Start = {
   until?: number
   landing?: number
   core?: Nucleus
+  stepSupport?: number
 }
 export type Note = {
   key: number
@@ -69,7 +71,15 @@ function close(s: Active, key: number, end: number, duration: number): Path | un
   if (start) return { last: { key, start, end, shortSupport }, value: value + s.sum }
 }
 
-function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary): Start {
+function begin(
+  paths: Path[],
+  rest: Path,
+  key: number,
+  i: number,
+  edge: Boundary,
+  step?: Step,
+): Start {
+  let stepSupport = 0
   let previous = rest.last,
     value = rest.value - 5.4 + 3.25 * edge.onset
   for (const path of paths) {
@@ -80,12 +90,17 @@ function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary
       jump === 0
         ? 7 * (0.595 - edge.repeat)
         : 4.75 - 2.6 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
-    if (path.value - cost > value) {
-      value = path.value - cost
+    // 只减免已复核的这一对键的转换代价。短音的时长、起音和
+    // 每一帧是否在该键上发声仍与其余路径一起比较。
+    const support = step && step.from === last.key && step.to === key ? step.confidence : 0
+    const paid = support ? Math.max(0.18, cost - 5.8 * support) : cost
+    if (path.value - paid > value) {
+      stepSupport = support
+      value = path.value - paid
       previous = last
     }
   }
-  return { value, previous, at: i, edge }
+  return { value, previous, at: i, edge, stepSupport }
 }
 
 function releaseCost(e: Evidence, i: number) {
@@ -154,6 +169,7 @@ function contacts(e: Evidence, history: Path[][], i: number) {
 // 从头到尾共用一条时间线。每帧先从上一帧的结尾选择前驱，再写当前帧，
 // 休止、保持、重起和换音不能在同一帧各自生成一个互相重叠的音符。
 export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
+  const returns = steps(e, signal)
   const active = new Map<number, Active>()
   let rest: Path = { value: 0, last: undefined }
   let paths: Path[] = []
@@ -175,7 +191,7 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       s.recent.push(start)
     }
     for (const key of choices) {
-      const start = begin(from, rest, key, i, boundary(e, i, key))
+      const start = begin(from, rest, key, i, boundary(e, i, key), returns[i])
       const core = shortVowel(e, i, key, start.edge)
       if (core) start.core = core
       enter(key, start)
