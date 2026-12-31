@@ -15,6 +15,10 @@ async function split(original: Blob, backing: Blob, signal: AbortSignal, mode: '
   signal.throwIfAborted()
   const mix = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)
   signal.throwIfAborted()
+  return extract(mix, samples, mode)
+}
+
+function extract(mix: AudioBuffer, samples: DataView, mode: 'side' | 'mix') {
   const frames = Math.floor(mix.length / 2)
   if (mix.duration > maxAudioSeconds || !frames || samples.byteLength !== frames * 4)
     throw new Error('原录音与伴奏不匹配')
@@ -46,6 +50,16 @@ export async function channels(original: Blob, backing: Blob, signal: AbortSigna
 export async function pairedChannels(original: Blob, backing: Blob, signal: AbortSignal) {
   const { pcm, second: mix, samples } = await split(original, backing, signal, 'mix')
   return { pcm, mix, samples }
+}
+
+export async function fromDecoded(audio: AudioBuffer, backing: Blob, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (audio.sampleRate !== 44100) throw new Error('原录音采样率不符')
+  const samples = await readBacking(backing)
+  signal.throwIfAborted()
+  if (!samples) throw new Error('缺少配套音轨')
+  const { pcm, second: mix } = extract(audio, samples, 'mix')
+  return { mix, pcm, samples }
 }
 
 export function measureVoice(job: Job, signal: AbortSignal) {

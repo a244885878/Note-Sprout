@@ -3,6 +3,7 @@ import { clearSolo } from '../pitch/pitch'
 import type { Stems, vocalScore, instrumentalScore } from './vocalScore'
 import VocalWorker from './vocal.worker?worker&inline'
 import { analysisResource, analysisTimeout, type Download, type PitchResources } from './resources'
+import { primary } from './lead/route'
 
 export type ImportOptions = {
   mode: 'auto' | 'solo' | 'song' | 'instrumental'
@@ -112,43 +113,67 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
       const backing = bed ? { bed, center, wav, auto: options.mode === 'auto' } : undefined
       options.progress(97)
       if (signal.aborted) return
-      try {
-        worker = new VocalWorker()
-        monitor()
-        worker.onmessage = ({ data: result }: MessageEvent<Result>) => {
-          if (!worker) return
-          if ('progress' in result) {
-            monitor()
-            options.progress(result.progress)
-            return
+      const startDraft = () => {
+        try {
+          worker = new VocalWorker()
+          monitor()
+          worker.onmessage = ({ data: result }: MessageEvent<Result>) => {
+            if (!worker) return
+            if ('progress' in result) {
+              monitor()
+              options.progress(result.progress)
+              return
+            }
+            stop()
+            if ('error' in result) {
+              const hint =
+                result.error === 'uncertain'
+                  ? '没有找到足够清晰的主奏。若能听到独立旋律，可选「器乐分轨」重试，独奏录音请选择「独奏 / 哼唱」。'
+                  : result.error === 'model'
+                    ? '未能完成主奏分析，请检查分轨和音高模型后重试。'
+                    : '未找到清晰的人声，请改选器乐分轨或独奏模式。'
+              return reject(new SeparationError(hint))
+            }
+            if ('melody' in result) return resolve(result.melody)
+            options.store(new Blob([result.wav ?? wav], { type: 'audio/wav' }))
+            resolve(result.sheet)
           }
-          stop()
-          if ('error' in result) {
-            const hint =
-              result.error === 'uncertain'
-                ? '没有找到足够清晰的主奏。若能听到独立旋律，可选「器乐分轨」重试，独奏录音请选择「独奏 / 哼唱」。'
-                : result.error === 'model'
-                  ? '未能完成主奏分析，请检查分轨和音高模型后重试。'
-                  : '未找到清晰的人声，请改选器乐分轨或独奏模式。'
-            return reject(new SeparationError(hint))
-          }
-          if ('melody' in result) return resolve(result.melody)
-          options.store(new Blob([result.wav ?? wav], { type: 'audio/wav' }))
-          resolve(result.sheet)
+          const detector = analysisResource('pitch/detect.mjs').href
+          worker.postMessage({ voice, bass, harmony, rhythm, detector, backing, resources }, [
+            ...Object.values(resources ?? {}),
+            voice.buffer,
+            bass.buffer,
+            harmony.buffer,
+            rhythm.buffer,
+            ...(bed ? [bed.buffer, wav] : []),
+            ...(center ? [center.buffer] : []),
+          ])
+        } catch {
+          fail()
         }
-        const detector = analysisResource('pitch/detect.mjs').href
-        worker.postMessage({ voice, bass, harmony, rhythm, detector, backing, resources }, [
-          ...Object.values(resources ?? {}),
-          voice.buffer,
-          bass.buffer,
-          harmony.buffer,
-          rhythm.buffer,
-          ...(bed ? [bed.buffer, wav] : []),
-          ...(center ? [center.buffer] : []),
-        ])
-      } catch {
-        fail()
       }
+      if (primary && !backing && options.mode !== 'instrumental') {
+        const track = new Blob([wav], { type: 'audio/wav' })
+        const stems = { voice, bass, harmony, rhythm }
+        // 成功时无需运行旧的人声切音。旧路径仍持有声部缓冲，可在失败后接手。
+        primary({ original: file, audio, backing: track, stems }, signal).then(
+          (sheet) => {
+            if (signal.aborted) return
+            stop()
+            try {
+              options.store(track)
+              resolve(sheet)
+            } catch (error) {
+              reject(error)
+            }
+          },
+          () => {
+            if (!signal.aborted) startDraft()
+          },
+        )
+        return
+      }
+      startDraft()
     }
     try {
       worker.postMessage({ left, right, mode: options.mode }, [left.buffer, right.buffer])

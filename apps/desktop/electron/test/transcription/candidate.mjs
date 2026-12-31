@@ -14,13 +14,20 @@ import { withProfile } from '../hidden.mjs'
 function options(dir) {
   const base = desktopBuild(dir)
   const candidate = join(desktop, 'electron/renderer/transcription/trial/review.ts')
+  const first = join(desktop, 'electron/renderer/transcription/trial/intake/primary.ts')
   return {
     ...base,
     root: desktop,
     envDir: false,
     logLevel: 'warn',
     build: { ...base.build, emptyOutDir: false },
-    resolve: { alias: { './native': candidate } },
+    resolve: {
+      alias: {
+        './native': candidate,
+        './lead/route': first,
+        '../../transcribe/pipeline/lead/route': first,
+      },
+    },
     plugins: [
       ...base.plugins,
       {
@@ -29,7 +36,7 @@ function options(dir) {
           const ids = Object.values(bundle)
             .filter((item) => item.type === 'chunk')
             .flatMap((item) => item.moduleIds.map((id) => id.replaceAll('\\', '/')))
-          for (const path of ['trial/review.ts', 'review.ts']) {
+          for (const path of ['trial/review.ts', 'trial/intake/primary.ts', 'review.ts']) {
             assert(
               ids.some((id) => id.endsWith('/electron/renderer/transcription/' + path)),
               '缺少主声入口 ' + path,

@@ -3,6 +3,7 @@ import { canEnhance, enhanceHere } from './native'
 import { prepareGrand, usesGrand } from '../../piano/sound/grand'
 import type { ReviewProgress } from '../files/audioModes'
 import { rebuildVoice } from '../../transcribe/pipeline/restore'
+import { primary } from '../../transcribe/pipeline/lead/route'
 
 export function reviewNotice(data: Definition) {
   return data.format === 'JSON' && data.sheet.vocalAnalysis === 'periodic'
@@ -40,6 +41,8 @@ export async function reviewImport(
     !data.sheet.performanceVersion
   if (!basic && !canEnhance(data)) return original
   const fallback = { ...original, fallback: true }
+  // 分轨后已尝试过首选引擎，能走到这里的自动初稿仅供回退。等用户明确重试。
+  if (primary && !retry) return fallback
   try {
     let lead = original.preview.solo
     if (basic) {

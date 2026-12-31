@@ -136,6 +136,27 @@ async function retry(run, args) {
 
 const args = process.argv.slice(2)
 await withCandidate(async (profile) => {
-  await profile((run) => run((page, app) => separate(page, app, args, 5)))
+  await profile((run) =>
+    run(async (page, app) => {
+      // 独立验证首次成功时根本没有依赖旧草谱。原生示范流程会重载页面。
+      await page.evaluate(() => {
+        const Worker = globalThis.Worker
+        globalThis.Worker = class extends Worker {
+          postMessage(input, ...args) {
+            if (input?.voice && input?.bass && input?.harmony)
+              globalThis.sessionStorage.setItem('old-draft', 'requested')
+            if (input?.stems?.rhythm && input?.recording?.mix && input?.recording?.vocal)
+              globalThis.sessionStorage.setItem('direct-score', 'requested')
+            return super.postMessage(input, ...args)
+          }
+        }
+      })
+      await separate(page, app, args, 5)
+      const paths = await page.evaluate(() =>
+        ['old-draft', 'direct-score'].map((key) => globalThis.sessionStorage.getItem(key)),
+      )
+      assert.deepEqual(paths, [null, 'requested'], '成功的主唱路径仍启用了旧草谱')
+    }),
+  )
   await profile((run) => retry(run, args))
 })

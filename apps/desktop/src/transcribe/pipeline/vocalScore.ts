@@ -163,7 +163,7 @@ export function instrumentalScore(stems: Stems, bpm: number, notes: Played[]) {
   }
 }
 
-function scoreSections(
+export function scoreSections(
   stems: Stems,
   bpm: number,
   notes: Played[],
