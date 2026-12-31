@@ -6,7 +6,8 @@ export type Motion = { from: number; to: number; progress: number }
 // 稳定平台、明显的发音边界或失去测量的部分都不能靠插值跨过。
 export function glides(points: Point[]) {
   const arcs = Array<Motion | undefined>(points.length)
-  const valid = (p: Point) => p.confidence > 0.53 && p.loud > 0.5 && p.fundamental > 0 && !p.quiet
+  const valid = (p: Point) =>
+    p.confidence > 0.53 && p.presence > 0.5 && p.fundamental > 0 && !p.quiet
   const direction = (i: number) => {
     const a = points[i - 2]!,
       b = points[i + 2]!

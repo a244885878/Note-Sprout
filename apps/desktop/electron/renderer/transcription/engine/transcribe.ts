@@ -14,6 +14,7 @@ export type Decision = {
   context: number
   transitionMs: number
   landingMs: number
+  releaseMs: number
 }
 
 function describe(note: Note, e: Evidence) {
@@ -40,6 +41,7 @@ function describe(note: Note, e: Evidence) {
     context: e.matches.weight[start.at]!,
     transitionMs: (note.tail ?? 0) * tick,
     landingMs: (start.landing ?? 0) * tick,
+    releaseMs: (note.release ?? 0) * tick,
   }
   const velocity = Math.round(40 + 50 * unit((peak - e.vocal.reference + 23) / 28))
   return { decision, velocity }

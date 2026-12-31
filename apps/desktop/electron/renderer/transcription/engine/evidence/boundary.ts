@@ -2,6 +2,7 @@ import { carriesTone } from '../../analysis/periodicity.ts'
 import { lowestKey, tick } from '../input.ts'
 import type { Evidence } from './blend.ts'
 import { unit, type Point } from './channel.ts'
+import { openingEdge } from './attack/closure.ts'
 
 export type Boundary = {
   onset: number
@@ -75,5 +76,14 @@ export function boundary(e: Evidence, i: number, key: number): Boundary {
   if (repeat > 0.48 && carriesTone(e.vocal.pcm, i * tick - 44, i * tick + 16, key, false))
     repeat *= 0.55
   const detached = !!(e.vocal.points[i - 1]?.quiet || e.vocal.points[i - 2]?.quiet)
+  // 音节、起音峰与实测的短静音都指向同一位置时，不让 10 ms 的
+  // 网格偏移改变同音重起。仅有闭合或仅有模型尖峰仍走普通竞争。
+  if (detached && v.change && v.contrast > 0.35 && word > 0.45)
+    repeat = Math.max(repeat, 0.68 + 0.32 * onset)
+  const event = e.openings[i]
+  if (event) {
+    const edge = openingEdge(e.vocal, event, i, k, repeat)
+    return { onset: Math.max(onset, edge.onset), repeat: edge.repeat, detached }
+  }
   return { onset, repeat, detached }
 }

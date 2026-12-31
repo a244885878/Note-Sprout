@@ -2,11 +2,14 @@ import { glides } from '../phrase/motion.ts'
 import { keys, lowestKey, tick, type Recording } from '../input.ts'
 import { observe, type Lane } from './channel.ts'
 import { similarity, type Matches } from '../phrase/similarity.ts'
+import { openings } from './attack/closure.ts'
+import { pitchPreference, preference } from './chroma.ts'
 
 export type Evidence = {
   vocal: Lane
   mix: Lane
   matches: Matches
+  openings: ReturnType<typeof openings>
   /** 每 10 ms 每个键相对于休止的发声收益。 */
   scores: Float32Array
   /** 可作为一个发音开头的键。发声前的辅音允许先于稳定音高出现。 */
@@ -15,6 +18,7 @@ export type Evidence = {
 
 function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSignal) {
   const arcs = glides(vocal.points)
+  const profile = pitchPreference(vocal.points)
   const scores = new Float32Array(vocal.points.length * keys)
   const proposed: number[][] = Array.from({ length: vocal.points.length }, () => [])
   // 同一键连续得到支持时，起点只枚举一次。这里没有按音符切分。
@@ -25,7 +29,8 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       m = mix.points[i]!
     const partner = vocal.points[matches.target[i]!]
     const arc = arcs[i]
-    const heard = v.loud * (v.confidence * 0.47 + v.support * 0.24 + v.singing * 0.29)
+    const level = v.presence
+    const heard = level * (v.confidence * 0.47 + v.support * 0.24 + v.singing * 0.29)
     const direct = m.loud * (0.28 + 0.72 * m.confidence)
     const uncertain = (1 - v.confidence) * v.singing
     const silence = -1.35 + heard * 1.02
@@ -38,20 +43,21 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
         0.9 * stem + 0.1 * original,
         Math.min(1, 0.52 * stem + (0.21 + 0.61 * uncertain) * original),
       )
-      let strength = v.quiet ? -3.5 : silence + v.loud * 1.47 * pitch
+      let strength = v.quiet ? -3.5 : silence + level * 1.47 * pitch
       // 连续滑音以两端的音高解释中间经过的频率。仍在同一条路径上
       // 比较休止、换键和保持，音高曲线原样留给演奏层。
       if (arc) {
         const key = k + lowestKey
         if (key === arc.from || key === arc.to) {
           const toward = key === arc.from ? 1 - arc.progress : arc.progress
-          strength = Math.max(strength, silence + 1.25 * v.loud * toward)
+          strength = Math.max(strength, silence + 1.25 * level * toward)
         } else strength = Math.min(strength, 0)
       }
       // 相似乐句只影响局部已经存在的候选。支持度不足时另一遍再清楚也不补音。
       const hint =
         partner && pitch > 0.22 ? 0.18 * matches.weight[i]! * partner.pitch[k]! * v.loud : 0
-      scores[i * keys + k] = strength + hint
+      const adjacent = stem > 0.13 && !arc ? preference(profile, v, k + lowestKey) : 0
+      scores[i * keys + k] = strength + hint + adjacent
       if (strength > 0.03) {
         for (let t = Math.max(0, i - 6, last[k]! + 1); t <= i; t++) proposed[t]!.push(k + lowestKey)
         last[k] = i
@@ -66,5 +72,11 @@ export function gather(input: Recording, duration: number, signal?: AbortSignal)
   const vocal = observe(input.vocal, steps, signal)
   const mix = observe(input.mix, steps, signal)
   const matches = similarity({ vocal }, signal)
-  return { vocal, mix, matches, ...emissions(vocal, mix, matches, signal) }
+  return {
+    vocal,
+    mix,
+    matches,
+    openings: openings(vocal, signal),
+    ...emissions(vocal, mix, matches, signal),
+  }
 }

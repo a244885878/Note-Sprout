@@ -6,6 +6,8 @@ export type Point = {
   level: number
   quiet: boolean
   loud: number
+  /** 有足够基频和发声证据时供定谱使用的强度。力度和实际响度仍取原测量。 */
+  presence: number
   singing: number
   onset: number
   release: number
@@ -36,17 +38,21 @@ function levels(pcm: Int16Array, steps: number) {
   return out
 }
 
-// 居中的 20 ms 电平会抹平两个近邻字之间的极短静音。另看每一格中间的
-// 8 ms，并要求相邻格也落在噪声底附近，避免单个过零或编码瑕疵切断元音。
+// 判定短闭合时在样本上移动 12 ms 的积分窗，步长 2 ms，再把中点映射
+// 回 10 ms 时钟。这样即便静音恰好跨帧也能发现，单个过零不会被当作换气。
 function hush(pcm: Int16Array, steps: number, reference: number) {
   const below = new Uint8Array(steps)
   const threshold = 32768 ** 2 * 10 ** (Math.min(-58, reference - 35) / 10)
-  for (let i = 0; i < steps; i++) {
-    const mid = Math.round(((i + 0.5) * tick * sampleRate) / 1000)
-    const right = Math.min(pcm.length, mid + 88)
-    let sum = 0
-    for (let j = mid - 88; j < right; j++) sum += pcm[j]! ** 2
-    if (sum < threshold * (right - mid + 88)) below[i] = 1
+  const radius = Math.round(sampleRate * 0.006)
+  let left = 0,
+    right = 0,
+    sum = 0
+  for (let ms = 1; ms < steps * tick; ms += 2) {
+    const mid = Math.round((ms * sampleRate) / 1000)
+    if (mid >= pcm.length) break
+    while (right < Math.min(mid + radius, pcm.length)) sum += pcm[right++]! ** 2
+    while (left < Math.max(0, mid - radius)) sum -= pcm[left++]! ** 2
+    if (sum < threshold * (right - left)) below[Math.floor(ms / tick)] = 1
   }
   return below
 }
@@ -102,10 +108,18 @@ export function observe(channel: Channel, steps: number, signal?: AbortSignal): 
         best = j + lowestKey
       }
     }
+    const singing = syllables[vowel * 3 + 2]!
+    // 只在主声的音高和发声都可靠时提高轻音的定谱权重。
+    const relative = unit((level - reference + 35) / 13) * unit((level + 62) / 10)
+    const reliable =
+      unit((support - 0.38) / 0.48) * unit((confidence - 0.5) / 0.4) * unit((singing - 0.35) / 0.45)
+    const presence =
+      channel.kind === 'vocal' ? loud + Math.max(0, relative - loud) * reliable : loud
     points.push({
       level,
-      quiet: !!floor[i] && !!(floor[i - 1] || floor[i + 1]),
+      quiet: !!floor[i],
       loud,
+      presence,
       confidence,
       fundamental,
       pitch,
@@ -114,7 +128,7 @@ export function observe(channel: Channel, steps: number, signal?: AbortSignal): 
       support,
       onset: syllables[vowel * 3]!,
       release: syllables[vowel * 3 + 1]!,
-      singing: syllables[vowel * 3 + 2]!,
+      singing,
       phone: articulation[vowel]!,
       change: !!changes[vowel],
     })

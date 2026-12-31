@@ -1,4 +1,4 @@
-import { approach, maxApproach } from '../phrase/approach.ts'
+import { approach, maxApproach, release } from '../phrase/approach.ts'
 import { keys, lowestKey, tick } from '../input.ts'
 import type { Evidence } from '../evidence/blend.ts'
 import { unit } from '../evidence/channel.ts'
@@ -17,6 +17,7 @@ export type Note = {
   start: Start
   end: number
   tail?: number
+  release?: number
 }
 type Path = { value: number; last: Note | undefined }
 type Active = {
@@ -25,7 +26,7 @@ type Active = {
   mature?: Start
 }
 
-const horizon = 14
+const horizon = 24
 
 // 半马尔可夫路径。短音需要比较不同的持续时间，满 140 ms 后时长代价
 // 不再变化，所有更早的起点只须保留得分最高者。长音可一直持续。
@@ -66,7 +67,7 @@ function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary
     const cost =
       jump === 0
         ? 7 * (0.595 - edge.repeat)
-        : 5.4 - 2.95 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
+        : 4.75 - 2.6 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
     if (path.value - cost > value) {
       value = path.value - cost
       previous = last
@@ -75,13 +76,36 @@ function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary
   return { value, previous, at: i, edge }
 }
 
-function pause(paths: Path[], rest: Path, absence = 0): Path {
+function releaseCost(e: Evidence, i: number) {
+  const p = e.vocal.points
+  // 强收声且相邻声学帧有停顿时，结束在这里比提前丢失字尾更可信。
+  const tail = p[i - 1]
+  if (!tail || tail.quiet || !p[i]?.quiet) return 0
+  return tail.release * tail.presence
+}
+
+function pause(paths: Path[], rest: Path, absence = 0, ending?: Path): Path {
   let best = rest
-  for (const p of paths) {
+  for (const p of ending ? [...paths, ending] : paths) {
     const value = p.value - 1.2 - absence
     if (value > best.value) best = { value, last: p.last }
   }
   return best
+}
+
+// 只允许已经唱稳的同一键通过滑出进入休止。这条路径不能作为换键前驱，
+// 也不能回到持续发声中重复领取滑出收益。
+function endingAt(e: Evidence, history: Path[][], i: number): Path | undefined {
+  const arc = release(e, i)
+  if (!arc) return
+  const prefix = history[history.length - arc.span]?.find(
+    ({ last }) => last && last.key === arc.key && last.start.at <= arc.anchor,
+  )
+  if (!prefix?.last) return
+  return {
+    value: prefix.value + arc.value,
+    last: { key: arc.key, start: prefix.last.start, end: i + 1, release: arc.span },
+  }
 }
 
 // 进入休止要有换气空间。在有声但基频不稳的辅音或滑音处，优先比较
@@ -107,7 +131,7 @@ function contacts(e: Evidence, history: Path[][], i: number) {
     const v = e.vocal.points[j]!
     if (v.quiet || v.level < -58 || v.loud < 0.18) break
     const voicing = Math.max(v.singing, 0.6 * v.confidence)
-    penalty += 0.035 + 0.35 * (1 - v.loud) + 0.42 * unit(0.52 - voicing) + 0.018 * frames
+    penalty += 0.035 + 0.35 * (1 - v.loud) + 0.42 * unit(0.52 - voicing) + 0.009 * frames
     for (const path of history[history.length - 1 - frames]!) {
       result.push({ last: { ...path.last!, end: i, tail: frames }, value: path.value - penalty })
     }
@@ -121,6 +145,7 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
   const active = new Map<number, Active>()
   let rest: Path = { value: 0, last: undefined }
   let paths: Path[] = []
+  let ending: Path | undefined
   const history: Path[][] = []
   for (const [i, choices] of e.proposals.entries()) {
     if (i % 128 === 0) signal?.throwIfAborted()
@@ -145,7 +170,8 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       start.landing = turn.landing
       enter(turn.key, start)
     }
-    rest = pause(paths, rest, sounding(e, i))
+    rest = pause(paths, rest, sounding(e, i) - 1.2 * releaseCost(e, i), ending)
+    ending = endingAt(e, history, i)
     paths = []
     for (const [key, s] of active) {
       s.sum += e.scores[i * keys + key - lowestKey]!
@@ -155,7 +181,7 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       if (!s.recent.length && (!p || p.value < rest.value - 12)) active.delete(key)
     }
   }
-  let { last } = pause(paths, rest)
+  let { last } = pause(paths, rest, 0, ending)
   const selected: Note[] = []
   while (last) {
     selected.push(last)
