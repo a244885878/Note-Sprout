@@ -5,6 +5,7 @@ import type { Phrasing } from '../../../../src/library/score/phrasing'
 import { inspect } from '../../import/review'
 import ModelWorker from './voice.worker?worker&inline'
 import type { Job, Evidence } from './network'
+import { prepareLead } from './polarity'
 
 async function split(original: Blob, backing: Blob, signal: AbortSignal, mode: 'side' | 'mix') {
   signal.throwIfAborted()
@@ -15,6 +16,8 @@ async function split(original: Blob, backing: Blob, signal: AbortSignal, mode: '
   signal.throwIfAborted()
   const mix = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)
   signal.throwIfAborted()
+  // 试验版重试时的伴奏已按分轨前的极性还原，原文件重新解码后须做相同处理。
+  if (mode === 'mix') prepareLead(mix)
   return extract(mix, samples, mode)
 }
 

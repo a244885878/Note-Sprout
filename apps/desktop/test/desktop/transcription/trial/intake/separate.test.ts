@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { separate, SeparationError } from '../../../../../src/transcribe/pipeline/separate'
 
-const { primary, legacy } = vi.hoisted(() => ({ primary: vi.fn(), legacy: vi.fn() }))
-vi.mock('../../../../../src/transcribe/pipeline/lead/route', () => ({ primary }))
+const { primary, legacy, prepareLead } = vi.hoisted(() => ({
+  primary: vi.fn(),
+  legacy: vi.fn(),
+  prepareLead: vi.fn(),
+}))
+vi.mock('../../../../../src/transcribe/pipeline/lead/route', () => ({ primary, prepareLead }))
 vi.mock('../../../../../src/transcribe/pipeline/vocal.worker?worker&inline', () => ({
   default: class {
     terminate() {}
@@ -84,6 +88,8 @@ it.each(['song', 'auto'] as const)(
     primary.mockResolvedValue(current)
     const controller = new AbortController()
     await expect(call(controller, mode)).resolves.toBe(current)
+    expect(prepareLead).toHaveBeenCalledExactlyOnceWith(audio)
+    expect(prepareLead).toHaveBeenCalledBefore(primary)
     expect(primary).toHaveBeenCalledExactlyOnceWith(
       {
         original: source,
@@ -148,6 +154,7 @@ it.each(['auto', 'instrumental'] as const)(
     legacy.mockReturnValue({ sheet: { instrumental: true }, wav: new ArrayBuffer(256) })
     await expect(call(new AbortController(), mode)).resolves.toMatchObject({ instrumental: true })
     expect(primary).not.toHaveBeenCalled()
+    expect(prepareLead).toHaveBeenCalledTimes(mode === 'auto' ? 1 : 0)
     expect(legacy).toHaveBeenCalledOnce()
     expect(store).toHaveBeenCalledWith(expect.objectContaining({ size: 256 }))
   },

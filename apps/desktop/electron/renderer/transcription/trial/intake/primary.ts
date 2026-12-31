@@ -3,6 +3,7 @@ import { buildSong } from '../../../../../src/importer/files/definition'
 import { studio } from '../../../playback/audio'
 import { fromDecoded } from '../../analysis/measure'
 import { perform } from './perform'
+export { prepareLead } from '../../analysis/polarity'
 
 // 直接使用已分离声部与本次解码。试验渲染端以外的入口不调用此方法。
 export const primary: LeadEngine = async ({ original, audio, backing, stems }, signal) => {

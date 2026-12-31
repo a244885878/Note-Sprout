@@ -3,7 +3,7 @@ import { clearSolo } from '../pitch/pitch'
 import type { Stems, vocalScore, instrumentalScore } from './vocalScore'
 import VocalWorker from './vocal.worker?worker&inline'
 import { analysisResource, analysisTimeout, type Download, type PitchResources } from './resources'
-import { primary } from './lead/route'
+import { prepareLead, primary } from './lead/route'
 
 export type ImportOptions = {
   mode: 'auto' | 'solo' | 'song' | 'instrumental'
@@ -36,6 +36,7 @@ export async function separate(file: File, signal: AbortSignal, options: ImportO
   if (options.mode === 'auto' && seconds < 2) return
   const audio = await decode(file, signal)
   signal.throwIfAborted()
+  if (prepareLead && options.mode !== 'instrumental') prepareLead(audio)
   const first = audio.getChannelData(0)
   const second = audio.numberOfChannels > 1 ? audio.getChannelData(1) : first
   if (options.mode === 'auto' && clearSolo(first, second, audio.sampleRate))
