@@ -116,6 +116,18 @@ describe('一次弯音和真正的两次落键', () => {
     }
   })
 
+  it.each([-2, 2])('首音停稳 80 毫秒后花 70 毫秒转移 %i 个半音，平移起点不应吞音', (delta) => {
+    for (let at = 200; at < 220; at++) {
+      const x = contour(56, (t) => delta * (ramp(t / 40) - ramp((t - 120) / 70)), at, 820)
+      const r = transcribe(x)
+      expect(
+        r.notes.map((n) => n[2]),
+        '起点 ' + at + ' ms',
+      ).toEqual([56 + delta, 56])
+      expect(Math.abs(r.notes[1]![0] - at - 155)).toBeLessThanOrEqual(35)
+    }
+  })
+
   describe.each([
     { hold: 30, gain: 0.3, weak: false, offset: 0 },
     { hold: 40, gain: 0.1, weak: false, offset: 0 },

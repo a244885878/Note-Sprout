@@ -39,11 +39,21 @@ function levelKey(vocal: Lane, left: number, target: number) {
   if (clear >= width - 1) return mean
 }
 
+// 时间接近两格的分界时，检查原始 5 ms 读数。连续 70 ms 都在同一个
+// 音级附近，才允许多一个测量间隔。短暂停留的弧顶不借用这份余量。
+function heldLevel(vocal: Lane, left: number, source: number) {
+  for (let j = 2 * left + 1; j <= 2 * left + 15; j++) {
+    const pitch = (vocal.world[j] ?? 0) * 0.01
+    if (Math.abs(pitch - source) > 0.14) return false
+  }
+  return true
+}
+
 // 平台之间必须迅速移交。弯音回到起始音附近时，落点的轻微颤动
 // 可能使进度达不到 86%，已经回到键中心时也要保护另一个音级。
 function switched(
   vocal: Lane,
-  from: number,
+  left: number,
   until: number,
   source: number,
   target: number,
@@ -56,7 +66,7 @@ function switched(
   const upper = returning ? Math.max(0.72, Math.min(0.86, keyEdge)) : 0.86
   let departure: number | undefined
   let previous: number | undefined
-  for (let j = from; j <= until + 4; j++) {
+  for (let j = left + width - 2; j <= until + 4; j++) {
     const y = frequency(vocal, j)
     if (!y) break
     const progress = (y - source) / distance
@@ -69,7 +79,9 @@ function switched(
       const crossing = (value: number) => j - 1 + (value - start) / (progress - start)
       if (previous < lower && progress >= lower) departure = crossing(lower)
       if (progress >= upper) {
-        return departure !== undefined && crossing(upper) - departure <= 5
+        if (departure === undefined) return false
+        const elapsed = crossing(upper) - departure
+        return elapsed <= 5 || (elapsed <= 5.5 && heldLevel(vocal, left, source))
       }
     }
     previous = progress
@@ -119,7 +131,7 @@ export function hasStep(e: Evidence, at: number, span: number, key: number, retu
   for (let left = first; left <= until - width; left++) {
     const source = levelKey(vocal, left, center)
     if (source === undefined || Math.round(source) === key) continue
-    if (switched(vocal, left + width - 2, until, source, center, key, returning)) return true
+    if (switched(vocal, left, until, source, center, key, returning)) return true
   }
   return false
 }
