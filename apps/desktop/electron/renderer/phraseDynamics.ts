@@ -42,6 +42,7 @@ function stroke(note: DemoEvent, prev: DemoEvent | undefined, raw: number, ceili
     level,
     raw,
     room: ceiling - level,
+    limit: maxShift,
     actual: 10 ** (level / 10),
     offset: 0,
     written: 0,
@@ -54,7 +55,7 @@ function stroke(note: DemoEvent, prev: DemoEvent | undefined, raw: number, ceili
 type Stroke = ReturnType<typeof stroke>
 
 // 以谱面时间取对称窗口。长音权重稍高，单个拖腔不能决定整句的力度。
-function neighborhood(phrase: Stroke[], mode: 'trend' | 'balance') {
+function neighborhood(phrase: Stroke[], mode: 'trend' | 'balance', pressure = 0, headroom = 0) {
   const trend = mode === 'trend'
   const span = trend ? 1.6 : balanceSpan
   let first = 0
@@ -77,14 +78,16 @@ function neighborhood(phrase: Stroke[], mode: 'trend' | 'balance') {
       }
     }
     if (trend) {
-      // 连续几音共同的渐强、回落比单个字头多展开一半。
-      const value = 0.9 * n.value + 0.6 * (sum / mass)
+      // 伴奏持续遮蔽时，让长一点的音更跟随整句起伏。快音仍优先保留字头。
+      const arc = pressure * clamp((n.note.seconds - 0.15) / 0.1, 0, 1)
+      const value = (0.9 - 0.1 * arc) * n.value + (0.6 + 0.25 * arc) * (sum / mass)
+      n.limit = maxShift + 0.75 * headroom
       n.offset = n.level - value
       n.written = 10 ** (value / 10)
     } else {
       // 只平滑拿掉轻重后剩余的伴奏影响。兼顾平均分贝和总功率。
       const center = 0.5 * (sum / mass + 10 * Math.log10(actual / written))
-      n.shift = clamp(center - n.offset, -maxShift, maxShift)
+      n.shift = clamp(center - n.offset, -maxShift, n.limit)
       n.reserve = Math.max(0, n.shift - n.room)
     }
   }
@@ -109,32 +112,55 @@ function keepAccent(n: Stroke, near: Stroke, gap: number) {
   const contrast = clamp(0.6 * (n.value - near.value - 0.5), 0, 1.35)
   if (!contrast) return
   const missing = near.level + near.shift + contrast - (n.level + n.shift)
-  if (missing > 0) n.shift = Math.min(maxShift, n.room, n.shift + Math.min(contrast, missing))
+  if (missing > 0) n.shift = Math.min(n.limit, n.room, n.shift + Math.min(contrast, missing))
+}
+
+type PhraseMix = { pressure: Float64Array; bed?: Float64Array }
+
+// 两个连续音都感受到变化，才算伴奏的起伏。忽略单独的鼓点和短暂停顿。
+function bedDynamics(phrase: Stroke[], start: number, mix?: PhraseMix) {
+  if (!mix?.bed) return { direction: 0, movement: 0, pressure: 0, headroom: 0 }
+  let quiet = Infinity,
+    loud = -Infinity,
+    deficit = -Infinity
+  for (const [j, n] of phrase.entries()) {
+    const i = start + j
+    deficit = Math.max(deficit, mix.pressure[i]! - n.level)
+    if (!j) continue
+    const a = mix.bed[i - 1]!,
+      b = mix.bed[i]!
+    quiet = Math.min(quiet, Math.max(a, b))
+    loud = Math.max(loud, Math.min(a, b))
+  }
+  // 字头校正只看有效范围。判断伴奏是否平稳时，也要区分强奏段里的变化。
+  const floor = Math.max(-30, quiet)
+  const range = Math.min(-12, loud) - floor
+  const movement = clamp((loud - floor) / 0.5, 0, 1)
+  return {
+    direction: clamp((range - 0.5) / 2, 0, 1),
+    movement,
+    // 接近被盖住时先为重音留空间，确认遮蔽后才加强整句的走向。
+    headroom: movement * clamp(deficit + 1, 0, 1),
+    pressure: movement * clamp(deficit, 0, 1),
+  }
 }
 
 // 伴奏渐强，主旋律却可能在回落。先比较附近几个音和长句各自还缺多少力度，
 // 再对照字头，避免补偿时把原本的轻带抬成重音。已给弱音留出的支撑不回收。
-function restoreDirection(phrase: Stroke[], bed: Float64Array, start: number, support: number) {
-  const room = (n: Stroke) => Math.max(0, Math.min(maxShift, n.room - support) - n.shift)
+function restoreDirection(
+  phrase: Stroke[],
+  bed: Float64Array,
+  start: number,
+  support: number,
+  dynamics: ReturnType<typeof bedDynamics>,
+) {
+  const room = (n: Stroke) => Math.max(0, Math.min(n.limit, n.room - support) - n.shift)
   const accent = (n: Stroke) => n.value - n.level - n.shift
-  let quiet = Infinity,
-    loud = -Infinity
   for (const [j, n] of phrase.entries()) {
-    // 两个连续音都感受到变化，才算伴奏的起伏。忽略单独的鼓点和短暂停顿。
-    if (j > 0) {
-      const a = bed[start + j - 1]!
-      const b = bed[start + j]!
-      quiet = Math.min(quiet, Math.max(a, b))
-      loud = Math.max(loud, Math.min(a, b))
-    }
     // offset 已扣除谱面上的乐句起伏。只抵消一小部分随伴奏变化的余量，
     // 静音、极响鼓点都不能继续放大这个修正。
     n.residual = -n.offset - n.shift - 0.1 * clamp(bed[start + j]!, -30, -12)
   }
-  // 与字头校正使用相同的有效范围。极弱背景中的底噪变化不算渐强。
-  const range = Math.min(-12, loud) - Math.max(-30, quiet)
-  const movement = clamp((range - 0.5) / 2, 0, 1)
-  if (!movement) return
   let first = 0
   for (const n of phrase) {
     while (n.note.start - phrase[first]!.note.start >= balanceSpan) first++
@@ -178,7 +204,50 @@ function restoreDirection(phrase: Stroke[], bed: Float64Array, start: number, su
     const contrast = 0.5 * Math.max(0, n.value - near.value)
     n.extra = Math.min(n.extra, room(near) + 0.65 * seconds + contrast)
   })
-  for (const n of phrase) n.extra *= movement
+  // 乐队盖住主奏时，整句走向和局部重音都在争取余量。
+  // 局部补偿给最强音留出空间，避免另一颗音抢走重心。
+  for (const n of phrase) {
+    const available = Math.max(0, n.room - n.shift - support)
+    n.extra = Math.min(n.extra * dynamics.direction, (1 - 0.4 * dynamics.pressure) * available)
+  }
+}
+
+// 最弱音决定全句需要多少，最响音决定能给多少。两步合计最多支撑 1 dB。
+function supportPhrase(
+  phrase: Stroke[],
+  start: number,
+  mix: PhraseMix | undefined,
+  dynamics: ReturnType<typeof bedDynamics>,
+) {
+  let need = 0
+  let room = Infinity
+  for (const [j, n] of phrase.entries()) {
+    if (Math.abs(n.shift) < 0.025) n.shift = 0
+    if (mix) need = Math.max(need, mix.pressure[start + j]! - n.level - n.shift)
+    room = Math.min(room, n.room - n.shift)
+  }
+  const support = Math.min(1, need, 0.8 * Math.max(0, room))
+  if (mix?.bed && dynamics.direction) restoreDirection(phrase, mix.bed, start, support, dynamics)
+
+  // 平稳伴奏下优先保持等量抬升。重音用尽空间后，只补余下的缺口。
+  const budget = Math.min(0.2, 0.2 + 0.8 * dynamics.movement - support)
+  let lift = 0
+  if (mix?.bed && need > support && budget >= 0.025) {
+    for (const [j, n] of phrase.entries()) {
+      const level = n.level + n.shift + (n.extra >= 0.025 ? n.extra : 0) + support
+      lift = Math.max(lift, mix.pressure[start + j]! - level)
+    }
+    lift = Math.min(budget, lift)
+  }
+  for (const n of phrase) {
+    // 不碰最靠近上限的半分贝，弱一些的音也只用掉余量的 18%。
+    if (lift >= 0.025) {
+      const spare = Math.max(0, n.room - n.shift - n.extra - support - 0.5)
+      n.shift += Math.min(0.18 * spare, lift)
+    }
+    if (n.extra >= 0.025) n.shift += n.extra
+    if (support >= 0.025) n.shift += support
+  }
 }
 
 export function shapePhrases(
@@ -186,7 +255,7 @@ export function shapePhrases(
   targets: Float64Array,
   floor: Float64Array,
   boost: Float64Array,
-  mix?: { pressure: Float64Array; bed?: Float64Array },
+  mix?: PhraseMix,
 ) {
   const ceiling = 20 * Math.log10(0.18)
   let shaped = false
@@ -207,7 +276,8 @@ export function shapePhrases(
       return stroke(note, j ? track[i - 1] : undefined, raw, ceiling)
     })
     if (!phrase.some((n) => n.measured)) continue
-    neighborhood(phrase, 'trend')
+    const dynamics = bedDynamics(phrase, start, mix)
+    neighborhood(phrase, 'trend', dynamics.pressure, dynamics.headroom)
     neighborhood(phrase, 'balance')
     // 先给高点留出空间，再保护弱音不被乐队盖住。
     neighbors(phrase, (n, near) => {
@@ -220,20 +290,8 @@ export function shapePhrases(
     }
     neighbors(phrase, keepAccent)
 
-    // 在重音和收声确定后再整体抬起。最弱音决定需要多少，最响音决定能给多少。
-    // 最多增加 1 dB，并保留至少两成余量给不同采样的起音差异。
-    let need = 0
-    let room = Infinity
+    supportPhrase(phrase, start, mix, dynamics)
     for (const [j, n] of phrase.entries()) {
-      if (Math.abs(n.shift) < 0.025) n.shift = 0
-      if (mix) need = Math.max(need, mix.pressure[start + j]! - n.level - n.shift)
-      room = Math.min(room, n.room - n.shift)
-    }
-    const support = Math.min(1, need, 0.8 * Math.max(0, room))
-    if (mix?.bed) restoreDirection(phrase, mix.bed, start, support)
-    for (const [j, n] of phrase.entries()) {
-      if (n.extra >= 0.025) n.shift += n.extra
-      if (support >= 0.025) n.shift += support
       if (!n.shift) continue
       const i = start + j
       boost[i] = boost[i]! + (n.level - n.raw) + n.shift

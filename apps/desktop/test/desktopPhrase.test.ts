@@ -90,6 +90,101 @@ it('持续的强伴奏托起整句，保留首尾弱音、重音位置和原有�
   }
 })
 
+it('最强音触顶时仍能托住同句的轻带音，保留重心和原来相邻的强弱方向', () => {
+  const track = phrase()
+  for (const [i, n] of track.entries()) {
+    n.start = 0.15 * i
+    n.seconds = 0.15
+  }
+  const target = new Float64Array(track.length).fill(0.12)
+  target[3] = 0.18
+  const floor = new Float64Array(track.length).fill(-36)
+  floor[3] = 20 * Math.log10(0.18)
+  const pressure = new Float64Array(track.length).fill(-100)
+  const bed = new Float64Array(track.length).fill(-14)
+  function gains() {
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost, { pressure, bed })
+    return Array.from(target, (v, i) => 20 * Math.log10(v) + boost[i]!)
+  }
+  const base = gains()
+  pressure[0] = -15
+  const lifted = gains()
+  expect(lifted[0]! - base[0]!).toBeGreaterThan(0.15)
+  expect(lifted[3]).toBeCloseTo(base[3]!, 6)
+  expect(Math.max(...lifted)).toBeCloseTo(20 * Math.log10(0.18), 6)
+  for (let i = 1; i < lifted.length; i++) {
+    const before = base[i]! - base[i - 1]!
+    const after = lifted[i]! - lifted[i - 1]!
+    expect(Math.sign(after)).toBe(Math.sign(before))
+    expect(Math.abs(after)).toBeGreaterThanOrEqual(0.8 * Math.abs(before) - 1e-8)
+  }
+})
+
+it('伴奏持续变化时保留快速换音的触键，较长的音才跟随句内起伏', () => {
+  const track = phrase()
+  const target = new Float64Array(track.length).fill(0.08)
+  const floor = new Float64Array(track.length).fill(-36)
+  const bed = Float64Array.of(-19, -19, -18, -17, -16, -15, -14)
+  function gains(durations: number[], masked: boolean) {
+    let start = 0
+    for (const [i, n] of track.entries()) {
+      n.start = start
+      n.seconds = durations[i]!
+      start += n.seconds
+    }
+    const pressure = new Float64Array(track.length).fill(-100)
+    if (masked) pressure[3] = 20 * Math.log10(0.08) + 0.75
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost, { pressure, bed })
+    return Array.from(boost)
+  }
+  const fast = Array(track.length).fill(0.15)
+  const mixed = [0.3, 0.3, 0.15, 0.3, 0.15, 0.3, 0.3]
+  expect(gains(fast, true)).toEqual(gains(fast, false))
+  const original = gains(mixed, false)
+  const covered = gains(mixed, true)
+  expect(Math.max(...covered)).toBe(covered[3])
+  for (const i of [2, 4]) {
+    const contrast = covered[3]! - covered[i]!
+    expect(contrast).toBeGreaterThan(0.5)
+    expect(contrast).toBeLessThan(original[3]! - original[i]!)
+    expect(covered[i]).toBeGreaterThan(covered[i === 2 ? 1 : 5]!)
+  }
+})
+
+it('伴奏渐强或渐弱时，局部补偿不会把次重音也推到主重音的上限', () => {
+  for (const direction of [1, -1]) {
+    const second = 6 - 5 * direction
+    const loud = 6 + 6 * direction
+    const track = Array.from({ length: 13 }, (_, i) => {
+      const n = phrase()[2]!
+      n.start = i * n.seconds
+      if (i === second) n.velocity = 83
+      if (i === 6) {
+        n.velocity = 85
+        n.expression!.pianoAccentDb = 0.5
+      }
+      return n
+    })
+    const target = Float64Array.from(track, (_, i) => {
+      const below = i === 6 ? 0 : i === second ? 0.5 : 3
+      return 0.18 * 10 ** (-below / 20)
+    })
+    const bed = Float64Array.from(track, (_, i) => -14 + (i - 6) * direction)
+    const pressure = new Float64Array(track.length).fill(-100)
+    const floor = new Float64Array(track.length).fill(-36)
+    pressure[loud] = bed[loud]! - 8.5
+    floor[loud] = pressure[loud]! - 0.4
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost, { pressure, bed })
+    const db = Array.from(target, (v, i) => 20 * Math.log10(v) + boost[i]!)
+    expect(db[6]).toBeCloseTo(20 * Math.log10(0.18), 6)
+    expect(db[6]! - db[second]!).toBeGreaterThan(0.1)
+    expect(db[second]).toBeGreaterThan(Math.max(...db.filter((_, i) => i !== 6 && i !== second)))
+  }
+})
+
 it('整句保护服从最响音的余量，不跨换气，也不替没有动态依据的曲谱加重音', () => {
   const run = phrase()
   const track = [...run, ...run.map((n) => ({ ...n, start: n.start + 2.3 }))]
