@@ -18,6 +18,7 @@ export type Decision = {
   releaseMs: number
   vowelSupport: number
   stepSupport: number
+  transferSupport: number
   shortSupport: number
   overlapMs: number
 }
@@ -54,6 +55,7 @@ function describe(note: Note, e: Evidence) {
     vowelSupport:
       prev?.end === start.at && prev.key === key && vowel?.key === key ? vowel.strength : 0,
     stepSupport: start.stepSupport ?? 0,
+    transferSupport: start.transferSupport ?? 0,
     shortSupport: note.shortSupport ?? 0,
     overlapMs,
   }

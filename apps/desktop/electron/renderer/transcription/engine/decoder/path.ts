@@ -1,4 +1,5 @@
 import { leadIn } from '../phrase/leadIn.ts'
+import { transfer, type Transfer } from '../evidence/pitch/transfer.ts'
 import { steps, type Step } from '../evidence/pitch/step.ts'
 import { shortVowel, type Nucleus } from '../evidence/attack/nucleus.ts'
 import { approach, maxApproach, release } from '../phrase/approach.ts'
@@ -16,6 +17,7 @@ type Start = {
   leadIn?: number
   landing?: number
   core?: Nucleus
+  transferSupport?: number
   stepSupport?: number
 }
 export type Note = {
@@ -35,6 +37,14 @@ type Active = {
 
 const horizon = 24
 
+function durationCost(ms: number, edge: Boundary) {
+  return Math.max(0, 140 - ms) ** 2 * 0.00048 * (edge.detached ? 1 - 0.65 * edge.onset ** 2 : 1)
+}
+
+function changeCost(jump: number, edge: Boundary) {
+  return 4.75 - 2.6 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
+}
+
 // 半马尔可夫路径。短音需要比较不同的持续时间，满 140 ms 后时长代价
 // 不再变化，所有更早的起点只须保留得分最高者。长音可一直持续。
 function close(s: Active, key: number, end: number, duration: number): Path | undefined {
@@ -53,10 +63,7 @@ function close(s: Active, key: number, end: number, duration: number): Path | un
     const ms = Math.min(duration, end * tick) - trial.at * tick
     if (ms < 30 || end < (trial.until ?? 0)) continue
     // 有明确字头的快速短音，时长本身只有较弱的反证；无起声的漂移仍承受完整代价。
-    const penalty =
-      Math.max(0, 140 - ms) ** 2 *
-      0.00048 *
-      (trial.edge.detached ? 1 - 0.65 * trial.edge.onset ** 2 : 1)
+    const penalty = durationCost(ms, trial.edge)
     // 必须走完整个稳定元音才能减免。越接近常规时值，减免越小。
     // 保留短音也需要在同一路径竞争中胜过休止和前一音的延续。
     const support =
@@ -88,10 +95,7 @@ function begin(
     const last = path.last!
     const jump = Math.abs(key - last.key)
     // 起音证据只降低换键代价。同键重起没有音高收益，必须有新的发音。
-    const cost =
-      jump === 0
-        ? 7 * (0.595 - edge.repeat)
-        : 4.75 - 2.6 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
+    const cost = jump === 0 ? 7 * (0.595 - edge.repeat) : changeCost(jump, edge)
     // 只减免已复核的这一对键的转换代价。短音的时长、起音和
     // 每一帧是否在该键上发声仍与其余路径一起比较。
     const support = step && step.from === last.key && step.to === key ? step.confidence : 0
@@ -103,6 +107,33 @@ function begin(
     }
   }
   return { value, previous, at: i, edge, stepSupport }
+}
+
+// 只有确实从左边的平台走到右边的平台时才使用这条路。
+// 普通换键照常保留。短音可以由跳变结束，无须强行制造换气。
+// 已通过独立声核或前一次换键领取的时长减免不能重复计入。
+function crossing(paths: Path[], link: Transfer, i: number, edge: Boundary): Start | undefined {
+  const source = paths.find((p) => p.last?.key === link.from)
+  const left = source?.last
+  if (!source || !left || left.start.at > link.left || left.start.leadIn || left.start.landing)
+    return
+  const start = left.start
+  if (start.previous?.key === left.key && start.previous.end >= start.at - 3) return
+  const duration = (i - start.at) * tick
+  if (duration <= 130 && !start.transferSupport && start.edge.onset < 0.45 && !start.edge.detached)
+    return
+  const remaining = durationCost(duration, start.edge) * (1 - (left.shortSupport ?? 0))
+  const cost = Math.max(0.21, changeCost(Math.abs(link.from - link.to), edge) - 3 * link.strength)
+  const value = source.value - cost + 0.95 * link.strength * remaining
+  return {
+    at: i,
+    edge,
+    previous: left,
+    value,
+    until: link.right,
+    transferSupport: link.strength,
+    core: { until: link.right, strength: 0.5 * link.strength },
+  }
 }
 
 function releaseCost(e: Evidence, i: number) {
@@ -192,11 +223,16 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       start.value -= s.sum
       s.recent.push(start)
     }
+    const link = transfer(e, i)
     for (const key of choices) {
       const start = begin(from, rest, key, i, boundary(e, i, key), returns[i])
       const core = shortVowel(e, i, key, start.edge)
       if (core) start.core = core
       enter(key, start)
+      if (link?.to === key) {
+        const next = crossing(paths, link, i, start.edge)
+        if (next) enter(key, next)
+      }
     }
     const head = leadIn(e, i)
     if (head) {
