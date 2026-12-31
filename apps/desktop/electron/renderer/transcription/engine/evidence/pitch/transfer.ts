@@ -12,8 +12,13 @@ export type Transfer = {
   strength: number
 }
 
+// 两键相隔较远时，多周期延迟可能碰巧对齐原音的其他整数周期。
+// 须先通过相邻周期检查。多周期结果与其一致时再用来细化音高。
 function pitch(pcm: Int16Array, i: number, key: number) {
-  return localPitch(pcm, i, key) || localPitch(pcm, i, key, true)
+  const direct = localPitch(pcm, i, key, true)
+  if (!direct) return 0
+  const longer = localPitch(pcm, i, key)
+  return longer && Math.abs(longer - direct) < 0.28 ? longer : direct
 }
 
 // 跳变两侧各留一格过渡，再比较各自 40 ms 内实际唱稳的音高。

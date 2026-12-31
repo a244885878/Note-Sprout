@@ -17,6 +17,19 @@ describe('持续连唱中的短音', () => {
       expect(decisions[2]!.transferSupport).toBeGreaterThan(0)
     },
   )
+  it.each([
+    [60, -7],
+    [69, 5],
+    [71, -4],
+    [55, 7],
+  ])('整周期重合时，不能从稳定的 %i 跳到相差 %i 个半音的键', (key, jump) => {
+    const q = contour(key, (t) => (t >= 230 && t < 294 ? jump : 0))
+    const flat = contour(key, () => 0)
+    for (const lane of ['mix', 'vocal'] as const) q[lane].frames.pcm.set(flat[lane].frames.pcm)
+    const { notes, decisions } = transcribe(q)
+    expect(notes.map((n) => n[2])).toEqual([key])
+    expect(decisions.every((d) => d.transferSupport === 0)).toBe(true)
+  })
   it('连续周期仍指向原键时不采信模型的短暂跳变', () => {
     const q = contour(60, (t) => (t >= 230 && t < 294 ? 3 : 0))
     const flat = contour(60, () => 0)

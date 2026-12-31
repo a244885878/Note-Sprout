@@ -1,3 +1,4 @@
+import { vibrato } from './pitch/vibrato.ts'
 import { glides } from '../phrase/motion.ts'
 import { keys, lowestKey, tick, type Recording } from '../input.ts'
 import { observe, type Lane } from './channel.ts'
@@ -17,14 +18,18 @@ export type Evidence = {
   scores: Float32Array
   /** 发生周期复核且支持另一候选的键，仅用于追溯。 */
   supported: Uint8Array
+  /** 两个以上连续摆动周期指向的中心键。 */
+  centers: Uint8Array
   /** 可作为一个发音开头的键。发声前的辅音允许先于稳定音高出现。 */
   proposals: number[][]
 }
 
 function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSignal) {
+  const curves = vibrato(vocal, signal)
   const arcs = glides(vocal.points)
   const profile = pitchPreference(vocal.points)
   const scores = new Float32Array(vocal.points.length * keys)
+  const centers = new Uint8Array(vocal.points.length)
   const supported = new Uint8Array(vocal.points.length)
   const proposed: number[][] = Array.from({ length: vocal.points.length }, () => [])
   // 同一键连续得到支持时，起点只枚举一次。这里没有按音符切分。
@@ -34,6 +39,8 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
     const v = vocal.points[i]!,
       m = mix.points[i]!
     const partner = vocal.points[matches.target[i]!]
+    const curve = curves[i]
+    if (curve) centers[i] = Math.round(curve.center)
     const arc = arcs[i]
     const second = arc ? undefined : overlap(vocal, mix, i)
     if (second) supported[i] = second.other + lowestKey
@@ -57,6 +64,16 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
         if (k === second.best) pitch *= 1 - 0.65 * second.strength
       }
       let strength = v.quiet ? -3.5 : silence + level * 1.47 * pitch
+      // 连续颤音依据同一中心比较附近几个已有的键。保留原来的
+      // 发声强度和起止证据，不能凭拟合结果越过停唱。
+      if (curve && !v.quiet) {
+        const d = Math.abs(curve.center - k - lowestKey)
+        if (d <= 2.4) {
+          const support = Math.max(v.support, 0.38 * level + 0.35 * v.confidence + 0.27 * v.singing)
+          const steady = silence + 1.425 * level * support * Math.exp(-0.92 * d * d)
+          strength += 0.88 * (steady - strength)
+        }
+      }
       // 连续滑音以两端的音高解释中间经过的频率。仍在同一条路径上
       // 比较休止、换键和保持，音高曲线原样留给演奏层。
       if (arc) {
@@ -77,7 +94,7 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       }
     }
   }
-  return { scores, supported, proposals: proposed }
+  return { scores, supported, centers, proposals: proposed }
 }
 
 export function gather(input: Recording, duration: number, signal?: AbortSignal): Evidence {

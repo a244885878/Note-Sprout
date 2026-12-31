@@ -1,3 +1,4 @@
+import { sharedPitch } from './evidence/pitch/vibrato.ts'
 import { comparable } from './evidence/coverage.ts'
 import type { Phrasing } from '../../../../src/library/score/phrasing'
 import { checkRecording, lowestKey, tick, type Recording } from './input.ts'
@@ -8,6 +9,7 @@ import { decode, type Note } from './decoder/path.ts'
 export type Decision = {
   from: 'rest' | 'repeat' | 'change'
   support: number
+  fixedSupport: number
   vocal: boolean
   mix: boolean
   onset: number
@@ -20,12 +22,15 @@ export type Decision = {
   stepSupport: number
   transferSupport: number
   shortSupport: number
+  vibratoMs: number
   overlapMs: number
 }
 
 function describe(note: Note, e: Evidence) {
   const { key, start, end } = note
   const prev = start.previous
+  let fixed = 0
+  let vibratoMs = 0
   let overlapMs = 0
   let peak = -100,
     mix = 0,
@@ -33,10 +38,18 @@ function describe(note: Note, e: Evidence) {
   for (let i = start.at; i < end; i++) {
     const a = e.vocal.points[i]!,
       b = e.mix.points[i]!
+    let shared = 0
+    if (e.centers[i] === key) {
+      vibratoMs += tick
+      shared = sharedPitch(e.vocal, e.mix, i, key)
+    }
     if (e.supported[i] === key) overlapMs += tick
     peak = Math.max(peak, a.level)
-    vocal += a.pitch[key - lowestKey]! * a.loud
-    mix += b.pitch[key - lowestKey]! * b.loud
+    const voice = a.pitch[key - lowestKey]! * a.loud
+    const raw = b.pitch[key - lowestKey]! * b.loud
+    fixed += 0.8 * voice + 0.2 * raw
+    vocal += Math.max(voice, shared)
+    mix += Math.max(raw, shared)
   }
   const len = end - start.at
   const support = unit((0.8 * vocal + 0.2 * mix) / len)
@@ -44,6 +57,7 @@ function describe(note: Note, e: Evidence) {
   const decision: Decision = {
     from: prev?.end !== start.at ? 'rest' : prev.key === key ? 'repeat' : 'change',
     support,
+    fixedSupport: unit(fixed / len),
     vocal: vocal / len >= 0.32,
     mix: mix / len >= 0.32,
     onset: start.edge.onset,
@@ -57,6 +71,7 @@ function describe(note: Note, e: Evidence) {
     stepSupport: start.stepSupport ?? 0,
     transferSupport: start.transferSupport ?? 0,
     shortSupport: note.shortSupport ?? 0,
+    vibratoMs,
     overlapMs,
   }
   const velocity = Math.round(40 + 50 * unit((peak - e.vocal.reference + 23) / 28))

@@ -71,6 +71,23 @@ describe('声乐起字与音高稳定的时间差', () => {
     expect(notes[0]![0]).toBeGreaterThanOrEqual(290)
     expect(decisions.every((d) => d.leadInMs === 0)).toBe(true)
   })
+  it.each([58, 61])('分轨偶尔恢复观测时也不能覆盖先唱稳的短音 %i', (key) => {
+    const input = pair(900, [
+      { at: 200, end: 280, key },
+      { at: 280, end: 620, key: 62, word: false },
+    ])
+    for (const { frames: f } of [input.vocal, input.mix]) {
+      f.syllables[32] = 0.46
+      f.syllables[43] = 0
+    }
+    const { world, swift } = input.vocal.frames
+    swift.fill(0, 0, 36)
+    world.fill(0, 0, 56)
+    for (const i of [42, 48, 54]) world.fill(100 * key, i, i + 2)
+    const { notes, decisions } = transcribe(input)
+    expect(notes.map((n) => n[2])).toEqual([key, 62])
+    expect(decisions[1]!.leadInMs).toBe(0)
+  })
   it.each([58, 61])('分轨基频缺失，混音和复音观测一致的短音 %i 仍应保留', (key) => {
     const input = pair(900, [
       { at: 200, end: 300, key },

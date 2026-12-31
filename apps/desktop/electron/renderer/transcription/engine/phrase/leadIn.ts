@@ -68,9 +68,10 @@ function support(e: Evidence, at: number, end: number, key: number) {
     const agreement = other ? m.pitch[p.best - lowestKey]! : 0
     // 分轨基频短时失效时，原混音的稳定周期和两路复音峰
     // 仍可共同标识一个实际音高，不能从后一个元音向前覆盖。
+    // 间歇恢复且支持同一个键的基频不能重置计数。
     const independent =
       other &&
-      p.confidence < 0.48 &&
+      (p.confidence < 0.48 || Math.abs(p.fundamental - other) < 0.46) &&
       m.confidence > 0.55 &&
       Math.abs(m.fundamental - other) < 0.46 &&
       m.best === other &&
