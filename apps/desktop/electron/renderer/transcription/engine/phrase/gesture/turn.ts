@@ -2,6 +2,7 @@ import { keys, lowestKey } from '../../input.ts'
 import type { Evidence } from '../../evidence/blend.ts'
 import { frequency, nucleus, reach } from './frames.ts'
 import { otherWord } from './word.ts'
+import { holdsNeighbor, precededByJump, singleEdge } from './connection.ts'
 
 // 在同一段观测上，枚举两个常音之间的所有切点。两侧至少各四帧。
 // 用前缀和求各自绕均值的残差平方和。
@@ -26,7 +27,7 @@ function splitError(trace: number[], size: number, center: number) {
 
 // 用两条连续斜线解释一次偏离和返回。顶点前后都要有实测运动，
 // 并且比拆成两音明显更贴合。额外三帧用于检查确实已经抵达落点。
-function turns(trace: number[], span: number, center: number) {
+function turns(trace: number[], span: number, center: number, shift: boolean) {
   let top = 0,
     peak = 0
   for (let j = 1; j < span; j++) {
@@ -41,7 +42,7 @@ function turns(trace: number[], span: number, center: number) {
     start = trace[0]!,
     rise = mid - start,
     fall = mid - center
-  if (rise * fall <= 0 || Math.abs(rise) < 0.7 * peak) return false
+  if (rise * fall <= 0 || Math.abs(rise) < (shift ? 0.36 : 0.7) * peak) return false
   let error = 0,
     outward = 0,
     back = 0
@@ -69,7 +70,7 @@ function turns(trace: number[], span: number, center: number) {
   )
 }
 
-function trajectory(e: Evidence, at: number) {
+function trajectory(e: Evidence, at: number, connected: boolean) {
   const p = e.vocal.points,
     trace: number[] = []
   let low = 1
@@ -84,7 +85,7 @@ function trajectory(e: Evidence, at: number) {
       // 都截断当前候选，要求稳定落点在截断之前完整出现。
       if (
         q.release > 0.56 ||
-        q.onset > 0.62 ||
+        ((j > 8 || !connected) && q.onset > 0.62) ||
         q.onset - low > 0.34 ||
         otherWord(e, i) ||
         e.vowels[i] ||
@@ -109,8 +110,13 @@ export function turnIn(e: Evidence, at: number) {
     inside = Math.max(inside, q.level)
     attack = Math.max(attack, q.onset)
   }
-  if (attack < 0.36 || inside - outside < 10) return
-  const trace = trajectory(e, at)
+  const connected = inside - outside < 10
+  // 没有能量低谷时，要有新的发音或从前一个稳定音急转进来的证据。
+  // 只有没有明显字头且跨音明确时，允许从弯音中途读到第一帧。
+  const shift = connected && attack < 0.36 && precededByJump(e, at)
+  if (!connected && attack < 0.36) return
+  if (connected && !shift && !singleEdge(e, at)) return
+  const trace = trajectory(e, at, connected && !shift)
   for (let span = 8; span + nucleus <= trace.length; span++) {
     const key = p[at + span]!.best
     if (!key) continue
@@ -125,7 +131,8 @@ export function turnIn(e: Evidence, at: number) {
       held < 11 ||
       Math.abs(center - key) > 0.38 ||
       Math.abs(trace[span]! - center) > 0.28 ||
-      !turns(trace, span, center)
+      !turns(trace, span, center, shift) ||
+      (connected && holdsNeighbor(e, at, span, key))
     )
       continue
     // 只补偿沿途经过其他键时已有得分的一部分，不能凭拟合凭空起音。
@@ -135,6 +142,7 @@ export function turnIn(e: Evidence, at: number) {
         base = (at + j) * keys - lowestKey
       if (k) credit += Math.max(0, e.scores[base + k]! - e.scores[base + key]!)
     }
-    if (credit > 1) return { key, origin: p[at]!.best || key, span, credit: 0.88 * credit }
+    if (credit > 1)
+      return { key, connected, origin: p[at]!.best || key, span, credit: 0.88 * credit }
   }
 }

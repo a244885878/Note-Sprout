@@ -256,10 +256,14 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
     }
     if (turn) {
       const start = begin(from, rest, turn.key, i, boundary(e, i, turn.origin))
-      start.value += turn.credit
-      start.until = turn.until
-      start.landing = turn.landing
-      enter(turn.key, start)
+      // 连唱的回弯须从另一个键连续进入，不能靠在前一个音上
+      // 提前收声或重复触发同键获得回弯收益。
+      if (!turn.connected || (start.previous?.end === i && start.previous.key !== turn.key)) {
+        start.value += turn.credit
+        start.until = turn.until
+        start.landing = turn.landing
+        enter(turn.key, start)
+      }
     }
     rest = pause(paths, rest, sounding(e, i) - 1.2 * releaseCost(e, i), ending)
     ending = endingAt(e, history, i)

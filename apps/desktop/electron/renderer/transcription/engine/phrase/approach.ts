@@ -116,6 +116,7 @@ function contour(e: Evidence, at: number, step: 1 | -1) {
       credit > 1
     )
       return {
+        connected: false,
         key,
         origin: Math.round(leading),
         span: d,
@@ -131,7 +132,14 @@ export function approach(e: Evidence, at: number) {
   const arc = slide ?? turnIn(e, at)
   if (!arc || hasStep(e, at, arc.span, arc.key, !slide)) return
   const { key, origin, span, credit } = arc
-  return { key, origin, landing: span, until: at + span + nucleus, credit }
+  return {
+    key,
+    origin,
+    landing: span,
+    until: at + span + nucleus,
+    credit,
+    connected: arc.connected,
+  }
 }
 
 export function release(e: Evidence, at: number) {
