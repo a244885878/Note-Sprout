@@ -1,3 +1,4 @@
+import { coherence } from './coherence.ts'
 import { sampleRate, tick } from '../../input.ts'
 import { unit, type Lane } from '../channel.ts'
 import { spectralChange, cycles, type Continuity } from './shape.ts'
@@ -27,7 +28,7 @@ type Valley = {
   sample: number
   width: number
   change: number
-  byKey: Map<number, Continuity>
+  byKey: Map<number, Continuity & { stable: number }>
 }
 type Opening = { depth: number; valley: Valley }
 
@@ -100,14 +101,21 @@ export function openingEdge(
   const voiced = unit((Math.min(left.clear, right.clear) - 0.4) / 0.35)
   let cycle = valley.byKey.get(keyIndex)
   if (!cycle) {
-    cycle = cycles(lane.pcm, valley.sample, keyIndex)
+    const info = cycles(lane.pcm, valley.sample, keyIndex)
+    const stable =
+      valley.width <= 22 && (info.breaking > 0.2 || valley.change > 0.3)
+        ? coherence(lane.pcm, valley.sample, keyIndex)
+        : 0
+    cycle = { ...info, stable }
     valley.byKey.set(keyIndex, cycle)
   }
   // 路径一，短时闭合破坏了周期，前后又都恢复了歌声。宽换气交给休止路径。
   const closed = unit((depth - 10) / 7.5) * cycle.breaking * unit((44 - valley.width) / 12)
   // 路径二，发声连贯但元音的频谱形状突变。单独的能量低谷不够。
   const vowel = 0.94 * valley.change * unit((depth - 3) / 5) * unit((32 - valley.width) / 10)
-  const attack = Math.max(closed, vowel)
+  // 短时丢样可能同时扰乱局部频谱和相邻周期。用两侧较远样本复核，
+  // 只削弱低谷带来的额外支持，独立的字头证据仍然有效。
+  const attack = Math.max(closed, vowel) * (1 - cycle.stable)
   const sustain = cycle.continuous * (1 - valley.change) * same
   return {
     onset: 0.95 * attack,

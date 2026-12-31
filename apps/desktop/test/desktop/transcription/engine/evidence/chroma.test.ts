@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import {
   pitchPreference,
   preference,
-} from '../../../../../electron/renderer/transcription/engine/evidence/chroma'
+} from '../../../../../electron/renderer/transcription/engine/evidence/pitch/chroma'
 import { observe } from '../../../../../electron/renderer/transcription/engine/evidence/channel'
 import { pair } from '../fixture'
 

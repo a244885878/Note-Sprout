@@ -16,17 +16,20 @@ export type Decision = {
   landingMs: number
   releaseMs: number
   shortSupport: number
+  overlapMs: number
 }
 
 function describe(note: Note, e: Evidence) {
   const { key, start, end } = note
   const prev = start.previous
+  let overlapMs = 0
   let peak = -100,
     mix = 0,
     vocal = 0
   for (let i = start.at; i < end; i++) {
     const a = e.vocal.points[i]!,
       b = e.mix.points[i]!
+    if (e.supported[i] === key) overlapMs += tick
     peak = Math.max(peak, a.level)
     vocal += a.pitch[key - lowestKey]! * a.loud
     mix += b.pitch[key - lowestKey]! * b.loud
@@ -44,6 +47,7 @@ function describe(note: Note, e: Evidence) {
     landingMs: (start.landing ?? 0) * tick,
     releaseMs: (note.release ?? 0) * tick,
     shortSupport: note.shortSupport ?? 0,
+    overlapMs,
   }
   const velocity = Math.round(40 + 50 * unit((peak - e.vocal.reference + 23) / 28))
   return { decision, velocity }

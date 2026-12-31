@@ -1,4 +1,4 @@
-import { unit, type Point } from './channel.ts'
+import { unit, type Point } from '../channel.ts'
 
 // 在可靠的连续发声中统计十二个音级。长音的贡献设上限，避免一处拖腔
 // 决定整首倾向。没有足够多的稳定片段，或分布过于单一或平均时不给权重。

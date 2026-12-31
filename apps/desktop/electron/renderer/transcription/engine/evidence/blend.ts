@@ -3,7 +3,8 @@ import { keys, lowestKey, tick, type Recording } from '../input.ts'
 import { observe, type Lane } from './channel.ts'
 import { similarity, type Matches } from '../phrase/similarity.ts'
 import { openings } from './attack/closure.ts'
-import { pitchPreference, preference } from './chroma.ts'
+import { pitchPreference, preference } from './pitch/chroma.ts'
+import { overlap } from './pitch/overlap.ts'
 
 export type Evidence = {
   vocal: Lane
@@ -12,6 +13,8 @@ export type Evidence = {
   openings: ReturnType<typeof openings>
   /** 每 10 ms 每个键相对于休止的发声收益。 */
   scores: Float32Array
+  /** 发生周期复核且支持另一候选的键，仅用于追溯。 */
+  supported: Uint8Array
   /** 可作为一个发音开头的键。发声前的辅音允许先于稳定音高出现。 */
   proposals: number[][]
 }
@@ -20,6 +23,7 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
   const arcs = glides(vocal.points)
   const profile = pitchPreference(vocal.points)
   const scores = new Float32Array(vocal.points.length * keys)
+  const supported = new Uint8Array(vocal.points.length)
   const proposed: number[][] = Array.from({ length: vocal.points.length }, () => [])
   // 同一键连续得到支持时，起点只枚举一次。这里没有按音符切分。
   const last = new Int32Array(keys).fill(-1)
@@ -29,6 +33,8 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       m = mix.points[i]!
     const partner = vocal.points[matches.target[i]!]
     const arc = arcs[i]
+    const second = arc ? undefined : overlap(vocal, mix, i)
+    if (second) supported[i] = second.other + lowestKey
     const level = v.presence
     const heard = level * (v.confidence * 0.47 + v.support * 0.24 + v.singing * 0.29)
     const direct = m.loud * (0.28 + 0.72 * m.confidence)
@@ -39,10 +45,15 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       const original = m.pitch[k]! * direct
       // 主声已很清楚时，混音不能凭音量覆盖它。主声受损时，保留被分离
       // 削弱的字头，但仍要求人声本身有发音证据。两路不重复加票。
-      const pitch = Math.max(
+      let pitch = Math.max(
         0.9 * stem + 0.1 * original,
         Math.min(1, 0.52 * stem + (0.21 + 0.61 * uncertain) * original),
       )
+      // 有歧义时改变已有音高证据的权重。滑音仍由连续曲线处理。
+      if (second) {
+        if (k === second.other) pitch += second.strength * (1 - pitch)
+        if (k === second.best) pitch *= 1 - 0.65 * second.strength
+      }
       let strength = v.quiet ? -3.5 : silence + level * 1.47 * pitch
       // 连续滑音以两端的音高解释中间经过的频率。仍在同一条路径上
       // 比较休止、换键和保持，音高曲线原样留给演奏层。
@@ -64,7 +75,7 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       }
     }
   }
-  return { scores, proposals: proposed }
+  return { scores, supported, proposals: proposed }
 }
 
 export function gather(input: Recording, duration: number, signal?: AbortSignal): Evidence {
