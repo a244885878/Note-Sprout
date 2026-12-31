@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import * as ort from 'onnxruntime-web'
-import { fundamental, boundaries } from '../electron/renderer/transcription/network'
+import { fundamental, boundaries, simultaneous } from '../electron/renderer/transcription/network'
 import {
   articulationHints,
   heldVowel,
@@ -137,4 +137,26 @@ it('真实边界模型未识别同音换字时，独立的静音与两侧基频�
       }
     }
   })
+}, 30000)
+
+it('同一时间的两个持续音跨分析窗仍可同时读到，保留末尾不足一帧的采样', async () => {
+  ort.env.wasm.numThreads = 1
+  const pcm = Int16Array.from({ length: 3 * 22050 + 17 }, (_, i) => {
+    const t = (i * 2 * Math.PI) / 22050
+    return Math.round(8400 * Math.sin(220 * t) + 7000 * Math.sin(392 * t))
+  })
+  await withModel('../public/pitch/basic-pitch-0.4.0.onnx', async (session) => {
+    const output = await simultaneous(ort, session, pcm)
+    expect(output.length).toBe(176 * Math.ceil(pcm.length / 256))
+    for (const frame of [40, 139, 140, 182]) {
+      for (const key of [57, 67])
+        expect(output[frame * 88 + key - 21]).toBeGreaterThan(output[frame * 88 + 51 - 21]! + 50)
+    }
+  })
+  const missing = {
+    async run() {
+      return {}
+    },
+  } as unknown as ort.InferenceSession
+  await expect(simultaneous(ort, missing, pcm)).rejects.toThrow('多音高测量不完整')
 }, 30000)

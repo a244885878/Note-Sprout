@@ -123,13 +123,23 @@ function breathAtEnd(
   if (
     !c?.brightness ||
     c.step > 0.02 ||
-    note.seconds < 0.15 ||
     !next ||
     next.expression?.backingDb === undefined ||
-    noteGap(note, next) > 0.025 ||
     expressionOffset(next) !== 0
   )
     return
+  // 已按原声把清辅音从前音中分离。保留测到的衰减，不能因为
+  // 交界不在力度曲线内部就让上一音的余响重新填满气口。
+  const gap = noteGap(note, next)
+  if (gap > 0.025) {
+    const loss = c.pianoDipDb ?? 0
+    if (loss < 8 || gap > 0.2 || note.seconds < 0.09) return
+    return {
+      seconds: Math.min(0.32, Math.min(0.06, note.seconds * 0.36) / speed),
+      dropDb: Math.min(9, (loss - 5) * 0.85),
+    }
+  }
+  if (note.seconds < 0.15) return
   const { levels, step } = c
   let last = levels.length
   while (last > 0 && levels[last - 1]! < 0.75) last--

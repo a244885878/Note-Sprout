@@ -1,6 +1,8 @@
 import type { Direct } from './focus.ts'
 export type Measurements = {
   direct?: Direct
+  /** Basic Pitch 逐键的持续和起音两组概率，256 个原始采样一帧，各占 88 字节。 */
+  polyphony?: Uint8Array
   pcm: Int16Array
   /** WORLD 的音分值，5 ms 一帧，0 表示未检出。 */
   world: Int32Array
@@ -20,12 +22,15 @@ export function pauseEdges(first: number, last: number) {
   return { end: Math.max(0, first * 5 - 12), resume: last * 5 + 12 }
 }
 
+export const pitchFrame = (ms: number) => Math.max(0, Math.round((ms * 22.05) / 256))
+
 export const frame = (ms: number) => Math.max(0, Math.round(ms / 5))
 
 const validPitch = (v: number, i: number) => v >= 0 && v <= (i % 2 ? 1 : 128)
 
 export function measure({
   pcm,
+  polyphony,
   world,
   swift,
   syllables,
@@ -40,6 +45,7 @@ export function measure({
     !size ||
     duration > 360000 ||
     world.length !== size ||
+    (polyphony && polyphony.length !== 176 * Math.ceil(pcm.length / 256)) ||
     swift.length !== 2 * Math.floor(samples / 256) ||
     syllables.length !== 3 * (1 + Math.floor(samples / 320)) ||
     (changes && (changes.length !== syllables.length / 3 || !changes.every((v) => v <= 1))) ||
@@ -169,6 +175,29 @@ export function measure({
       value = Math.max(value, syllables[3 * j + channel]!)
     return value
   }
+  // 连续元音上的高激活本身不是一次新落键。逐键起音相较字头前
+  // 有独立上升，才作为弱换字的保护信号。
+  function struck(time: number, key: number, strong = false) {
+    const map = polyphony
+    if (!map) return false
+    const i = pitchFrame(time)
+    const at = (j: number) => map[map.length / 2 + Math.max(0, j) * 88 + key - 21] ?? 0
+    const low = (at(i - 6) + at(i - 5) + at(i - 4)) / 3
+    // 清晰的持续元音需要独立尖峰支持，前一字或稍后收声的激活不能借给这一键。
+    if (strong) {
+      const high = Math.max(at(i - 1), at(i), at(i + 1), at(i + 2))
+      const after = (at(i + 4) + at(i + 5) + at(i + 6)) / 3
+      return (
+        high >= 0.65 * 255 &&
+        high - Math.max(low, after) > 0.4 * 255 &&
+        high > Math.max(at(i - 3), at(i + 4))
+      )
+    }
+    let high = 0
+    for (let j = i - 3; j <= i + 4; ++j) high = Math.max(high, at(j))
+    return high > 0.46 * 255 && high - low > 0.2 * 255
+  }
+
   function attack(time: number) {
     const on = peak(time - 50, time + 65)
     const off = peak(time - 115, time + 35, 1)
@@ -224,6 +253,7 @@ export function measure({
   }
   return {
     level,
+    polyphony,
     pitch,
     confidence,
     duration,
@@ -235,6 +265,7 @@ export function measure({
     peak,
     center,
     attack,
+    struck,
     syllables,
     changes,
     articulation,

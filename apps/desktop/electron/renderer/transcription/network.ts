@@ -9,13 +9,13 @@ type Runtime = typeof import('onnxruntime-web')
 type Session = import('onnxruntime-web').InferenceSession
 type Resources = {
   loadRuntime: () => Promise<ArrayBuffer>
-  loadPitch: (name: 'swift') => Promise<ArrayBuffer>
+  loadPitch: (name: 'swift' | 'basic') => Promise<ArrayBuffer>
 }
 
 export type Job = { base: string; pcm: Int16Array; side: Int16Array; notes: Phrasing }
 export type Evidence = Pick<
   Measurements,
-  'swift' | 'direct' | 'syllables' | 'changes' | 'articulation'
+  'swift' | 'direct' | 'syllables' | 'changes' | 'articulation' | 'polyphony'
 >
 
 async function loadEstimator(base: string) {
@@ -66,6 +66,47 @@ function frameShape(dims: readonly number[], frames: number, width: number) {
   return dims.length === 3 && dims[0] === 1 && dims[1] === frames && dims[2] === width
 }
 
+// Basic Pitch 在初稿中只听 8 kHz 的候选片段。桌面复核直接读取分轨的
+// 22.05 kHz 波形，保留同时发声的键和各自起音。相邻块只取中心 140 帧。
+export async function simultaneous(ort: Runtime, session: Session, pcm: Int16Array) {
+  const frames = Math.ceil(pcm.length / 256)
+  const tracks = new Uint8Array(frames * 88 * 2)
+  const outputs = ['StatefulPartitionedCall:1', 'StatefulPartitionedCall:2']
+  const samples = new Float32Array(43844)
+  const input = new ort.Tensor('float32', samples, [1, samples.length, 1])
+  try {
+    for (let i = 0; i < frames; i += 140) {
+      const first = (i - 16) * 256
+      for (let j = 0; j < samples.length; j++) samples[j] = (pcm[first + j] ?? 0) / 32768
+      const result = await session.run({ 'serving_default_input_2:0': input }, outputs)
+      try {
+        for (const [channel, name] of outputs.entries()) {
+          const t = result[name]
+          if (
+            !t ||
+            !frameShape(t.dims, 172, 88) ||
+            !(t.data instanceof Float32Array) ||
+            t.data.length !== 172 * 88
+          )
+            throw new Error('多音高测量不完整')
+          const from = 88 * (channel * frames + i)
+          const size = 88 * Math.min(140, frames - i)
+          for (let j = 0; j < size; j++) {
+            const value = t.data[16 * 88 + j]!
+            if (!(value >= 0 && value <= 1)) throw new Error('多音高测量不完整')
+            tracks[from + j] = Math.round(255 * value)
+          }
+        }
+      } finally {
+        for (const tensor of Object.values(result)) tensor.dispose()
+      }
+    }
+  } finally {
+    input.dispose()
+  }
+  return tracks
+}
+
 // 每 15 秒一段，前后各听一秒。把发音分布拼回同一条时间线后再比较，
 // 防止分块处的瞬态被误认为换字。只有三路起收声测量和变化标记传出。
 export async function boundaries(ort: Runtime, session: Session, features: Float32Array) {
@@ -108,10 +149,11 @@ export async function analyze({ base, pcm, side, notes }: Job): Promise<Evidence
   ])
   ort.env.wasm.numThreads = 1
   ort.env.wasm.wasmPaths = base + 'engine/'
-  const [runtime, swiftModel, estimator] = await Promise.all([
+  const [runtime, swiftModel, estimator, basic] = await Promise.all([
     resources.loadRuntime(),
     resources.loadPitch('swift'),
     loadEstimator(base),
+    resources.loadPitch('basic'),
   ])
   ort.env.wasm.wasmBinary = runtime
   const session = (model: ArrayBuffer) =>
@@ -132,11 +174,25 @@ export async function analyze({ base, pcm, side, notes }: Job): Promise<Evidence
   } finally {
     await swiftSession.release()
   }
+  const harmony = await session(basic)
+  let polyphony: Uint8Array
+  try {
+    polyphony = await simultaneous(ort, harmony, pcm)
+  } finally {
+    await harmony.release()
+  }
   const network = await session(estimator)
   try {
     const mel = spectrogram(x, spectrum)
     const { syllables, articulation } = await boundaries(ort, network, mel)
-    return { swift, syllables, direct, articulation, changes: vowelChanges(mel, syllables) }
+    return {
+      swift,
+      syllables,
+      direct,
+      polyphony,
+      articulation,
+      changes: vowelChanges(mel, syllables),
+    }
   } finally {
     await network.release()
   }

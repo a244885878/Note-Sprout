@@ -12,6 +12,7 @@ function sameVowel(v: Voice, prev: Phrasing[number], curr: Phrasing[number]) {
   if (
     v.articulation?.[i] !== heldVowel ||
     prev[2] !== key ||
+    v.struck(a, key, true) ||
     a - prev[1] > 20 ||
     Math.min(prev[1] - prev[0], b - a) < 120
   )

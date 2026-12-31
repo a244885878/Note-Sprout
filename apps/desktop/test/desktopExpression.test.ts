@@ -703,3 +703,35 @@ it('元音一直连到下一键时保留琴身，真实气口、弱尾、缺表�
   track[1]!.expression = undefined
   expect(play().contour!.support).toBe(0)
 })
+
+it('按实测的短停唱制音，不把手改间隔、弱起和普通的连奏变成断奏', () => {
+  const { engine, notes } = setup()
+  const track = [note(0, 61, 0.14), note(0.22, 64)]
+  for (const n of track) n.expression!.brightness = n.expression!.levels.map(() => 30)
+  const curve = track[0]!.expression!
+  const play = (speed = 1) => {
+    engine.playDemo(track, 0, 0, 0, speed)
+    return notes.at(-1)!
+  }
+  const dry = play()
+  expect(dry.contour?.breath).toBeUndefined()
+  curve.pianoDipDb = 5
+  expect(play().contour?.breath).toBeUndefined()
+  curve.pianoDipDb = 17
+  const damp = play()
+  expect(damp.contour?.breath?.dropDb).toBeGreaterThan(4)
+  expect(damp.duration).toBe(dry.duration)
+  expect(damp.leadRms).toBe(dry.leadRms)
+  expect(play(0.5).contour!.breath!.seconds).toBeCloseTo(damp.contour!.breath!.seconds * 2)
+  for (const tone of ['acoustic', 'flute', 'epiano', 'violin'] as const) {
+    engine.changeTone(tone)
+    const active = play()
+    expect((active.line ?? active.contour)?.breath?.dropDb).toBeGreaterThan(0)
+    track[1]!.start = 0.6
+    const rest = play()
+    expect((rest.line ?? rest.contour)?.breath).toBeUndefined()
+    track[1]!.start = 0.22
+  }
+  track[1]!.expression = undefined
+  expect(play().line?.breath).toBeUndefined()
+})

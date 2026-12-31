@@ -1,3 +1,4 @@
+import { vocalRuns } from './runs.ts'
 import { newSyllable } from './articulation.ts'
 import { inserted, joinVowels, restarts, steps, sustain } from './connections.ts'
 import type { Phrasing } from '../../../src/library/phrasing'
@@ -140,6 +141,7 @@ function clean(v: Voice, input: Phrasing) {
         dip < 0.45
       const repeated =
         same &&
+        !v.struck(a, key, true) &&
         continuous &&
         off < 0.44 &&
         on < 0.08 &&
@@ -391,9 +393,10 @@ export function traceVoice(data: Measurements, source: Phrasing) {
   // 再检查同键是否真的起了两次。初稿里几毫秒的间隔本身不是合音依据。
   recover(voice, candidates)
   for (const n of candidates) n[2] = verifiedKey(voice, n[0], n[1], n[2])
-  const notes = clean(voice, candidates)
-  steps(voice, notes)
-  restarts(voice, notes)
+  const separated = clean(voice, candidates)
+  steps(voice, separated)
+  restarts(voice, separated)
+  const notes = vocalRuns(voice, separated)
   sustain(voice, notes)
   if (!notes.length || notes.length > 8000) throw new Error('可用人声音符数量异常')
   return { notes, voice, verified: true }

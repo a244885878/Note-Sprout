@@ -71,5 +71,26 @@ export function expressions(
     return { ...curve, backingDb: pressure(a / 1000) }
   })
   pianoAccents(notes, result, sung)
+  // 旧的交界测量只覆盖紧挨的两键。新确认的短停唱已移出音符，
+  // 仍应从原始波形量出它相对两侧元音的落差，供原生引擎制音。
+  function power(from: number, to: number) {
+    const start = Math.round(from * 22.05)
+    const end = Math.min(pcm.length, Math.round(to * 22.05))
+    let sum = 0
+    for (let i = start; i < end; ++i) sum += pcm[i]! ** 2
+    return sum / Math.max(1, end - start)
+  }
+  for (let i = 0; i + 1 < track.length; ++i) {
+    const [a, b] = track[i]!
+    const [from, to] = track[i + 1]!
+    if (from - b < 35 || from - b > 200 || (old.get(a)?.b ?? b) <= b) continue
+    const side = Math.min(
+      power(Math.max(a, b - 95), b - 15),
+      power(from + 10, Math.min(to, from + 95)),
+    )
+    const low = power(b + 5, from - 12)
+    if (side < 1 || side < 6.31 * low) continue
+    result[i]!.pianoDipDb = Math.min(30, Math.round(100 * Math.log10(side / Math.max(1, low))) / 10)
+  }
   return result
 }
