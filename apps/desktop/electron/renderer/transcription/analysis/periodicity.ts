@@ -42,3 +42,46 @@ export function continuousTone(pcm: Int16Array, time: number, key: number) {
   }
   return sum >= 0.82 * count
 }
+
+// 用余弦相似度比较两个窗，允许响度不同，静音不能证明延续。
+function similar(pcm: Int16Array, a: number, b: number, width: number, min: number) {
+  if (a < 0 || b + width > pcm.length) return false
+  let left = 0,
+    right = 0,
+    pair = 0
+  for (let i = 0; i < width; i++) {
+    const x = pcm[a + i]!,
+      y = pcm[b + i]!
+    left += x * x
+    right += y * y
+    pair += x * y
+  }
+  return pair > 0 && pair >= min * Math.sqrt(left * right)
+}
+
+// 低谷里的回声与真声可能同音。用约 3 ms 的整周期窗跨过两侧，
+// 分别归一化相邻窗的音量，核对波形的相位能否一路延续。
+export function carriesTone(
+  pcm: Int16Array,
+  start: number,
+  end: number,
+  key: number,
+  deep: boolean,
+) {
+  const hz = 440 * 2 ** ((key - 69) / 12)
+  const period = 22050 / hz
+  const width = Math.round(Math.max(1, Math.round(0.003 * hz)) * period)
+  for (let t = start - 8; t <= end + 8; t++) {
+    const mid = Math.round(t * 22.05)
+    if (!similar(pcm, mid - width, mid, width, 0.75)) return false
+  }
+  if (!deep) return true
+  // 极弱的声音可能只是残响。还要把谷心与左右稳定部分隔开
+  // 整数个周期直接比较，避免短窗逐步累积的相位偏移。
+  const span = Math.round(Math.min(10, end - start - 3) * 22.05)
+  const first = Math.round((start + end) * 11.025 - span / 2)
+  const lag = Math.round(Math.ceil((((end - start) / 2 + 12) * 22.05) / period) * period)
+  return (
+    similar(pcm, first - lag, first, span, 0.95) && similar(pcm, first, first + lag, span, 0.95)
+  )
+}

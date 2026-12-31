@@ -853,3 +853,35 @@ it('重音接近混音上限时提前留出空间，连续渐强仍能分出层�
   const end = notes.slice(-4).map((n) => 20 * Math.log10(n.leadRms!))
   for (let i = 1; i < end.length; i++) expect(end[i]! - end[i - 1]!).toBeGreaterThan(0.15)
 })
+
+it('同键快唱已有极短空隙且实测制音过多时，钢琴略晚抬指，不移动字头或覆盖真气口', () => {
+  function playPair(damp: number, dip = 6, gap = 0.014, key = 60, tone: Tone = 'piano', speed = 1) {
+    const pair = phrase().slice(0, 2)
+    pair[1]!.midi = key
+    pair[1]!.start = pair[0]!.seconds + gap
+    pair[0]!.expression!.pianoDampDb = damp
+    pair[0]!.expression!.pianoDipDb = dip
+    return play(bed(), pair, tone, speed)
+  }
+  for (const speed of [0.5, 1, 1.5]) {
+    const first = playPair(0, 6, 0.014, 60, 'piano', speed),
+      second = playPair(-2.5, 6, 0.014, 60, 'piano', speed)
+    const times = (events: typeof first) => events.map((n) => [n.at, n.duration, n.midi])
+    expect(times(second)).toEqual(times(first))
+    const diff = first[0]!.contour!.before - second[0]!.contour!.before
+    expect(diff).toBeGreaterThan(0.003)
+    expect(diff).toBeLessThanOrEqual(0.009001)
+    expect(second[0]!.contour!.before).toBeGreaterThanOrEqual(0)
+  }
+  for (const [dip, gap, key, tone] of [
+    [6, 0, 60, 'piano'],
+    [11, 0.014, 60, 'piano'],
+    [6, 0.03, 60, 'piano'],
+    [6, 0.014, 61, 'piano'],
+    [6, 0.014, 60, 'acoustic'],
+  ] as const) {
+    const before = (damp: number) => playPair(damp, dip, gap, key, tone)[0]!.contour!.before
+    expect(before(-2.5)).toBe(before(0))
+    expect(before(2.5)).toBe(before(0))
+  }
+})

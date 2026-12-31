@@ -234,6 +234,30 @@ function touchShape(tone: string, plan: LeadPlan): LeadContour {
   )
 }
 
+// 同键交界已为辅音留下空隙，原来的抬指只扣除一半。
+// 两遍实测仍提示钢琴制音过重时，可再扣除剩余的一部分。
+// 更短的音已在转谱时扣过空隙，明确的换气也保留原抬指。
+function repeatRelease(n: DemoEvent, next: DemoEvent | undefined, speed: number) {
+  const dip = n.expression?.pianoDipDb
+  const damp = n.expression?.pianoDampDb
+  if (
+    !next ||
+    n.midi !== next.midi ||
+    n.seconds < 0.12 ||
+    next.seconds < 0.11 ||
+    dip === undefined ||
+    damp === undefined ||
+    damp >= 0
+  )
+    return 0
+  const rest = noteGap(n, next)
+  if (rest <= 0 || rest >= 0.02) return 0
+  const depth = unit(dip / 6) * unit((10 - dip) / 4)
+  return (
+    Math.min(0.009, (rest * 0.5) / speed) * unit((0.02 - rest) / 0.005) * unit(-damp / 2.5) * depth
+  )
+}
+
 export function leadTouch(
   track: readonly DemoEvent[],
   index: number,
@@ -291,7 +315,7 @@ export function leadTouch(
       breath: lighter(breath, 0.86),
       warmth,
       softness: softness * (1 - 0.75 * ease),
-      before: before * (pianoAfter / after) ** 2,
+      before: Math.max(0, before - repeatRelease(n, next, speed)) * (pianoAfter / after) ** 2,
       after: pianoAfter,
       support,
     },

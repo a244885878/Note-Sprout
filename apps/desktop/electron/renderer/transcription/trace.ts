@@ -358,6 +358,7 @@ function recover(v: Voice, notes: Phrasing) {
       // 初稿可能错键。原声在候选起音前后仍是同一个稳定音时，
       // 即便谱上键位不同，也不能让单个起声峰独自触发连击。
       const same = prior.stable >= 70 && prior.share > 0.6 && Math.abs(prior.median - key) < 0.55
+      if ((left[2] === key || same) && v.fadesThrough(at, key)) continue
       if (!changed && (left[2] === key || same)) {
         if (strength < 0.57 && (off < 0.58 || dip < 5)) continue
         if (dip < 2.5 && (strength < 0.58 || off < 0.42)) continue

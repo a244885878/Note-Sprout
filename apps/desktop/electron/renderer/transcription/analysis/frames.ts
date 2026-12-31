@@ -1,4 +1,4 @@
-import { continuousTone, periodicity } from './periodicity.ts'
+import { carriesTone, continuousTone, periodicity } from './periodicity.ts'
 import type { Direct } from './focus.ts'
 export type Measurements = {
   direct?: Direct
@@ -195,6 +195,76 @@ export function measure({
     if (last - first < 3 || first * 5 <= at - 600) return
     return pauseEdges(first, last)
   }
+  // 以较弱一侧的元音为参照，用原声短窗量出下降到 −12 dB 再回到
+  // −4 dB 的两段时间。缓慢起伏还要核对低谷内外是否都保持同一周期。
+  function envelope(time: number, reference: number, key: number) {
+    const threshold = (level: number) => (32768 * 10 ** ((reference - level) / 20)) ** 2
+    const low = threshold(12)
+    if (!quietWindow(time, low)) return
+    let first = time,
+      last = time
+    while (first > time - 80 && quietWindow(first - 1, low)) --first
+    while (last < time + 80 && quietWindow(last + 1, low)) ++last
+    if (first === time - 80 || last === time + 80) return
+    const width = last - first
+    if (width < 9) return
+    const shoulder = threshold(4)
+    let down = 0,
+      up = 0
+    while (down < 40 && quietWindow(first - down, shoulder)) ++down
+    while (up < 40 && quietWindow(last + up, shoulder)) ++up
+    // 低谷两侧的元音可能盖过中间十几毫秒的停唱。沿整个谷底
+    // 查找小于环境底噪且比元音低至少 26 dB 的原声小窗。
+    const silence = Math.min(threshold(26), (32768 * 10 ** (floor / 20)) ** 2)
+    let stopped = false
+    for (let t = first - down; t <= last + up; t++)
+      if (quietWindow(t, silence)) {
+        stopped = true
+        break
+      }
+    const smooth =
+      !stopped &&
+      down >= 14 &&
+      up >= 14 &&
+      periodFit(first - 12, last + 12, key) > 0.7 &&
+      periodFit(first, last, key) > 0.65
+    const closes = width >= 15 && width <= 65 && down <= 12 && up <= 12
+    return { smooth, closes, stopped, end: first, resume: last }
+  }
+  function periodFit(from: number, to: number, key: number) {
+    const lag = Math.round(22050 / (440 * 2 ** ((key - 69) / 12)))
+    return periodicity(pcm, edge(from), edge(to) - edge(from) - lag, lag)
+  }
+  // 音量突然恢复也可能同时触发逐键和字头检测。换字的频谱
+  // 有变化时保留新字头，否则用低谷两侧的连续波形复核。
+  function carriesVowel(dip: number, at: number, key: number, valley: ReturnType<typeof envelope>) {
+    if (!valley || valley.stopped || changes?.[Math.round(at / 20)]) return false
+    const { end, resume } = valley
+    if (Math.abs(resume - at) > 30) return false
+    // 低谷覆盖整个 25 ms 检测窗时直接查降幅，否则回看原声小窗。
+    const deep = resume - end < 25 ? interrupted(end, resume) : dip >= 17
+    // 极弱的间隔还伴随明确收声和字头时，保留独立起音的机会。
+    if (deep && peak(at - 25, at + 35) >= 0.4 && peak(at - 75, at + 20, 1) >= 0.32) return false
+    const pitch = center(end - 15, resume + 15, key).median
+    return carriesTone(pcm, end, resume, Math.abs(pitch - key) <= 0.65 ? pitch : key, deep)
+  }
+  // 只有靠近这次实际恢复的字头才使用低谷，不能借前一字较早的弱音。
+  function fadesThrough(at: number, key: number) {
+    const left = range(at - 140, at - 55).high,
+      right = range(at + 15, at + 95).high
+    let j = frame(at - 85)
+    for (let i = j + 1; i < Math.min(size, frame(at + 20)); i++) if (level[i]! < level[j]!) j = i
+    const dip = Math.min(left, right) - level[j]!
+    if (dip < 8) return false
+    const valley = envelope(j * 5, Math.min(left, right), key)
+    if (carriesVowel(dip, at, key, valley)) return true
+    // 低谷过后如果出现辅音，低谷内的稳定周期就不能代表新字头。
+    return (
+      valley?.smooth &&
+      Math.abs(at - valley.resume) <= 45 &&
+      periodFit(at - 12, at + 20, key) > 0.75
+    )
+  }
   function restBefore(start: number, at: number) {
     const gap = pause(at, 50)
     if (!gap || gap.end < start + 90) return at
@@ -296,10 +366,10 @@ export function measure({
     interrupted,
     closure,
     continuousTone: (time: number, key: number) => continuousTone(pcm, time, key),
-    periodFit: (from: number, to: number, key: number) => {
-      const lag = Math.round(22050 / (440 * 2 ** ((key - 69) / 12)))
-      return periodicity(pcm, edge(from), edge(to) - edge(from) - lag, lag)
-    },
+    periodFit,
+    carriesVowel,
+    envelope,
+    fadesThrough,
     restBefore,
     pause,
     peak,

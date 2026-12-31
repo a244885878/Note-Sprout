@@ -259,7 +259,9 @@ export default function SongRow({
             entry.data.backing &&
             !entry.data.sheet.title &&
             !song.solo.instrumental &&
-            (entry.data.sheet.melodyVersion === 1 || entry.data.sheet.melodyVersion === 2)) ||
+            (entry.data.sheet.melodyVersion === 1 ||
+              entry.data.sheet.melodyVersion === 2 ||
+              entry.data.sheet.melodyVersion === 3)) ||
             song.legacyInstrumental ||
             song.legacyVoice) && (
             <Button

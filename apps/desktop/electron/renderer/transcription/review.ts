@@ -92,7 +92,7 @@ export async function enhanceHere(
         ...base.sheet,
         nativeVersion: 1,
         performanceVersion: 6,
-        melodyVersion: 3,
+        melodyVersion: 4,
         nativeKey,
         phrasing: notes,
         expression,

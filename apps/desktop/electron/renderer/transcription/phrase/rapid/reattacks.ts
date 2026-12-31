@@ -63,6 +63,11 @@ export function rapidRestarts(v: Voice, notes: Phrasing) {
       if (at - t >= 70 || !v.struck(at, key)) continue
       const quiet = level < v.floor && dip > 20
       let gap = quiet || brief ? v.closure(t, Math.min(before, after)) : undefined
+      // 混响填住底噪时，回看两侧的陡降和陡升。仍需在恢复处
+      // 找到该键的强击，且与原先的起声估计落在同一短窗内。
+      const valley = dip >= 8 ? v.envelope(t, Math.min(before, after), key) : undefined
+      if (valley?.smooth || (!gap && v.carriesVowel(dip, at, key, valley))) continue
+      if (!gap && valley?.closes && Math.abs(valley.resume - at) < 30) gap = valley
       // 小窗中心按整毫秒移动，两端合计允许 1 ms 量化误差。
       if (gap && gap.resume - gap.end >= 11 && v.struck(gap.resume, key, true)) at = gap.resume
       else gap = undefined
@@ -141,6 +146,25 @@ function separatePeak(map: Uint8Array, at: number, key: number) {
   return { high, ms: Math.round((peak * 256) / 22.05) }
 }
 
+// 一侧低谷中 WORLD 短暂失去基频时，要求未丢失的帧无矛盾，
+// 中央人声和原声周期也独立支持同一键。两侧都丢失时不推断。
+function obscured(v: Voice, a: number, b: number, key: number) {
+  if (!v.direct || b - a < 75) return false
+  const fit = v.periodFit(a, b, key)
+  // 高八度的两个周期也能匹配当前键。缺帧时如果半周期就同样
+  // 吻合，不能用它独立证实低八度的同音换字。
+  if (fit < 0.78 || v.periodFit(a, b, key + 12) >= Math.max(0.8, fit - 0.06)) return false
+  const note = v.center(a, b, key)
+  if (note.near < 30 || note.weak < 25 || note.near + note.weak < (b - a) * 0.8) return false
+  const lead = position(v.direct, a, b, key, 0.6)
+  if (lead.fit < (b - a) * 0.75 || lead.loss > 6) return false
+  let active = 0
+  for (let i = frame(a); i < frame(b); i++)
+    if (v.world[i] && Math.abs(v.world[i]! / 100 - key) > 0.86) return false
+  for (let j = pitchFrame(a); j < pitchFrame(b); j++) active += v.polyphony![j * 88 + key - 21]!
+  return active >= (pitchFrame(b) - pitchFrame(a)) * 255 * 0.4
+}
+
 // 音节和逐键检测的帧长不同。先在一个音节内配对，再回看两侧
 // 是否都唱稳在同一键上。另有换键、气口或声部冲突时保留原谱。
 export function softRestarts(v: Voice, notes: Phrasing) {
@@ -164,12 +188,29 @@ export function softRestarts(v: Voice, notes: Phrasing) {
       const at = Math.round((t + 10 + strike.ms) / 2)
       if (end - at < 75 || (v.struck(start, key, true) && at - start < 105)) continue
       const change = v.articulation?.[j] === newSyllable || v.changes?.[j]
-      if (!change || (v.continuousTone(at, key) && (strike.high < 0.8 || off < 0.5))) continue
+      if (v.fadesThrough(at, key)) continue
+      const clear =
+        score >= 0.5 && off >= 0.5 && v.changes?.[j] === 1 && v.articulation?.[j] === newSyllable
+      if (!change || (!clear && v.continuousTone(at, key) && (strike.high < 0.8 || off < 0.5)))
+        continue
       // 跳过前字收尾时的短促滑落和后一字字头。截短右窗，
       // 不把字末的气声当成新字缺少稳定音高。
       const left = Math.max(start, t - 130),
         right = Math.min(end, t + 95)
-      if (!sung(v, left, t - 30, key) || !sung(v, t + 10, right, key)) continue
+      const first = sung(v, left, t - 30, key),
+        second = sung(v, t + 10, right, key)
+      if (!first || !second) {
+        if (
+          (!first && !second) ||
+          score < 0.5 ||
+          off < 0.4 ||
+          !v.struck(at, key, true) ||
+          !v.changes?.[j]
+        )
+          continue
+        if (!first && !obscured(v, left, t - 30, key)) continue
+        if (!second && !obscured(v, t + 10, right, key)) continue
+      }
       if (!v.direct && (!v.agrees(left, t - 30, key, 40) || !v.agrees(t + 10, right, key, 40)))
         continue
       note[1] = at
