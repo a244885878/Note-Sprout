@@ -272,6 +272,8 @@ export function StemPanel({ source, file, open, back }: Props) {
               {pending && <Button onClick={() => request.current?.abort()}>取消读取</Button>}
               <Button
                 type="primary"
+                aria-label="准备盲听"
+                aria-busy={pending}
                 loading={pending}
                 disabled={!candidate || (!reference && !automatic)}
                 onClick={() => void load()}
