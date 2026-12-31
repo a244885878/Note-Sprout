@@ -10,7 +10,7 @@ const window = Float64Array.from(
 type Spectrum = Float64Array | undefined
 
 // 谐波位置跟随实测基频。只计算 5.7 kHz 以下的前 16 个分量，
-// 用 Goertzel 递推直接求这些频点的能量。压缩动态范围后归一化，
+// 用 Goertzel 递推直接求这些频点的能量。压缩动态范围后，
 // 单纯的音量变化不会改变谐波比例。
 export function harmonics(lane: Lane) {
   const scratch = new Float64Array(window.length)
@@ -29,7 +29,7 @@ export function harmonics(lane: Lane) {
     if (t < radius || t + radius >= lane.pcm.length) return
     const hz = 440 * 2 ** ((p.fundamental - 69) / 12)
     const n = Math.min(bands, Math.floor(5700 / hz))
-    const result = new Float64Array(bands)
+    const result = new Float64Array(n)
     for (let j = 0; j < scratch.length; j++) scratch[j] = lane.pcm[t - radius + j]! * window[j]!
     let sum = 0
     for (let k = 0; k < n; k++) {
@@ -46,8 +46,6 @@ export function harmonics(lane: Lane) {
       result[k] = Math.sqrt(power)
     }
     if (sum < 100) return
-    const norm = Math.sqrt(sum)
-    for (let k = 0; k < n; k++) result[k] = result[k]! / norm
     return result
   }
 
@@ -62,7 +60,18 @@ export function harmonics(lane: Lane) {
 
 export function contrast(a: Spectrum, b: Spectrum) {
   if (!a || !b) return 0
-  let d = 0
-  for (let k = 0; k < bands; k++) d += (a[k]! - b[k]!) ** 2
-  return Math.sqrt(d)
+  // 频率越过上限时，缺失的谐波没有测量值。只在双方共有
+  // 的频带上归一化并比较方向，防止把带宽变化误判为换字。
+  let xx = 0,
+    xy = 0,
+    yy = 0
+  for (let k = 0; k < Math.min(a.length, b.length); k++) {
+    const x = a[k]!,
+      y = b[k]!
+    xx += x * x
+    xy += x * y
+    yy += y * y
+  }
+  if (xx < 100 || yy < 100) return 0
+  return Math.sqrt(Math.max(0, 2 - (2 * xy) / Math.sqrt(xx * yy)))
 }

@@ -1,3 +1,4 @@
+import { leadIn } from '../phrase/leadIn.ts'
 import { steps, type Step } from '../evidence/pitch/step.ts'
 import { shortVowel, type Nucleus } from '../evidence/attack/nucleus.ts'
 import { approach, maxApproach, release } from '../phrase/approach.ts'
@@ -12,6 +13,7 @@ type Start = {
   previous: Note | undefined
   edge: Boundary
   until?: number
+  leadIn?: number
   landing?: number
   core?: Nucleus
   stepSupport?: number
@@ -195,6 +197,16 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
       const core = shortVowel(e, i, key, start.edge)
       if (core) start.core = core
       enter(key, start)
+    }
+    const head = leadIn(e, i)
+    if (head) {
+      // 字头本身就解释了短时间的弱基频。不能在同一切口又用
+      // contacts 延长前一个音，让它覆盖真实的换气。
+      const start = begin(paths, rest, head.key, i, boundary(e, i, head.key))
+      start.value += head.credit
+      start.until = head.until
+      start.leadIn = head.span
+      enter(head.key, start)
     }
     if (turn) {
       const start = begin(from, rest, turn.key, i, boundary(e, i, turn.origin))

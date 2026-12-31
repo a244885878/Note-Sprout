@@ -13,6 +13,7 @@ export type Decision = {
   onset: number
   context: number
   transitionMs: number
+  leadInMs: number
   landingMs: number
   releaseMs: number
   vowelSupport: number
@@ -47,6 +48,7 @@ function describe(note: Note, e: Evidence) {
     onset: start.edge.onset,
     context: e.matches.weight[start.at]!,
     transitionMs: (note.tail ?? 0) * tick,
+    leadInMs: (start.leadIn ?? 0) * tick,
     landingMs: (start.landing ?? 0) * tick,
     releaseMs: (note.release ?? 0) * tick,
     vowelSupport:

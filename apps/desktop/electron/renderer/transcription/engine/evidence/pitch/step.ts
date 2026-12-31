@@ -60,12 +60,16 @@ function plateau(pitch: Pitch, from: number, direction: 1 | -1, key: number, clo
 
 // 持续发声时必须迅速离开前一个平台。用相隔 20 ms 的局部
 // 周期确认变化速度，缓慢通过中间音高的滑音、颤音没有这个收益。
-function speed(pitch: Pitch, i: number, left: number, right: number) {
+function speed(pitch: Pitch, i: number, left: number, right: number, variation: number) {
   let rise = 0,
-    inside = 0
+    inside = 0,
+    low = Infinity,
+    high = -Infinity
   for (let j = i - 4; j <= i + 3; j++) {
     const f = pitch(j)
     if (!f) continue
+    low = Math.min(low, f)
+    high = Math.max(high, f)
     const progress = (f - left) / (right - left)
     if (progress > 0.25 && progress < 0.75) inside++
     if (j >= i - 3 && j <= i) {
@@ -73,6 +77,10 @@ function speed(pitch: Pitch, i: number, left: number, right: number) {
       if (other) rise = Math.max(rise, (other - f) * Math.sign(right - left))
     }
   }
+  // 即使只有一个持续元音，偏离键中心的宽颤音也能迅速
+  // 跨过键界。换键须在 20 ms 内走完两侧 80 ms 音域的
+  // 大半，或在两侧都能站稳到 11 音分以内。
+  if (variation > 0.11 && rise < 0.55 * (high - low)) return 0
   return unit((rise - 0.38) / 0.34) * unit((3.5 - inside) / 1.5)
 }
 
@@ -118,7 +126,7 @@ export function steps({ vocal, openings }: Evidence, signal?: AbortSignal) {
     const stable =
       unit((travel - 0.5) / 0.3) * unit((0.25 - variation) / 0.11) * unit((0.45 - offset) / 0.15)
     const confidence =
-      stable * (closed ? unit((depth - 6) / 8) : speed(pitch, i, x.center, y.center))
+      stable * (closed ? unit((depth - 6) / 8) : speed(pitch, i, x.center, y.center, variation))
     if (confidence >= 0.6) list[i] = { from, to, confidence }
   }
   // 单侧的峰值可能只是一处抖动。只支持 40 至 230 ms 内成对出现

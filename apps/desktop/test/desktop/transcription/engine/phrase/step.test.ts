@@ -60,4 +60,11 @@ describe('短时半音往返与连续弯音', () => {
     expect(notes.map((n) => n[2])).toEqual([62])
     expect(decisions[0]!.stepSupport).toBe(0)
   })
+  it.each([45, 56, 65, 74])('%i 上的颤音偏离键中心也不能当作两个半音换键', (key) => {
+    const { notes, decisions } = transcribe(
+      contour(key, (ms) => 0.41 + 0.9 * Math.sin((6.1 * 2 * Math.PI * ms) / 1000)),
+    )
+    expect(notes).toHaveLength(1)
+    expect(decisions.every((d) => d.stepSupport === 0)).toBe(true)
+  })
 })

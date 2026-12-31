@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { contour } from '../phrase/contour'
 import { pair } from '../fixture'
 import { transcribe } from '../../../../../electron/renderer/transcription/engine/transcribe'
 
@@ -40,5 +41,12 @@ describe('同键连唱时元音的谐波结构', () => {
   })
   it('缺少声乐发音证据时不把乐器换音色计为换字', () => {
     expect(vowel(60, 5, 'ghost').decisions.some((d) => d.from === 'repeat')).toBe(false)
+  })
+  it.each([0.2, 0.25])('谐波强度 %f 随音高慢移跨过频带上限，不能制造换字', (gain) => {
+    const { notes, decisions } = transcribe(
+      contour(69, (ms) => 0.15 * Math.tanh((ms - 350) / 160), 200, 900, 13, gain),
+    )
+    expect(notes.map((n) => n[2])).toEqual([69])
+    expect(decisions.every((d) => d.vowelSupport === 0)).toBe(true)
   })
 })
