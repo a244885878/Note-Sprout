@@ -1,9 +1,9 @@
 import type { TakeAPI } from './takes/model'
-import type { WholeRequest, Scans, Chunk } from './wholeRequest'
-import type { Preview } from './previewRequest'
+import type { WholeRequest, Scans, Chunk } from './whole/wholeRequest'
+import type { Preview } from './preview/previewRequest'
 import type { Piano } from './piano'
 import type { BankUpdate } from './samples'
-import type { ReviewTask } from './reviewRequest'
+import type { ReviewTask } from './review/reviewRequest'
 
 // 只在有主唱旋律的分轨示范中使用。常速 PCM 与保调媒体走同一伴奏电平。
 export const demoBackingGain = 0.71

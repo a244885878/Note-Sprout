@@ -1,8 +1,8 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { Button } from 'antd'
 import { EditOutlined, FileTextOutlined } from '@ant-design/icons'
-import type { Session } from '../piano/session'
-import type { Selection } from '../score/SongControls'
+import type { Session } from '../piano/session/session'
+import type { Selection } from '../score/stand/SongControls'
 import {
   cueAt,
   entryPrompt,
@@ -10,11 +10,11 @@ import {
   lyricGap,
   lyricPosition,
   lyricTimeline,
-} from './timeline'
-import { hasWords, useCollection } from '../collection/context'
-import { lyricSource, sectionLabel } from './source'
+} from './timing/timeline'
+import { hasWords, useCollection } from '../collection/store/context'
+import { lyricSource, sectionLabel } from './source/source'
 import LyricEditor from './LyricEditor'
-import './lyrics.css'
+import './Lyrics.scss'
 
 export default function Lyrics({
   selection,

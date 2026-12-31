@@ -1,7 +1,7 @@
 import { Button, Input, InputNumber, Select, Slider, Form } from 'antd'
 import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { pianoKeys } from '@notesprout/music-theory'
-import { voicings, type Chord } from '../library/arrangement'
+import { voicings, type Chord } from '../library/score/arrangement'
 import type { Draft } from '../../../../tools/converter/src/score'
 
 const chords = Object.keys(voicings).map((value) => ({ value, label: value }))

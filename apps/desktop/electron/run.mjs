@@ -58,8 +58,13 @@ async function compile(out) {
   run(cmake, '--build', dir, '--config', 'Release', '--parallel', '4')
   if (action === 'test') {
     run(join(dir, 'out', process.platform === 'win32' ? 'audio_test.exe' : 'audio_test'))
-    run(process.execPath, 'electron/test/sampler.mjs', join(dir, 'out', 'audio.node'))
-    run(process.execPath, 'electron/test/reviewCore.mjs', join(dir, 'out', 'audio.node'), ...vocals)
+    run(process.execPath, 'electron/test/native/sampler.mjs', join(dir, 'out', 'audio.node'))
+    run(
+      process.execPath,
+      'electron/test/native/reviewCore.mjs',
+      join(dir, 'out', 'audio.node'),
+      ...vocals,
+    )
     return
   }
   checkAssets()
@@ -110,18 +115,18 @@ if (!['test', 'build', 'dev', 'start', 'windows-native', 'windows-cross'].includ
 if (action === 'windows-cross') {
   if (!['x64', 'arm64'].includes(flags[0]) || flags.length !== 2)
     throw Error('请指定架构和对应的 Electron Windows 压缩包路径')
-  const { cross } = await import('./test/windowsCross.mjs')
+  const { cross } = await import('./test/distribution/windowsCross.mjs')
   await cross(await buildInputs(), flags[0], resolve(base, flags[1]))
 }
 if (action === 'windows-native') {
-  const { checkWindows } = await import('./test/windowsNative.mjs')
+  const { checkWindows } = await import('./test/distribution/windowsNative.mjs')
   checkWindows(await buildInputs())
 }
 if (action === 'test') await compile()
 if (action === 'build') {
   mkdirSync(dist, { recursive: true })
   const check = flags.includes('--check-upgrade')
-    ? (await import('./test/upgrade.mjs')).upgrade
+    ? (await import('./test/distribution/upgrade.mjs')).upgrade
     : undefined
   await bundle(compile, build, check)
 }

@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef } from 'react'
 import artwork from '@/assets/windowsill.jpg'
 import { wind } from './wind'
-import './scene.css'
+import './WindowScene.scss'
 
 function WindowScene() {
   const foreground = useRef<HTMLCanvasElement>(null)

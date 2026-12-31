@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Button, Collapse, Flex, InputNumber, Pagination, Popconfirm, Select } from 'antd'
 import { DownloadOutlined } from '@ant-design/icons'
 import { keyName } from '../samples/bank'
-import { stamp } from './plan'
-import { report, summarize, topics, validMarks, type Marks, type Result } from './results'
+import { stamp } from './listening/plan'
+import { report, summarize, topics, validMarks, type Marks, type Result } from './listening/results'
 
 export function Ratings({ marks, change }: { marks: Marks; change: (next: Marks) => void }) {
   return (

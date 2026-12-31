@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, Progress } from 'antd'
 import { UploadOutlined } from '@ant-design/icons'
-import LocalUpload from '../../../src/importer/LocalUpload'
-import { ClipError } from '../compare/levels'
+import LocalUpload from '../../../src/importer/files/LocalUpload'
+import { ClipError } from '../compare/listening/levels'
 import { describe, type Bank } from './bank'
 import { readSamples } from './read'
 

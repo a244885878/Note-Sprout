@@ -1,5 +1,5 @@
 import { keyboardMap, pianoKeys } from '@notesprout/music-theory'
-import type { ScoreData } from '../../../src/library/score'
+import type { ScoreData } from '../../../src/library/score/score'
 
 export type Layout = 'pro' | 'easy'
 export const easyRows = ['ZXCVBNM', 'ASDFGHJ', 'QWERTYU', '1234567']

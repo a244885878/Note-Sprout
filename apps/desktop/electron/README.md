@@ -92,7 +92,7 @@ Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以�
 
 选择作品后点「导出 WAV」。按三条回放音量滑杆混音，设置为零可移除对应声部。单听和演奏室音量只影响试听。确认声部、时长和大小后，点「保存 WAV」选择位置。导出为 44.1 kHz、16 位、双声道 PCM。取消和失败都会保留原始分轨。用 `pnpm test:desktop --wave` 在独立临时目录验证导出。
 
-用 `pnpm test:desktop --record` 验证录制到试听、重开和删除。用 `node apps/desktop/electron/test/archive.mjs` 在临时目录验证文件回读、磁盘写入失败、恢复和六分钟时长。
+用 `pnpm test:desktop --record` 验证录制到试听、重开和删除。用 `node apps/desktop/electron/test/takes/archive.mjs` 在临时目录验证文件回读、磁盘写入失败、恢复和六分钟时长。
 
 录有人声的作品可点「人声对齐」，先听开头，调整整体偏移。再听最后 6 秒，用「末尾微调」修正逐渐积累的差异。负值提前，正值延后。提前或延后到录音范围外的部分会在回放和导出时裁掉。点击「应用对齐」试听整段，再点「保存混音」保留本作品的音量和对齐参数。单听状态不会保存。可随时恢复原位。没有保存的调整仅在当前作品打开期间生效。
 
@@ -191,7 +191,7 @@ Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以�
 
 取消读取会结束当前任务。复核中断可在添加窗口里点「重试复核」，沿用这一次分好的伴奏。缺少原生引擎时仍可用原有网页复核。旧自动谱需同时有原录音、伴奏和可验证的分析信息才可在选用时重新核对，结果只在内存中使用。配对导入曲谱和伴奏、手工另存的谱、器乐主奏都不会自动重写。
 
-首次编译原生模块时，[`world.cmake`](../../../native/world.cmake) 按固定版本与逐文件 SHA-256 准备 [WORLD](https://github.com/mmorise/World/tree/c794856b537758a3d300757db2e5e31685a822c2) 的分析代码。打包时带上其许可证和[音符边界模型及许可](models/syllables-LICENSE.txt)。边界模型已内置，仅重建模型时才需要运行 `uv run --no-cache tools/prepare-syllables.py /path/to/model.pt`。运行客户端无需 Python 或在线大模型。
+首次编译原生模块时，[`world.cmake`](../../../native/world.cmake) 按固定版本与逐文件 SHA-256 准备 [WORLD](https://github.com/mmorise/World/tree/c794856b537758a3d300757db2e5e31685a822c2) 的分析代码。打包时带上其许可证和[音符边界模型及许可](models/syllables-LICENSE.txt)。边界模型已内置，仅重建模型时才需要运行 `uv run --no-cache tools/models/prepare-syllables.py /path/to/model.pt`。运行客户端无需 Python 或在线大模型。
 
 - `pnpm --silent test:desktop --duplicates` 和 `pnpm --silent test:desktop --web --duplicates` 分别检查客户端与网页的按文件判重、同名并存、重载和旧曲库兼容。测试使用临时曲库。
 - `pnpm test:desktop --review` 在后台验证取消、替换、六分钟测试信号与演奏并发。
@@ -214,7 +214,7 @@ Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以�
 
 还要继续复核同一首曲子时，点「加入草稿」。下一项直接读取刚才调整过的谱和同一份人声，无需重新选文件。每个项目可以加入一次，可「撤回上一步」再选。点「另存草稿」或在下一轮点「另存修订」，可以把全部选择一次性存入曲库。草稿仅在当前窗口的内存里，退出应用后不保留。
 
-运行 `pnpm test:desktop --draft` 检查撤回、取消、重名恢复以及多轮调整只生成一份修订。
+运行 `pnpm test:desktop --draft` 检查撤回、取消、存储空间不足后的恢复以及多轮调整只生成一份修订。
 
 用 `pnpm test:desktop --vocals` 验证异常输入、试听和独立保存。也可带上本机三个路径 `pnpm --silent test:desktop --vocals 曲谱.json 伴奏.wav 人声.wav`，用有多处建议的曲目检查实际导入和不带伴奏另存。
 
@@ -248,4 +248,4 @@ Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以�
 
 [主进程](host/main.ts)只加载受信的本地页面，启用上下文隔离和沙箱，关闭页面 Node 集成。[preload](host/preload.ts) 只转发演奏命令、PCM、时钟、中断、本机作品操作与有长度限制的试听请求。独立的转谱工具窗口没有这组接口。
 
-[桌面音频适配](renderer/audio.ts)通过 Node-API 接入[音频核心](../../../native/core/)。原速原调的标准伴奏和琴声共用 48 kHz 帧时钟。移调、保调变速或其他格式的伴奏仍由原有媒体处理器播放。第一阶段复用现有音源，专业钢琴与识谱模型按[后续计划](../../../docs/交付/客户端原生音频计划.md)单独验证。
+[桌面音频适配](renderer/playback/audio.ts)通过 Node-API 接入[音频核心](../../../native/core/)。原速原调的标准伴奏和琴声共用 48 kHz 帧时钟。移调、保调变速或其他格式的伴奏仍由原有媒体处理器播放。第一阶段复用现有音源，专业钢琴与识谱模型按[后续计划](../../../docs/交付/客户端原生音频计划.md)单独验证。

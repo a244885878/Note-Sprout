@@ -1,4 +1,4 @@
-import { ClipError } from '../compare/levels'
+import { ClipError } from '../compare/listening/levels'
 import { group, identify, type Sample } from './bank'
 import { bounded, prepare } from './prepare'
 

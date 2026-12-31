@@ -1,9 +1,16 @@
-import { vocalScore as basicScore, type Stems } from '../../../../src/transcribe/vocalScore'
+import {
+  vocalScore as basicScore,
+  type Stems,
+} from '../../../../src/transcribe/pipeline/vocalScore'
 import { accents, drums } from './attacks'
 import { bassLine } from './bass'
 import { marks } from './harmonic'
 import { playAlong } from './playAlong'
-export { draft, instrumentalScore, type Stems } from '../../../../src/transcribe/vocalScore'
+export {
+  draft,
+  instrumentalScore,
+  type Stems,
+} from '../../../../src/transcribe/pipeline/vocalScore'
 
 type Sheet = ReturnType<typeof basicScore>
 

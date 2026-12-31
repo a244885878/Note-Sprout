@@ -1,7 +1,7 @@
 import { UploadOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
-import LocalUpload from '../importer/LocalUpload'
-import { lyricFiles } from '../importer/read'
+import LocalUpload from '../importer/files/LocalUpload'
+import { lyricFiles } from '../importer/files/read'
 
 export default function ImportLyrics({
   disabled,

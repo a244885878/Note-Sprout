@@ -1,6 +1,6 @@
-import { importKey } from '../../../apps/desktop/src/importer/fileKey'
-import { commit, storageError } from '../../../apps/desktop/src/collection/cache'
-import { prepare, normalizeTitle } from '../../../apps/desktop/src/importer/definition'
+import { importKey } from '../../../apps/desktop/src/importer/files/fileKey'
+import { commit, storageError } from '../../../apps/desktop/src/collection/store/cache'
+import { prepare, normalizeTitle } from '../../../apps/desktop/src/importer/files/definition'
 import type { pack } from './score'
 
 type Sheet = ReturnType<typeof pack>

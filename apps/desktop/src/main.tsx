@@ -1,12 +1,12 @@
 import { StrictMode } from 'react'
-import './typography.css'
+import './theme/typography.scss'
 import { createRoot } from 'react-dom/client'
-import MusicProvider from './MusicProvider'
-import App from './App'
+import MusicProvider from './theme/MusicProvider'
+import App from './studio/App'
 import Opening from './opening/Opening'
-import CollectionProvider from './collection/Collection'
-import './styles.css'
-import './piano/console.css'
+import CollectionProvider from './collection/store/Collection'
+import './studio/Studio.scss'
+import './studio/Console.scss'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

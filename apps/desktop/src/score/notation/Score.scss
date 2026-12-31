@@ -1,0 +1,283 @@
+.paper {
+  position: relative;
+  /* 换曲时保留歌词行，避免五线谱缩放、琴键上下跳动。 */
+  --lyric-row: max(3.4rem, 46px);
+  --score-height: max(7rem, calc(var(--staff) - var(--lyric-row)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(var(--lyric-row), auto);
+  background: var(--paper);
+  box-shadow: inset 0 1px #6f60330a;
+  padding: 0 var(--edge) 0.25rem;
+}
+.paper .lyrics {
+  margin: 0;
+  padding: 0 0 0.3rem;
+}
+.notation {
+  display: grid;
+  place-items: center;
+  min-height: var(--score-height);
+}
+.score {
+  display: flex;
+  align-items: center;
+  width: min(100%, max(50rem, #{'calc(var(--score-height) * 6.78)'}));
+  color: #2d3a32;
+}
+.score svg {
+  display: block;
+  min-width: 0;
+  overflow: visible;
+}
+.measure text.sharp-sign {
+  font-size: 17px;
+  fill: currentColor;
+  stroke: var(--paper);
+  stroke-width: 1.2;
+  paint-order: stroke;
+}
+.measure text.octave-mark {
+  font-size: 12px;
+  fill: var(--accent);
+}
+.measure {
+  flex: 248;
+}
+.signature {
+  flex: 94;
+}
+.staff {
+  stroke: #8d9389;
+  stroke-width: 1;
+}
+.measure text {
+  font: 650 15px var(--font-key);
+  fill: #63695e;
+}
+.past-note {
+  color: #607c66;
+}
+.current-note {
+  color: var(--apricot);
+}
+.measure .cursor {
+  fill: #ffddac;
+}
+.measure .next-note {
+  fill: #deebd8;
+}
+.measure .next-note + text {
+  fill: #30513a;
+}
+.measure .current-note text {
+  fill: var(--apricot);
+  font-size: 17px;
+  font-weight: bold;
+}
+.note-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+.note-hit:focus {
+  outline: none;
+}
+.note-hit[aria-pressed='false']:focus-visible,
+.measure:has(.current-note .note-hit:focus-visible) .cursor {
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+@media (hover: hover) {
+  .note-hit[aria-pressed='false']:hover {
+    fill: #de9a501e;
+  }
+}
+.reading {
+  position: relative;
+  min-height: clamp(4.65rem, 9.3dvh, 6.5rem);
+}
+.cue,
+.cue > span,
+.reading nav,
+.hold {
+  display: flex;
+  align-items: center;
+}
+.cue {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  gap: 0.8em;
+  font-size: 1.08rem;
+  color: #575f53;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.cue b,
+.cue > .anticon {
+  color: var(--accent);
+  font-size: 1.06em;
+  font-weight: 600;
+}
+.cue b:not(:last-child)::after {
+  content: '';
+  border-right: 1px solid #dcd9ce;
+  margin-left: 0.72em;
+}
+.cue strong {
+  color: #a33424;
+}
+.cue > span {
+  gap: 0.45rem;
+}
+.reading nav {
+  gap: 0.4rem;
+  flex-shrink: 0;
+  color: #63695e;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.reading nav .ant-btn {
+  height: max(36px, 2.2rem);
+}
+.reading nav .ant-btn-icon-only {
+  width: max(36px, 2.2rem);
+}
+.tracker {
+  position: relative;
+  z-index: 1;
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+.measure-info {
+  min-width: 12.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.measure-position {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9rem;
+  color: var(--muted);
+  gap: 0.8rem;
+}
+.measure-info b {
+  color: var(--accent);
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 7.5rem;
+}
+.beats {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 0.45rem;
+}
+.beats i {
+  height: 0.38rem;
+  width: 2px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.beats i:nth-child(even) {
+  height: 0.68rem;
+}
+.beats i:nth-child(3) {
+  height: 0.92rem;
+}
+.measure-line {
+  height: 0.36rem;
+  margin-top: 0.42rem;
+  border-radius: 1rem;
+  background: #ebeae3;
+  overflow: hidden;
+}
+.measure-line i {
+  display: block;
+  height: 100%;
+  background: #548162;
+  border-radius: inherit;
+}
+.tracker .rewind {
+  font-size: 0.9rem;
+  color: var(--accent);
+  gap: 0.36rem;
+  padding-inline: 0.6rem;
+}
+@media (max-width: 1140px) {
+  .measure-info {
+    min-width: 0;
+  }
+  .measure-info b {
+    display: none;
+  }
+  .measure-info > div span {
+    white-space: nowrap;
+  }
+  .tracker {
+    gap: 0.25rem;
+  }
+}
+@media (pointer: coarse) {
+  .reading nav .ant-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 959px), (max-width: 1100px) and (orientation: portrait) {
+  .score {
+    width: min(100%, max(30rem, #{'calc(var(--score-height) * 3.68)'}));
+  }
+  .cue {
+    gap: 0.5em;
+    font-size: 1.08rem;
+  }
+}
+@media (max-width: 900px) {
+  .reading nav {
+    gap: 0;
+  }
+  .tracker:has(.rewind) .measure-info {
+    display: none;
+  }
+  .cue {
+    font-size: 1rem;
+  }
+}
+@media (max-height: 740px) {
+  .paper .cue {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 750px) {
+  .paper .reading {
+    padding-bottom: 3rem;
+    min-height: 7.4rem;
+  }
+  .paper .cue {
+    inset: 3rem 0 0;
+    line-height: 1.3;
+    text-align: center;
+  }
+  .measure-info b {
+    display: inline-block;
+  }
+  .reading nav {
+    margin-right: -0.6rem;
+  }
+}
+@media (max-width: 480px) {
+  .paper {
+    padding-inline: 0.75rem;
+  }
+  .tracker:has(.rewind) .measure-info {
+    display: none;
+  }
+  .cue {
+    font-size: 0.94rem;
+  }
+}

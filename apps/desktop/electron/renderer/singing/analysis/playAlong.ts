@@ -1,8 +1,8 @@
-import { voicings, type Chord } from '../../../../src/library/arrangement'
+import { voicings, type Chord } from '../../../../src/library/score/arrangement'
 import { attackTime } from './spectrum'
 import { clamp } from './attacks'
 import { estimate, type Mark } from './harmonic'
-import type { vocalScore } from '../../../../src/transcribe/vocalScore'
+import type { vocalScore } from '../../../../src/transcribe/pipeline/vocalScore'
 type Bar = ReturnType<typeof vocalScore>['sections'][number]['bars'][number]
 export type Stroke = [slot: number, at: number, key: number]
 export type Comp = [at: number, duration: number, chord: Chord, level: number]

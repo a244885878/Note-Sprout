@@ -1,4 +1,4 @@
-import { voicings, type Chord } from '../../../../src/library/arrangement'
+import { voicings, type Chord } from '../../../../src/library/score/arrangement'
 import { power, type Timed, type Pulse, clamp, type Drum } from './attacks'
 import { spectrum } from './spectrum'
 

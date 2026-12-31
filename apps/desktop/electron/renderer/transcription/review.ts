@@ -1,22 +1,27 @@
-import type { Definition } from '../../../src/importer/definition'
-import { enhancedKey, fileKey } from '../../../src/importer/fileKey'
-import { readExpression } from '../../../src/library/expression'
-import { readPhrasing } from '../../../src/library/phrasing'
-import { measuredCurve } from '../../../src/importer/vocalTurns'
+import type { Definition } from '../../../src/importer/files/definition'
+import { enhancedKey, fileKey } from '../../../src/importer/files/fileKey'
+import { readExpression } from '../../../src/library/score/expression'
+import { readPhrasing } from '../../../src/library/score/phrasing'
+import { measuredCurve } from '../../../src/importer/vocal/vocalTurns'
 import {
   automatic,
   calibrate,
   canReviewPerformance as basicReview,
   enhanceHere as initialScore,
-} from '../../../src/importer/native'
-import { maxAudioSeconds } from '../../../src/transcribe/audio'
-import { reviewedSections } from '../../../src/transcribe/melodyGrid'
-import { studio } from '../audio'
+} from '../../../src/importer/enhance/native'
+import { maxAudioSeconds } from '../../../src/transcribe/pipeline/audio'
+import { reviewedSections } from '../../../src/transcribe/arrangement/melodyGrid'
+import { studio } from '../playback/audio'
 import { traceVoice } from './trace'
-import { channels, measureSong } from './measure'
+import { channels, measureSong } from './analysis/measure'
 import { expressions } from './curves'
 
-export { applyResult, canEnhance, makeTask, nativeDownloads } from '../../../src/importer/native'
+export {
+  applyResult,
+  canEnhance,
+  makeTask,
+  nativeDownloads,
+} from '../../../src/importer/enhance/native'
 
 type Automatic = Extract<Definition, { format: 'JSON' }>
 

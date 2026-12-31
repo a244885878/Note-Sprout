@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
-import { useInstrument as useStandardInstrument } from '../../../src/piano/useInstrument'
+import { useInstrument as useStandardInstrument } from '../../../src/piano/session/useInstrument'
 import {
   keyRow,
   layoutScore,

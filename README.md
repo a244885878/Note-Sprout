@@ -137,12 +137,12 @@ pnpm dev
 
 未来的[离线曲谱包](docs/技术/曲谱与跨端协议.md)将携带两版曲谱、演奏细节和用户选定的伴奏与歌词，方便在另一台设备直接演奏。服务器和数据库存储个人曲库留待后续评估。
 
-| 目录                                            | 当前职责                                                                       |
-| ----------------------------------------------- | ------------------------------------------------------------------------------ |
-| [apps/desktop](apps/desktop/)                   | React、TypeScript、Vite、Ant Design 和 Web Audio，网页与 Electron 共用渲染入口 |
-| [packages/music-theory](packages/music-theory/) | 共享的音高、频率和按键映射，通过 `workspace:*` 引用                            |
-| [apps/mobile](apps/mobile/)                     | 预留 Flutter 手机和平板工程，单独使用 Dart 工具链，不纳入 pnpm                 |
-| [docs](docs/)                                   | 产品范围、架构设计、交互和分期验收计划                                         |
+| 目录                                            | 当前职责                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| [apps/desktop](apps/desktop/)                   | 网页与 Electron 共用 [React、TypeScript 和 SCSS 渲染入口](apps/desktop/README.md) |
+| [packages/music-theory](packages/music-theory/) | 共享的音高、频率和按键映射，通过 `workspace:*` 引用                               |
+| [apps/mobile](apps/mobile/)                     | 预留 Flutter 手机和平板工程，单独使用 Dart 工具链，不纳入 pnpm                    |
+| [docs](docs/)                                   | 产品范围、架构设计、交互和分期验收计划                                            |
 
 根目录使用 pnpm workspace 与 catalog 管理版本。Turborepo 编排包间任务并缓存产物。共享包从源码导出，不需要先单独发布。桌面应用的 `@/` 指向 `apps/desktop/src/`。
 

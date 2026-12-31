@@ -9,7 +9,7 @@ import {
   SlidersOutlined,
   SoundOutlined,
 } from '@ant-design/icons'
-import './tips.css'
+import './PlayingTips.scss'
 
 const examples = [
   { label: '依次按', keys: ['Q', 'W', 'E'], result: 'Do Re Mi', together: false },

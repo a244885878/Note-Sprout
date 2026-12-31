@@ -1,4 +1,4 @@
-import { maxDistance, validRecording, type Recording } from './previewRequest'
+import { maxDistance, validRecording, type Recording } from './preview/previewRequest'
 import { isPiano, profile } from './piano'
 
 export type Slot = { key: number; layer: number; take?: number }

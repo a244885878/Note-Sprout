@@ -65,7 +65,7 @@
 
 应用内确认后由主进程打开[系统文件选择器](https://www.electronjs.org/docs/latest/api/dialog#dialogshowsavedialogwindow-options)，路径留在主进程。独立进程以两秒为单位回读、混音，用有重叠的低通滤波器重采样。先扫描输出峰值，再按整段统一增益写入，超过 0.97 的信号降低至该上限。量化时使用三角分布抖动，纯静音帧保持为零。写入临时文件、同步并核对长度后才换名。
 
-`node apps/desktop/electron/test/archive.mjs` 验证跨块连续性、高频抑制、峰值保护、静音和原文件保护。macOS 的独立解码结果与输出的 176526 个立体声采样帧逐样本一致。另模拟取消、空间不足、文件截断和中途失败，核对旧文件不变、临时文件清理。隐藏验收 `pnpm test:desktop --wave` 以临时目录代替系统选择器，不会打开保存窗口或使用真实麦克风。
+`node apps/desktop/electron/test/takes/archive.mjs` 验证跨块连续性、高频抑制、峰值保护、静音和原文件保护。macOS 的独立解码结果与输出的 176526 个立体声采样帧逐样本一致。另模拟取消、空间不足、文件截断和中途失败，核对旧文件不变、临时文件清理。隐藏验收 `pnpm test:desktop --wave` 以临时目录代替系统选择器，不会打开保存窗口或使用真实麦克风。
 
 ## 5.10 · 人声对齐与保存混音
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { file, backing } from '../timing.mjs'
+import { file, backing } from '../phrase/timing.mjs'
 
 const digest = ({ buffer }) => createHash('sha256').update(buffer).digest('hex')
 const button = (page, name) => page.getByRole('button', { name, exact: true }).first()
@@ -57,6 +57,23 @@ export function oldLibrary() {
       },
     })
   }
+}
+
+// 暂缓两个标签页的曲库通知，确保都能真实提交。保留 IndexedDB 的事务和判重。
+function delayUpdates(page) {
+  return page.evaluateHandle(() => {
+    const proto = globalThis.BroadcastChannel.prototype
+    const send = proto.postMessage
+    const pending = []
+    proto.postMessage = function (data) {
+      if (this.name === 'notesprout.library') pending.push(() => send.call(this, data))
+      else send.call(this, data)
+    }
+    return () => {
+      proto.postMessage = send
+      for (const notify of pending) notify()
+    }
+  })
 }
 
 export async function duplicates(page, app) {
@@ -151,18 +168,34 @@ export async function duplicates(page, app) {
     const other = await page.context().newPage()
     try {
       await other.goto(page.url())
+      other.on('pageerror', (error) => errors.push(error.message))
+      const tabs = [page, other]
+      const prepareBoth = async (file) => {
+        await Promise.all(tabs.map((p) => add(p, file)))
+        await Promise.all(tabs.map((p) => input(p).waitFor()))
+      }
+      // 先收到通知的页面应立即禁用保存按钮。
+      await prepareBoth(sample('跨页通知'))
+      await save(page)
+      await other.getByText(/这个文件已保存为/).waitFor()
+      assert.ok(await button(other, '添加并选用').isDisabled())
+      await other.reload()
       const simultaneous = sample('并发验收')
-      await Promise.all([add(page, simultaneous), add(other, simultaneous)])
-      await Promise.all([input(page).waitFor(), input(other).waitFor()])
-      await Promise.all([page, other].map((p) => button(p, '添加并选用').click()))
-      await Promise.any(
-        [page, other].map((p) =>
-          p
-            .getByText(/这个文件已|曲库里已有这个文件/)
-            .first()
-            .waitFor({ timeout: 5000 }),
-        ),
-      )
+      await prepareBoth(simultaneous)
+      const resume = await Promise.all(tabs.map(delayUpdates))
+      try {
+        await Promise.all(tabs.map((p) => button(p, '添加并选用').click()))
+        await Promise.any(
+          tabs.map((p) =>
+            p
+              .getByText(/曲库里已有这个文件/)
+              .first()
+              .waitFor({ timeout: 5000 }),
+          ),
+        )
+      } finally {
+        await Promise.all(resume.map((handle) => handle.evaluate((release) => release())))
+      }
       assert.equal(
         (await rows(page)).result.filter((row) => row.fileKey === digest(simultaneous)).length,
         1,

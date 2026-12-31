@@ -8,7 +8,7 @@
 
 | 形态 | 工程和运行环境 | 分工与听感目标 |
 | --- | --- | --- |
-| Web · 当前 | `apps/desktop/src`，React、TypeScript、Vite、Ant Design、Web Audio | 在浏览器直接导入、听、练、弹、唱。优先保证逐音还原与可弹性，目标 8 分 |
+| Web · 当前 | `apps/desktop/src`，React、TypeScript、Vite、SCSS、Ant Design、Web Audio | 在浏览器直接导入、听、练、弹、唱。优先保证逐音还原与可弹性，目标 8 分 |
 | Electron · 原型 | `apps/desktop/electron`，Windows 和 macOS，与网页共用 React 页面 | 原生音频已接入，后续用独立进程承载耗时分析和导出，按实测选用本地模型与音源，目标 10 分 |
 | Flutter · 规划 | `apps/mobile`，一个工程覆盖 iPhone、iPad、Android 手机和平板 | 横屏优先。手机放大琴键、精简谱面，平板兼顾完整谱面与多指演奏。按设备性能选择本地模型，目标 10 分 |
 
@@ -29,7 +29,7 @@
 Note-Sprout/
 ├── apps/
 │   ├── desktop/            网页与 Electron 共用的桌面工程
-│   │   ├── src/            React 渲染入口、PC 与平板浏览器布局
+│   │   ├── src/            React 组件与 SCSS 按功能归类
 │   │   └── electron/       主进程、preload、音频适配与打包
 │   └── mobile/             Flutter 手机与平板，iOS、iPadOS、Android
 ├── packages/               TypeScript 工作区

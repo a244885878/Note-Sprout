@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { AudioOutlined, SwapOutlined } from '@ant-design/icons'
 import { Button } from 'antd'
-import type { Song } from '../../../src/library/catalog'
+import type { Song } from '../../../src/library/catalog/catalog'
 
 const Dialog = import.meta.env.MODE === 'desktop' ? lazy(() => import('./Dialog')) : undefined
 const Review =

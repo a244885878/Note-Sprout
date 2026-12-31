@@ -10,8 +10,8 @@ import {
   type Draft,
 } from '../../../../tools/converter/src/score'
 import Measure from './Measure'
-import TonePicker from '../piano/TonePicker'
-import type { Tone } from '../piano/timbres'
+import TonePicker from '../piano/tones/TonePicker'
+import type { Tone } from '../piano/tones/timbres'
 
 function destination(backing?: Blob) {
   if (backing) return '加入曲库会保留分轨伴奏。导出的 JSON 仅含曲谱与歌词。'

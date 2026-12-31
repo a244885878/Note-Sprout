@@ -1,5 +1,5 @@
-import { previewBytes, type PreviewNote, type Recording } from '../../host/previewRequest'
-import { ClipError } from '../compare/levels'
+import { previewBytes, type PreviewNote, type Recording } from '../../host/preview/previewRequest'
+import { ClipError } from '../compare/listening/levels'
 import {
   pick,
   available,

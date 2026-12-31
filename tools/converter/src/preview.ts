@@ -1,8 +1,8 @@
-import { demoTrack } from '../../../apps/desktop/src/library/phrasing'
-import { createSynth, type Tone } from '../../../apps/desktop/src/piano/sound'
-import { prepareGrand, usesGrand } from '../../../apps/desktop/src/piano/grand'
-import { readBacking, recordedPcm } from '../../../apps/desktop/src/band/recordingPcm'
-import { voicings } from '../../../apps/desktop/src/library/arrangement'
+import { demoTrack } from '../../../apps/desktop/src/library/score/phrasing'
+import { createSynth, type Tone } from '../../../apps/desktop/src/piano/sound/sound'
+import { prepareGrand, usesGrand } from '../../../apps/desktop/src/piano/sound/grand'
+import { readBacking, recordedPcm } from '../../../apps/desktop/src/band/recording/recordingPcm'
+import { voicings } from '../../../apps/desktop/src/library/score/arrangement'
 import type { Draft } from './score'
 
 let synth: ReturnType<typeof createSynth> | undefined

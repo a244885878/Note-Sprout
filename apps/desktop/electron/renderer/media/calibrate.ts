@@ -1,7 +1,12 @@
-import { calibrationFrames, pulses, probe, type Estimate } from '../../host/takes/calibration'
+import {
+  calibrationFrames,
+  pulses,
+  probe,
+  type Estimate,
+} from '../../host/takes/capture/calibration'
 import { rate } from '../../host/takes/model'
-import { scheduleProbe, studio } from '../audio'
-import { runWorker } from '../vocals/task'
+import { scheduleProbe, studio } from '../playback/audio'
+import { runWorker } from '../vocals/analysis/task'
 import TrialWorker from './calibration.worker?worker&inline'
 import { openMicrophone, type Microphone } from './microphone'
 

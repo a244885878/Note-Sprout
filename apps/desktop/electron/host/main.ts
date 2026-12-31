@@ -2,13 +2,13 @@ import { app, BrowserWindow, ipcMain, net, protocol, session, powerMonitor, shel
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openAudio } from './audio'
-import { MicrophoneAccess } from './takes/permission'
-import { saveWave, cancelWave, exporting } from './takes/export'
-import { Recorder } from './takes/recorder'
+import { MicrophoneAccess } from './takes/capture/permission'
+import { saveWave, cancelWave, exporting } from './takes/export/export'
+import { Recorder } from './takes/capture/recorder'
 import { configureDesktop } from './menu'
-import { cancelWhole, readWhole, startWhole } from './whole'
-import { cancelPreview, requestPreview } from './preview'
-import { cancelReview, requestReview } from './review'
+import { cancelWhole, readWhole, startWhole } from './whole/whole'
+import { cancelPreview, requestPreview } from './preview/preview'
+import { cancelReview, requestReview } from './review/review'
 
 const port = process.argv.find((arg) => /^--studio-port=\d{1,5}$/.test(arg))?.split('=')[1]
 const dev = !!port && !app.isPackaged

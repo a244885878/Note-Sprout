@@ -11,9 +11,9 @@ import numpy as np
 from scipy.signal import butter, correlate, resample_poly, sosfiltfilt
 import soundfile as sf
 
-from intonation import pitch_error, tuning_curve
-from pcm_bank import rate, rms, save_bank
-from piano_attack import mix_attack, piano_keys
+from samples.intonation import pitch_error, tuning_curve
+from samples.pcm_bank import rate, rms, save_bank
+from samples.piano_attack import mix_attack, piano_keys
 
 keys = range(41, 82, 4)
 layers = {'gentle': 1, 'normal': 2, 'firm': 3}

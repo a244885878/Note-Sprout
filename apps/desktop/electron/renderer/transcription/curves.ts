@@ -1,10 +1,10 @@
-import { readExpression, type Expression } from '../../../src/library/expression'
-import type { Phrasing } from '../../../src/library/phrasing'
-import { contour } from '../../../src/transcribe/contour'
-import { backingLevel } from '../../../src/transcribe/dynamics'
-import { pianoAccents } from '../../../src/transcribe/pianoAccents'
-import { measuredCurve } from '../../../src/importer/vocalTurns'
-import type { Voice } from './frames'
+import { readExpression, type Expression } from '../../../src/library/score/expression'
+import type { Phrasing } from '../../../src/library/score/phrasing'
+import { contour } from '../../../src/transcribe/pitch/contour'
+import { backingLevel } from '../../../src/transcribe/arrangement/dynamics'
+import { pianoAccents } from '../../../src/transcribe/arrangement/pianoAccents'
+import { measuredCurve } from '../../../src/importer/vocal/vocalTurns'
+import type { Voice } from './analysis/frames'
 
 // 音高和强弱按同一绝对时间重测。复用未改动的字，拆过或合过的音按
 // 新时长采样，不能把上一音的尾巴复制成下一音的字头。

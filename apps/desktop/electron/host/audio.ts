@@ -10,7 +10,7 @@ import {
   type Command,
 } from './bridge'
 import { liveSamples } from './samples'
-import type { Recording } from './previewRequest'
+import type { Recording } from './preview/previewRequest'
 
 type Status = {
   frames: number

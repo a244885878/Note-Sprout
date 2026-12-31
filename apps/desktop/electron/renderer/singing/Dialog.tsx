@@ -9,7 +9,7 @@ import {
   SlidersOutlined,
   SoundOutlined,
 } from '@ant-design/icons'
-import { studio } from '../audio'
+import { studio } from '../playback/audio'
 import {
   initial,
   lanes,
@@ -22,10 +22,10 @@ import {
   type Lane,
   type Passage,
   type Source,
-} from './arrange'
-import { clearMix, setMix, optionsFor } from './live'
-import { makePlayer, prepare, type Prepared } from './player'
-import './singing.css'
+} from './arrangement/arrange'
+import { clearMix, setMix, optionsFor } from './playback/live'
+import { makePlayer, prepare, type Prepared } from './playback/player'
+import './Dialog.scss'
 
 type Props = Source & { volume: number; close: (apply: boolean) => void }
 

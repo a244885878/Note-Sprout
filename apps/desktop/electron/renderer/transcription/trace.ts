@@ -1,10 +1,10 @@
-import { vocalRuns } from './runs.ts'
-import { newSyllable } from './articulation.ts'
-import { inserted, joinVowels, restarts, steps, sustain } from './connections.ts'
-import type { Phrasing } from '../../../src/library/phrasing'
-import { frame, measure, type Voice, type Measurements } from './frames.ts'
-import { leadNotes, verifiedKey } from './lead.ts'
-import { position } from './focus.ts'
+import { vocalRuns } from './phrase/runs.ts'
+import { newSyllable } from './phrase/articulation.ts'
+import { inserted, joinVowels, restarts, steps, sustain } from './phrase/connections.ts'
+import type { Phrasing } from '../../../src/library/score/phrasing'
+import { frame, measure, type Voice, type Measurements } from './analysis/frames.ts'
+import { leadNotes, verifiedKey } from './phrase/lead.ts'
+import { position } from './analysis/focus.ts'
 export type { Measurements }
 
 type Note = Phrasing[number]

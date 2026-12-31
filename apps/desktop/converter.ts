@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { compile } from 'sass'
 import { build, type Plugin } from 'vite'
 
 const filename = 'downloads/NoteSprout-Converter.html'
@@ -10,9 +11,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const directory = join(root, 'local-resources/scores')
 const read = (name: string) => readFileSync(join(tool, name), 'utf8')
 
+const src = join(root, 'apps/desktop/src')
+// 单文件工具按演奏室的顺序嵌入字体、共享组件和工具专用样式。
+const style = (path: string) => compile(join(src, path), { charset: false }).css
+
 function embeddedFonts() {
-  const src = join(root, 'apps/desktop/src')
-  const css = readFileSync(join(src, 'typography.css'), 'utf8')
+  const css = style('theme/typography.scss')
   const license = [
     'font-licenses.txt',
     'FluidR3-LICENSE.txt',
@@ -24,7 +28,7 @@ function embeddedFonts() {
   return (
     `/* ${license} */\n` +
     css.replace(
-      /url\(['"]?\.\/assets\/fonts\/([\w-]+\.woff2)['"]?\)/g,
+      /url\(['"]?\.\.\/assets\/fonts\/([\w-]+\.woff2)['"]?\)/g,
       (_, name: string) =>
         `url(data:font/woff2;base64,${readFileSync(join(src, 'assets/fonts', name)).toString('base64')})`,
     )
@@ -74,7 +78,7 @@ async function standalone(local: boolean) {
         () =>
           embeddedFonts() +
           styles.join('\n') +
-          read('style.css').replace('WINDOWSILL', () =>
+          style('converter/Converter.scss').replace('WINDOWSILL', () =>
             readFileSync(join(root, 'apps/desktop/src/assets/windowsill.jpg')).toString('base64'),
           ),
       )
@@ -137,7 +141,7 @@ export function converter(readScores: () => unknown[], local: boolean): Plugin {
             chunks.push(chunk)
           }
           const score = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-          const { arrange } = await server.ssrLoadModule('/src/library/arrangement.ts')
+          const { arrange } = await server.ssrLoadModule('/src/library/score/arrangement.ts')
           arrange(score)
           const encoded = JSON.stringify(score)
           if (Buffer.byteLength(encoded) > 262144)

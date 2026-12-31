@@ -1,6 +1,6 @@
-import { originalFile } from '../../collection/cache'
-import { maxAudioBytes } from '../../transcribe/audio'
-import { recover } from '../../transcribe/residual'
+import { originalFile } from '../../collection/store/cache'
+import { maxAudioBytes } from '../../transcribe/pipeline/audio'
+import { recover } from '../../transcribe/layers/residual'
 import AlignWorker from './align.worker?worker&inline'
 
 export type Source = { file: Blob; backing: Blob } | { id: string }

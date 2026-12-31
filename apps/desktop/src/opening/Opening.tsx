@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { draw } from './draw'
 import { measure, sceneTime, type Stage } from './motion'
-import './opening.css'
+import './Opening.scss'
 
 const reducedMotion = '(prefers-reduced-motion: reduce)'
 

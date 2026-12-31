@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Button, Flex, Slider } from 'antd'
-import type { WholeClip } from './whole'
-import { stamp } from './plan'
+import type { WholeClip } from './playback/whole'
+import { stamp } from './listening/plan'
 
 function score(clip: WholeClip) {
   const a = clip.reference,

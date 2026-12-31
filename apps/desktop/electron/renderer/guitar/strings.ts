@@ -1,5 +1,5 @@
-import type { Chord, Harmony } from '../../../src/library/arrangement'
-import type { NativeEngine } from '../audio'
+import type { Chord, Harmony } from '../../../src/library/score/arrangement'
+import type { NativeEngine } from '../playback/audio'
 
 // 由第六弦到第一弦。负数是制音，零是空弦。只列出可验证的标准调弦指法。
 export type Grip = Chord | 'Bdim'

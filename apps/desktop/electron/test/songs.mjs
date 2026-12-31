@@ -4,14 +4,14 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { statSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
-import { verifyContour, verifyDecay, verifyHandover } from './contour.mjs'
-import { verifyIntonation } from './intonation.mjs'
-import { verifySpectrum } from './quality.mjs'
-import { verifyPlucked } from './plucked.mjs'
-import { verifySinging } from './accompaniment.mjs'
-import { continuous } from './continuous.mjs'
+import { verifyContour, verifyDecay, verifyHandover } from './phrase/contour.mjs'
+import { verifyIntonation } from './phrase/intonation.mjs'
+import { verifySpectrum } from './native/quality.mjs'
+import { verifyPlucked } from './native/plucked.mjs'
+import { verifySinging } from './singing/accompaniment.mjs'
+import { continuous } from './compare/continuous.mjs'
 import { version } from '../version.mjs'
-import { file as timing, backing as silentTrack } from './timing.mjs'
+import { file as timing, backing as silentTrack } from './phrase/timing.mjs'
 
 // 直接加载已打包的 Node-API 模块。全程不启动 Electron，不打开音频设备。
 const app = process.platform === 'darwin' ? '音芽.app/Contents/Resources/app' : '音芽/resources/app'
@@ -104,8 +104,8 @@ function read(path, limit) {
 // 复用播放示范的音色选择、实际伴奏时间线与逐音参数。只给离线环境补一个空媒体上下文，
 // 一旦误入网页媒体播放路径就会失败。每个音色单独加载，输出仅含整曲统计。
 async function verifyBand(modules, openAudio, song, pcm, fixture) {
-  const { createNative } = await modules.ssrLoadModule('/electron/renderer/audio.ts')
-  const { toneLabels } = await modules.ssrLoadModule('/src/piano/timbres.ts')
+  const { createNative } = await modules.ssrLoadModule('/electron/renderer/playback/audio.ts')
+  const { toneLabels } = await modules.ssrLoadModule('/src/piano/tones/timbres.ts')
   const { sustainedTones } = await modules.ssrLoadModule('/electron/host/bridge.ts')
   const { demo, eighth, instrumental, picking } = song.solo
   assert.ok(demo?.length && !instrumental && !picking, '请使用带人声主旋律的示范曲谱')
@@ -204,13 +204,13 @@ async function verify(paths, band) {
   })
   try {
     if (band) {
-      const { toneLabels } = await modules.ssrLoadModule('/src/piano/timbres.ts')
+      const { toneLabels } = await modules.ssrLoadModule('/src/piano/tones/timbres.ts')
       verifySpectrum(load, toneLabels)
     }
-    const { readPair } = await modules.ssrLoadModule('/electron/renderer/import.ts')
-    const { plan } = await modules.ssrLoadModule('/electron/renderer/compare/plan.ts')
+    const { readPair } = await modules.ssrLoadModule('/electron/renderer/import/import.ts')
+    const { plan } = await modules.ssrLoadModule('/electron/renderer/compare/listening/plan.ts')
     const { phrasePlan, interpret } = await modules.ssrLoadModule(
-      '/electron/renderer/performance.ts',
+      '/electron/renderer/playback/performance.ts',
     )
     for (let i = 0; i < (paths.length || 2); i += 2) {
       const id = i / 2 + 1

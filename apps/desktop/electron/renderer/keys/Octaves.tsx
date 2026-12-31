@@ -3,8 +3,8 @@ import { LeftOutlined, RightOutlined } from '@ant-design/icons'
 import { Button, Space, Tooltip } from 'antd'
 import { controls, maxRange, minRange } from './mapping'
 import type { Mapped } from './layout'
-import type StandardOctaves from '../../../src/piano/Octaves'
-import './keys.css'
+import type StandardOctaves from '../../../src/piano/keyboard/Octaves'
+import './Octaves.scss'
 
 const Settings = lazy(() => import('./Settings'))
 export default function Octaves({

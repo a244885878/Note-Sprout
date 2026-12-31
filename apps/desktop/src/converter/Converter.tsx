@@ -5,12 +5,12 @@ import {
   audioTip,
   downloadSize,
   type AudioProgress,
-} from '../importer/audioModes'
+} from '../importer/files/audioModes'
 import { useRef, useState } from 'react'
 import { Button, Modal, Select, Progress } from 'antd'
 import { FolderOpenOutlined, FileOutlined } from '@ant-design/icons'
-import LocalUpload from '../importer/LocalUpload'
-import { musicFiles } from '../importer/read'
+import LocalUpload from '../importer/files/LocalUpload'
+import { musicFiles } from '../importer/files/read'
 import { read, type Input } from '../../../../tools/converter/src/score'
 import { offline } from '../../../../tools/converter/src/save'
 import Editor from './Editor'

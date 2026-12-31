@@ -6,15 +6,21 @@ import {
   ReloadOutlined,
   RetweetOutlined,
 } from '@ant-design/icons'
-import { studio } from '../audio'
+import { studio } from '../playback/audio'
 import { WholeStrip } from './WholeStrip'
-import type { Clip, ShortClip } from './render'
-import { isPerformance, versionsFor, experiments, withSamples, type Playing } from './subjects'
-import { rate } from './levels'
-import { usePair } from './usePair'
+import type { Clip, ShortClip } from './playback/render'
+import {
+  isPerformance,
+  versionsFor,
+  experiments,
+  withSamples,
+  type Playing,
+} from './listening/subjects'
+import { rate } from './listening/levels'
+import { usePair } from './listening/usePair'
 import { Ratings } from './Journal'
-import { stamp } from './plan'
-import { validMarks, type Ballot, type Marks } from './results'
+import { stamp } from './listening/plan'
+import { validMarks, type Ballot, type Marks } from './listening/results'
 
 function Strip({ clip, cursor }: { clip: ShortClip; cursor: number }) {
   const scale = 600 / clip.duration

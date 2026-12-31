@@ -12,7 +12,7 @@ import sys
 import numpy as np
 from scipy.signal import resample_poly
 
-from pcm_bank import add_sample, balance_piano, calm_piano_tail, loop, rate, rms, save_bank, tune
+from samples.pcm_bank import add_sample, balance_piano, calm_piano_tail, loop, rate, rms, save_bank, tune
 
 sf = Path(sys.argv[1]).read_bytes()
 if hashlib.sha256(sf).hexdigest() != "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0":

@@ -11,7 +11,7 @@ import numpy as np
 from scipy.signal import butter, resample_poly, sosfiltfilt
 import soundfile as sf
 
-from pcm_bank import add_sample, clean_guzheng_g4, loop, rate, rms, save_bank, tune
+from samples.pcm_bank import add_sample, clean_guzheng_g4, loop, rate, rms, save_bank, tune
 
 source = Path(sys.argv[1])
 index = {}

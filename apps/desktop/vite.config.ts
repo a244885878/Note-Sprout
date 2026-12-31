@@ -24,10 +24,10 @@ export default defineConfig(({ command, mode }) => ({
             './useInstrument': fileURLToPath(
               new URL('./electron/renderer/keys/layout.ts', import.meta.url),
             ),
-            '@/piano/Octaves': fileURLToPath(
+            '@/piano/keyboard/Octaves': fileURLToPath(
               new URL('./electron/renderer/keys/Octaves.tsx', import.meta.url),
             ),
-            './help/PlayingTips': fileURLToPath(
+            '../help/PlayingTips': fileURLToPath(
               new URL('./electron/renderer/keys/PlayingTips.tsx', import.meta.url),
             ),
           }
@@ -40,12 +40,12 @@ export default defineConfig(({ command, mode }) => ({
               new URL('./electron/renderer/singing/analysis/ensemble.ts', import.meta.url),
             ),
             './runEnhancement': fileURLToPath(
-              new URL('./electron/renderer/review.ts', import.meta.url),
+              new URL('./electron/renderer/import/review.ts', import.meta.url),
             ),
             './native': fileURLToPath(
               new URL('./electron/renderer/transcription/review.ts', import.meta.url),
             ),
-            '../importer/native': fileURLToPath(
+            '../../importer/enhance/native': fileURLToPath(
               new URL('./electron/renderer/transcription/review.ts', import.meta.url),
             ),
           }

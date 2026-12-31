@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Button, Flex, Modal, Select, Slider } from 'antd'
 import { ArrowDownOutlined, ArrowUpOutlined, StopOutlined } from '@ant-design/icons'
 import { pianoKeys } from '@notesprout/music-theory'
-import type { Harmony } from '../../../src/library/arrangement'
-import { createNative, studio } from '../audio'
-import { performanceVolume } from '../../../src/piano/volume'
+import type { Harmony } from '../../../src/library/score/arrangement'
+import { createNative, studio } from '../playback/audio'
+import { performanceVolume } from '../../../src/piano/sound/volume'
 import {
   actions,
   common,
@@ -16,7 +16,7 @@ import {
   type Grip,
   type Stroke,
 } from './strings'
-import './guitar.css'
+import './Dialog.scss'
 
 type Props = {
   stopRecording?: React.ReactNode

@@ -1,4 +1,4 @@
-import { sampleLimit } from '../../host/previewRequest'
+import { sampleLimit } from '../../host/preview/previewRequest'
 
 // 只读取单音容器的必要元数据，避免将长曲、异常采样率或多声道输入交给解码器。
 export function bounded(data: ArrayBuffer) {

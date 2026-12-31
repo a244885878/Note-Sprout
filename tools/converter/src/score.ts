@@ -1,24 +1,27 @@
-import type { ImportOptions } from '../../../apps/desktop/src/transcribe/separate'
-import { expressionRow, type Expression } from '../../../apps/desktop/src/library/expression'
-import type { Phrasing } from '../../../apps/desktop/src/library/phrasing'
-import { arrange, type Chord } from '../../../apps/desktop/src/library/arrangement'
-import type { Song } from '../../../apps/desktop/src/library/catalog'
+import type { ImportOptions } from '../../../apps/desktop/src/transcribe/pipeline/separate'
+import { expressionRow, type Expression } from '../../../apps/desktop/src/library/score/expression'
+import type { Phrasing } from '../../../apps/desktop/src/library/score/phrasing'
+import { arrange, type Chord } from '../../../apps/desktop/src/library/score/arrangement'
+import type { Song } from '../../../apps/desktop/src/library/catalog/catalog'
 import {
   fromMelody,
   practiceScore,
   type Transcription,
-} from '../../../apps/desktop/src/importer/melody'
-import { readMusic } from '../../../apps/desktop/src/importer/read'
+} from '../../../apps/desktop/src/importer/vocal/melody'
+import { readMusic } from '../../../apps/desktop/src/importer/files/read'
 import {
   createReviewRetry,
   reviewImport,
   reviewNotice,
-} from '../../../apps/desktop/src/importer/reviewImport'
-import { audioProgress, type AudioProgress } from '../../../apps/desktop/src/importer/audioModes'
-import { buildSong } from '../../../apps/desktop/src/importer/definition'
+} from '../../../apps/desktop/src/importer/enhance/reviewImport'
+import {
+  audioProgress,
+  type AudioProgress,
+} from '../../../apps/desktop/src/importer/files/audioModes'
+import { buildSong } from '../../../apps/desktop/src/importer/files/definition'
 import { readSequence } from '../../../apps/desktop/src/notation/read'
 import { toSeconds } from '../../../apps/desktop/src/notation/sequence'
-import { audioExtensions } from '../../../apps/desktop/src/transcribe/audio'
+import { audioExtensions } from '../../../apps/desktop/src/transcribe/pipeline/audio'
 
 type Slot = { midi: number; velocity: number } | null
 type Measure = {

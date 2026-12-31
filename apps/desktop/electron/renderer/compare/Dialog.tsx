@@ -1,13 +1,13 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Flex, InputNumber, Modal, Segmented, Select, Slider } from 'antd'
 import { SwapOutlined } from '@ant-design/icons'
-import type { Song } from '../../../src/library/catalog'
-import { PreviewSettings, useCollection } from '../../../src/collection/context'
-import { activateShape, selectedShape, phrasePlan, nextFocus } from '../performance'
-import { studio } from '../audio'
-import { prepareWhole } from './whole'
-import { loadBacking, prepareClip, type Clip } from './render'
-import { scoreRange, stamp } from './plan'
+import type { Song } from '../../../src/library/catalog/catalog'
+import { PreviewSettings, useCollection } from '../../../src/collection/store/context'
+import { activateShape, selectedShape, phrasePlan, nextFocus } from '../playback/performance'
+import { studio } from '../playback/audio'
+import { prepareWhole } from './playback/whole'
+import { loadBacking, prepareClip, type Clip } from './playback/render'
+import { scoreRange, stamp } from './listening/plan'
 import {
   experiments,
   isPerformance,
@@ -21,15 +21,15 @@ import {
   groupedSubjects,
   type Playing,
   type Subject,
-} from './subjects'
+} from './listening/subjects'
 import { defaultKey, keyName, repeatOptions, trialKeys, type Bank } from '../samples/bank'
 import { ImportSamples } from '../samples/Import'
 import { install } from '../samples/trial'
-import { ClipError } from './levels'
+import { ClipError } from './listening/levels'
 import { Listening } from './Listening'
 import { Results, type Entry } from './Journal'
-import { numberSources, result } from './results'
-import './compare.css'
+import { numberSources, result } from './listening/results'
+import './Dialog.scss'
 
 let session: Playing = 'original'
 
