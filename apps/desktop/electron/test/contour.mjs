@@ -53,6 +53,11 @@ function checkDynamicRange(openAudio, tones, sustained) {
             assert.equal(engine.poll().voices, 0)
             return power(out, 10, 140)
           }
+          if (sustained) {
+            const mid = play(0.16) / play(0.1)
+            const gap = 10 * Math.log10(mid) - 20 * Math.log10(1.6)
+            assert.ok(Math.abs(gap) < 0.55, `${tone} ${midi} 连奏=${joined} 中强音偏差 ${gap} dB`)
+          }
           const ratio = play(0.18) / play(0.055)
           const error = 10 * Math.log10(ratio) - 20 * Math.log10(0.18 / 0.055)
           assert.ok(Math.abs(error) < 2, `${tone} ${midi} 连奏=${joined} 强弱偏差 ${error} dB`)

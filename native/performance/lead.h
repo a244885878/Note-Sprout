@@ -59,14 +59,14 @@ struct PeakMap {
 struct Response {
     static constexpr int last = 16;
     std::array<float, last + 1> level{}, masked{}, held{}, lossDb{};
-    double heldPeak = 0, openingPeak = 0;
+    double heldPeak = 0;
     int onset = 0;
     float strikeLift = 0;
     // 起音后 480 ms 内的累计功率，每 5 ms 一个点，已计入持续音包络。
-    static constexpr int block = 120, blocks = 96, earlyBlocks = 80;
+    static constexpr int block = 120, blocks = 96;
     std::array<float, blocks + 1> opening{};
     void measure(const int16_t *samples, int frames, int channels, int loop);
-    double lineGain(double entry, double ratio, double seconds, double limit) const;
+    double lineGain(double entry, double ratio, double seconds) const;
     static constexpr int hop = 240;
     std::vector<float> body;
     float bodyGain(double phase) const {

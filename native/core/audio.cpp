@@ -375,12 +375,15 @@ struct ns_engine {
                 if (z.response.heldPeak > 0 && v->level > 0) {
                     const auto peak = message.motion.peak * std::max(1.f, 1 + v->envelope.endChange);
                     const auto limit = std::min(.8, .86 / peak);
-                    v->level = std::min(v->level, limit / z.response.heldPeak);
-                    auto gain = z.response.lineGain(message.line.entry, pitch / z.hz,
-                                                    c.offset + c.length, limit / v->level);
-                    // 已经受采样峰值或触键力度约束时，不把同一份衰减再扣一次。
-                    if (gain < 1 && z.rms > 1e-6)
-                        gain = std::min(1., gain * std::max(1., message.leadRms / (z.rms * v->level)));
+                    auto gain =
+                        z.response.lineGain(message.line.entry, pitch / z.hz, c.offset + c.length);
+                    // 先给校准过的字头留余量，随后按实际切入位置恢复。
+                    v->level = std::min(v->level, limit / (z.response.heldPeak * std::max(1., gain)));
+                    if (gain < 1 && z.rms > 1e-6) {
+                        // 仅抵消受触键力度和恢复上限约束、无法补回的部分。
+                        const auto actual = std::clamp(base * 12., v->level, v->level * 3.);
+                        gain = std::min(1., gain * std::max(1., message.leadRms / (z.rms * actual)));
+                    }
                     if (std::abs(gain - 1) > .01)
                         v->envelope.opening = static_cast<float>(gain - 1);
                 }
@@ -406,7 +409,7 @@ struct ns_engine {
                     const auto desired = std::min(base * 12., message.leadRms / z.rms);
                     v->recovery = static_cast<float>(std::clamp(desired / v->level, 1., 3.));
                     // 拨弦的琴箱共鸣不在干声里，额外留出空间。
-                    v->ceiling = message.line.attack ? .8f : z.isPiano ? .58f : z.pluck ? .64f : .7f;
+                    v->ceiling = message.line.attack ? .86f : z.isPiano ? .58f : z.pluck ? .64f : .7f;
                 }
             }
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {

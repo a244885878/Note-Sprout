@@ -72,6 +72,50 @@ it('全部音色按整句字头起伏，保持原有时间、力度分区和可�
   expect(track).toEqual(original)
 })
 
+it('持续的强伴奏托起整句，保留首尾弱音、重音位置和原有触键', () => {
+  const track = phrase()
+  const medium = bed(12000)
+  const strong = bed(13000)
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const a = play(medium, track, tone)
+    const b = play(strong, track, tone)
+    const db = b.map((n, i) => 20 * Math.log10(n.leadRms! / a[i]!.leadRms!))
+    expect(db[0], tone).toBeGreaterThan(0.3)
+    expect(Math.max(...db) - Math.min(...db), tone).toBeLessThan(0.001)
+    expect(Math.max(...b.map((n) => n.leadRms!)), tone).toBeLessThan(0.18)
+    expect(b.map((n) => n.velocity)).toEqual(a.map((n) => n.velocity))
+    expect(b.map((n) => n.leadRms)).toEqual(
+      play(strong, track, tone, 0.5, 0.12).map((n) => n.leadRms),
+    )
+  }
+})
+
+it('整句保护服从最响音的余量，不跨换气，也不替没有动态依据的曲谱加重音', () => {
+  const run = phrase()
+  const track = [...run, ...run.map((n) => ({ ...n, start: n.start + 2.3 }))]
+  const target = new Float64Array(track.length).fill(0.09)
+  const floor = new Float64Array(track.length).fill(-36)
+  const pressure = new Float64Array(track.length).fill(-100)
+  function levels() {
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost, pressure)
+    return Array.from(boost)
+  }
+  const original = levels()
+  pressure[0] = -13
+  const lifted = levels()
+  expect(lifted.slice(run.length)).toEqual(original.slice(run.length))
+  for (let i = 0; i < run.length; i++) expect(lifted[i]! - original[i]!).toBeCloseTo(1)
+  target.fill(0.18)
+  const limited = levels()
+  pressure[0] = -100
+  expect(limited).toEqual(levels())
+  for (const n of track) n.expression!.levels.fill(1)
+  target.fill(0.09)
+  pressure[0] = -13
+  expect(levels().every((db) => db === 0)).toBe(true)
+})
+
 it('长句逐步推进再回落，整句的力度差大于单独字头，保留轻重对称性', () => {
   const track = Array.from({ length: 25 }, (_, i) => {
     const n = phrase()[2]!

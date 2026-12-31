@@ -114,6 +114,7 @@ export function shapePhrases(
   targets: Float64Array,
   floor: Float64Array,
   boost: Float64Array,
+  pressure?: Float64Array,
 ) {
   const ceiling = 20 * Math.log10(0.18)
   let shaped = false
@@ -146,8 +147,20 @@ export function shapePhrases(
       n.shift = Math.max(guard, n.shift - n.reserve * clamp(1 + (n.shift - n.room) / 3, 0, 1))
     }
     neighbors(phrase, keepAccent)
+
+    // 在重音和收声确定后再整体抬起。最弱音决定需要多少，最响音决定能给多少。
+    // 最多增加 1 dB，并保留至少两成余量给不同采样的起音差异。
+    let need = 0
+    let room = Infinity
     for (const [j, n] of phrase.entries()) {
-      if (Math.abs(n.shift) < 0.025) continue
+      if (Math.abs(n.shift) < 0.025) n.shift = 0
+      if (pressure) need = Math.max(need, pressure[start + j]! - n.level - n.shift)
+      room = Math.min(room, n.room - n.shift)
+    }
+    const support = Math.min(1, need, 0.8 * Math.max(0, room))
+    for (const [j, n] of phrase.entries()) {
+      if (support >= 0.025) n.shift += support
+      if (!n.shift) continue
       const i = start + j
       boost[i] = boost[i]! + (n.level - n.raw) + n.shift
       shaped = true

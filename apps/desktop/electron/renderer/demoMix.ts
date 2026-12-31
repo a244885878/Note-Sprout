@@ -126,6 +126,7 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   const boost = new Float64Array(track.length)
   const targets = new Float64Array(track.length)
   const floor = new Float64Array(track.length)
+  const pressure = new Float64Array(track.length).fill(-100)
   let masked = false
   const measured = (n: DemoEvent) =>
     n.expression?.backingDb !== undefined && !!n.expression.brightness && n.expression.step <= 0.02
@@ -154,6 +155,9 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
       sustainedBed(n, pcm),
       n.seconds > 0.18 ? sustainedBed(n, pcm, 0.18) - 0.5 : -100,
     )
+    // 只有持续的伴奏和字头或整音都接近遮蔽时，才给整句留出支撑。
+    // 多留 0.4 dB 给连奏切入，单次鼓点不会托起前后整句。
+    pressure[i] = Math.min(floor[i]! + 0.4, bed - 5.5)
     const db = 20 * Math.log10(target)
     const shortfall = bed - db - margin
     if (shortfall <= 0) continue
@@ -183,6 +187,6 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
       boost[i] = Math.max(boost[i]!, boost[j]! - step - 3 * Math.max(0, gap))
     }
   }
-  const shaped = shapePhrases(track, targets, floor, boost)
+  const shaped = shapePhrases(track, targets, floor, boost, pressure)
   if (masked || shaped) return { track, boost }
 }
