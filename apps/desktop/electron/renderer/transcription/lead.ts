@@ -63,3 +63,33 @@ export function leadNotes(v: Voice, source: Phrasing) {
   }
   return source.filter((_, i) => !side[i])
 }
+
+// 只根据当前片段的稳定基频和主唱声像纠音。静音两侧按各自实际时长计算。
+export function verifiedKey(v: Voice, start: number, end: number, key: number) {
+  const s = v.center(start, end, key)
+  const target = Math.round(s.median)
+  if (
+    target === key ||
+    s.stable < Math.min(80, (end - start) * 0.5) ||
+    s.stable < 45 ||
+    s.share < 0.51 ||
+    Math.abs(s.median - key) < 0.73
+  )
+    return key
+  const leap = Math.abs(target - key) > 2
+  if (
+    leap &&
+    (s.near + s.weak >= 40 ||
+      s.share < 0.74 ||
+      s.clear < 95 ||
+      (s.clear < 0.75 * (end - start) && Math.abs(target - key) !== 12))
+  )
+    return key
+  if (s.near + s.weak > s.stable * 0.67 && (s.share < 0.72 || Math.abs(s.median - key) < 0.68))
+    return key
+  if (v.direct) {
+    const focus = position(v.direct, start, end, target)
+    if (focus.fit < Math.min(120, (end - start) * 0.5) || focus.loss > 8) return key
+  }
+  return target
+}

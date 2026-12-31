@@ -1,6 +1,7 @@
 import type { Phrasing } from '../../../src/library/phrasing'
 import { centered, directEnergy, focus, type Spectrum } from './focus'
 import { resample, spectrogram } from './features'
+import { articulationHints, classes } from './articulation'
 import { vowelChanges } from './vowels'
 import type { Measurements } from './frames'
 
@@ -12,7 +13,10 @@ type Resources = {
 }
 
 export type Job = { base: string; pcm: Int16Array; side: Int16Array; notes: Phrasing }
-export type Evidence = Pick<Measurements, 'swift' | 'direct' | 'syllables' | 'changes'>
+export type Evidence = Pick<
+  Measurements,
+  'swift' | 'direct' | 'syllables' | 'changes' | 'articulation'
+>
 
 async function loadEstimator(base: string) {
   const response = await fetch(base + 'electron/models/syllables.onnx')
@@ -20,7 +24,7 @@ async function loadEstimator(base: string) {
   const data = await response.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
   const id = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
-  if (id !== 'b963792f7a3f628a0abe6726e07a571abdc585c3344bb7dfaecb17b489f9d1ad')
+  if (id !== '64e06453e31314339982f31bce801e92620f3f5469ddc74c87eda908667ddd86')
     throw new Error('人声模型校验失败')
   return data
 }
@@ -58,21 +62,41 @@ export async function fundamental(ort: Runtime, session: Session, voice: Float32
   return out
 }
 
-// 每 15 秒一段，前后各听一秒。输出只给起声、收声与持续发声概率，
-// 不含音名和歌词。整轨成功后才交给主唱复核。
+function frameShape(dims: readonly number[], frames: number, width: number) {
+  return dims.length === 3 && dims[0] === 1 && dims[1] === frames && dims[2] === width
+}
+
+// 每 15 秒一段，前后各听一秒。把发音分布拼回同一条时间线后再比较，
+// 防止分块处的瞬态被误认为换字。只有三路起收声测量和变化标记传出。
 export async function boundaries(ort: Runtime, session: Session, features: Float32Array) {
   const frames = features.length / 80
-  const out = new Float32Array(frames * 3)
+  const syllables = new Float32Array(frames * 3)
+  const speech = new Float32Array(frames * classes)
   for (let i = 0; i < frames; i += 750) {
     const l = Math.max(0, i - 50),
       r = Math.min(frames, i + 800)
     const x = features.subarray(l * 80, r * 80)
-    const { evidence } = await session.run({ mel: new ort.Tensor('float32', x, [1, r - l, 80]) })
-    if (!(evidence?.data instanceof Float32Array) || evidence.data.length !== 3 * (r - l))
+    const { evidence, phones } = await session.run({
+      mel: new ort.Tensor('float32', x, [1, r - l, 80]),
+    })
+    if (
+      !(evidence?.data instanceof Float32Array) ||
+      !frameShape(evidence.dims, r - l, 3) ||
+      evidence.data.length !== 3 * (r - l)
+    )
       throw new Error('音符边界未完成')
-    out.set(evidence.data.subarray((i - l) * 3, (Math.min(i + 750, r) - l) * 3), i * 3)
+    if (
+      !(phones?.data instanceof Float32Array) ||
+      !frameShape(phones.dims, r - l, classes) ||
+      phones.data.length !== classes * (r - l)
+    )
+      throw new Error('发音测量不完整')
+    const start = i - l,
+      end = Math.min(i + 750, r) - l
+    syllables.set(evidence.data.subarray(start * 3, end * 3), i * 3)
+    speech.set(phones.data.subarray(start * classes, end * classes), i * classes)
   }
-  return out
+  return { syllables, articulation: articulationHints(speech) }
 }
 
 export async function analyze({ base, pcm, side, notes }: Job): Promise<Evidence> {
@@ -111,8 +135,8 @@ export async function analyze({ base, pcm, side, notes }: Job): Promise<Evidence
   const network = await session(estimator)
   try {
     const mel = spectrogram(x, spectrum)
-    const syllables = await boundaries(ort, network, mel)
-    return { swift, syllables, direct, changes: vowelChanges(mel, syllables) }
+    const { syllables, articulation } = await boundaries(ort, network, mel)
+    return { swift, syllables, direct, articulation, changes: vowelChanges(mel, syllables) }
   } finally {
     await network.release()
   }

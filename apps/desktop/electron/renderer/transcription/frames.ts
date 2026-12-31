@@ -10,13 +10,29 @@ export type Measurements = {
   syllables: Float32Array
   /** 跨过起声时谱包络的变化，每个 20 ms 帧只有一个标记。 */
   changes?: Uint8Array
+  /** 0 未知，1 延续，2 明显换音素。仅供同音连唱复核。 */
+  articulation?: Uint8Array
+}
+
+// 25 ms 居中分析窗完全进入或离开近静音区域，实际边界在半窗之外。
+export const silentLevel = -68
+export function pauseEdges(first: number, last: number) {
+  return { end: Math.max(0, first * 5 - 12), resume: last * 5 + 12 }
 }
 
 export const frame = (ms: number) => Math.max(0, Math.round(ms / 5))
 
 const validPitch = (v: number, i: number) => v >= 0 && v <= (i % 2 ? 1 : 128)
 
-export function measure({ pcm, world, swift, syllables, direct, changes }: Measurements) {
+export function measure({
+  pcm,
+  world,
+  swift,
+  syllables,
+  direct,
+  changes,
+  articulation,
+}: Measurements) {
   const duration = Math.ceil((pcm.length * 1000) / 22050)
   const size = Math.ceil((pcm.length * 200) / 22050)
   const samples = Math.floor((pcm.length * 16000) / 22050)
@@ -27,6 +43,8 @@ export function measure({ pcm, world, swift, syllables, direct, changes }: Measu
     swift.length !== 2 * Math.floor(samples / 256) ||
     syllables.length !== 3 * (1 + Math.floor(samples / 320)) ||
     (changes && (changes.length !== syllables.length / 3 || !changes.every((v) => v <= 1))) ||
+    (articulation &&
+      (articulation.length !== syllables.length / 3 || !articulation.every((v) => v <= 2))) ||
     !world.every((v) => v >= 0 && v <= 10800) ||
     !swift.every(validPitch) ||
     (direct &&
@@ -73,7 +91,30 @@ export function measure({ pcm, world, swift, syllables, direct, changes }: Measu
       confidence[i] = 0.28
     }
   }
-  if (voiced < 8 && !pitch.some(Boolean)) throw new Error('没有足够的清晰人声')
+  const canRetune = voiced >= 8
+  if (!canRetune && !pitch.some(Boolean)) throw new Error('没有足够的清晰人声')
+  // 低声区的强置信帧可能很少。只在待核对的时间、键位内检查，
+  // 不让别处短暂唱稳的元音掩盖这里的基频分歧。
+  function agrees(start: number, end: number, key: number, ms: number) {
+    let run = 0
+    for (let i = frame(start); i < Math.min(size, frame(end)); i++) {
+      const d = world[i]! / 100
+      const offset = Math.min(swift.length - 2, 2 * Math.round((i * 5) / 16))
+      if (
+        confidence[i]! < 0.5 ||
+        level[i]! < floor + 10 ||
+        Math.abs(pitch[i]! - key) >= 0.68 ||
+        Math.abs(d - swift[offset]!) >= 0.25
+      ) {
+        run = 0
+        continue
+      }
+      run = run && Math.abs(d - world[i - 1]! / 100) < 0.35 ? run + 1 : 1
+      if (run * 5 >= ms) return true
+    }
+    return false
+  }
+
   function range(from: number, to: number) {
     let high = -100,
       low = 0
@@ -82,6 +123,44 @@ export function measure({ pcm, world, swift, syllables, direct, changes }: Measu
       low = Math.min(low, level[i]!)
     }
     return { high, low }
+  }
+  // 基频帧和 25 ms 音量窗可能跨过一次很短的声门闭合。
+  // 只在准备合音或填缝时回看原声，8 ms 内能量确实消失就保留间隔。
+  function interrupted(start: number, end: number) {
+    const threshold =
+      (32768 * 10 ** (Math.max(floor, range(start - 25, end + 25).high - 17) / 20)) ** 2
+    for (let t = start - 4; t <= end + 4; t += 2) {
+      const a = edge(t - 4),
+        b = edge(t + 4)
+      let power = 0
+      for (let i = a; i < b; i++) power += pcm[i]! ** 2
+      if (power < threshold * (b - a)) return true
+    }
+    return false
+  }
+  // 在再起声之前找静音。两种基频都消失才认作停唱，原声本身
+  // 已接近数字静音时允许检测窗里还带有相邻元音。
+  function pause(at: number, search: number) {
+    const quiet = (i: number) => {
+      const k = Math.min(swift.length - 2, 2 * Math.round((i * 5) / 16))
+      return (
+        level[i]! < silentLevel ||
+        (level[i]! < floor && !world[i] && (!swift[k] || swift[k + 1]! < 0.34))
+      )
+    }
+    let last = frame(at)
+    while (last > 0 && last * 5 > at - search && !quiet(last)) last--
+    if (!quiet(last)) return
+    let first = last
+    while (first > 0 && first * 5 > at - 600 && quiet(first - 1)) first--
+    if (last - first < 3 || first * 5 <= at - 600) return
+    return pauseEdges(first, last)
+  }
+  function restBefore(start: number, at: number) {
+    const gap = pause(at, 50)
+    if (!gap || gap.end < start + 90) return at
+    const end = gap.end
+    return center(Math.max(start, end - 180), end).clear >= 65 ? end : at
   }
   function peak(from: number, to: number, channel = 0) {
     let value = 0
@@ -150,12 +229,17 @@ export function measure({ pcm, world, swift, syllables, direct, changes }: Measu
     duration,
     floor,
     range,
+    interrupted,
+    restBefore,
+    pause,
     peak,
     center,
     attack,
     syllables,
     changes,
-    voiced,
+    articulation,
+    agrees,
+    canRetune,
     direct,
     typical,
   }

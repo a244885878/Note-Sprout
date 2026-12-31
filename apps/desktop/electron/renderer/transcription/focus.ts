@@ -102,7 +102,7 @@ export function directEnergy(pcm: Int16Array, side: Int16Array, lead: Float32Arr
   return out
 }
 
-export function position(track: Direct, start: number, end: number, key: number) {
+export function position(track: Direct, start: number, end: number, key: number, threshold = 0.6) {
   let mid = 0,
     side = 0,
     center = 0,
@@ -123,7 +123,7 @@ export function position(track: Direct, start: number, end: number, key: number)
     k < Math.min(swift.length, Math.round(end / 16) * 2);
     k += 2
   ) {
-    if (swift[k + 1]! < 0.6) continue
+    if (swift[k + 1]! < threshold) continue
     voiced += 16
     if (Math.abs(swift[k]! - key) < 0.7) fit += 16
   }

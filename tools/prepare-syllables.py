@@ -78,6 +78,16 @@ class Boundaries(nn.Module):
         return torch.sigmoid(self.combined_fc(features))
 
 
+def expose_speech(model):
+    graph = model.graph
+    # 复用已有的音素分支，保留原检测图和权重。
+    logits = next(node.output[0] for node in graph.node if node.name == '/lang_model/fc/Add')
+    graph.node.append(helper.make_node('Softmax', [logits], ['phones'], axis=-1))
+    graph.output.append(helper.make_tensor_value_info('phones', onnx.TensorProto.FLOAT, [1, 'T', 39]))
+    onnx.checker.check_model(model)
+    return model
+
+
 def compact(model):
     # 按输出通道量化大矩阵。保留小张量精度，沿用现有离线推理运行时。
     graph = model.graph
@@ -105,8 +115,7 @@ def compact(model):
     graph.node.extend(steps)
     model.producer_name = 'NoteSprout'
     model.producer_version = '1'
-    onnx.checker.check_model(model)
-    return model.SerializeToString()
+    return expose_speech(model).SerializeToString()
 
 
 def convert(path):

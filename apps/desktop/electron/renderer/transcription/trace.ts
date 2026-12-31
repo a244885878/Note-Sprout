@@ -1,18 +1,21 @@
-import { inserted, steps, sustain } from './connections.ts'
+import { newSyllable } from './articulation.ts'
+import { inserted, joinVowels, restarts, steps, sustain } from './connections.ts'
 import type { Phrasing } from '../../../src/library/phrasing'
 import { frame, measure, type Voice, type Measurements } from './frames.ts'
-import { leadNotes } from './lead.ts'
+import { leadNotes, verifiedKey } from './lead.ts'
 import { position } from './focus.ts'
 export type { Measurements }
 
 type Note = Phrasing[number]
 
 // 音素模型只提供候选起声。每个峰只用一次，真实的元音起点由原始音量回升决定。
-function attacks(v: Voice) {
+function attacks(v: Voice, notes: Phrasing) {
+  let cursor = 0
   const out: { at: number; strength: number; change: boolean }[] = []
   const p = v.syllables
   for (let i = 0; i < p.length; i += 3) {
     if (p[i]! < 0.2) continue
+    const first = i
     let best = i
     while (i + 3 < p.length && p[i + 3]! >= 0.2) {
       i += 3
@@ -22,6 +25,24 @@ function attacks(v: Voice) {
     const target = v.range(at, at + 95).high
     let t = at
     while (t < at + 45 && (v.level[frame(t)] ?? -100) < target - 9) t += 5
+    // 一个起声概率簇可能有两个峰，元音唱稳后的峰会比字头高。
+    // 有真实静音才回看簇内的首次复声，不把换气声或过早的辅音当成字头。
+    while (cursor < notes.length && notes[cursor]![1] <= t) cursor++
+    const note = notes[cursor]
+    const gap = v.pause(t, 115)
+    if (
+      gap &&
+      note &&
+      (note[0] < gap.end || (note[0] <= gap.resume && (v.level[frame(note[0])] ?? 0) < v.floor)) &&
+      gap.resume >= (first / 3) * 20 - 45 &&
+      gap.resume < t - 15 &&
+      gap.resume - gap.end >= 45 &&
+      v.center(gap.resume, gap.resume + 150).clear >= 65
+    ) {
+      let rise = gap.resume
+      while (rise < t && (v.level[frame(rise)] ?? -100) < target - 9) rise += 5
+      if (rise < t - 15) t = rise
+    }
     if (t + 60 < v.duration)
       out.push({ at: t, strength: p[best]!, change: !!v.changes?.[best / 3] })
   }
@@ -122,7 +143,8 @@ function clean(v: Voice, input: Phrasing) {
         continuous &&
         off < 0.44 &&
         on < 0.08 &&
-        (b - a < 145 || left[1] - left[0] < 135 || steady)
+        (b - a < 145 || left[1] - left[0] < 135 || steady) &&
+        !v.interrupted(left[1], a)
       const tail = jump === 1 && continuous && (s.near < 60 || before.near < 55) && off < 0.38
       const spill = brief && returns && jump >= 6 && s.near < 50 && s.stable < 55
       if (repeated || tail || spill) {
@@ -189,7 +211,16 @@ function align(v: Voice, notes: Phrasing, peaks: ReturnType<typeof attacks>) {
       continue
     }
     const old = v.attack(a)
-    if (margin > 65 && (strength < 0.48 || old.on > strength * 0.6 || old.dip > 5)) continue
+    // 初稿已在气口里提前按下，原起点的深谷正是静音本身。
+    const releaseAt = prev && at > a ? v.restBefore(prev[0], at) : at
+    const silent =
+      releaseAt <= a + 5 &&
+      at > a &&
+      (v.level[frame(a)] ?? 0) < v.floor &&
+      v.center(a, at, n[2]).clear <= 15 &&
+      v.center(at, Math.min(n[1], at + 180), n[2]).near >= 65
+    if (margin > 65 && (strength < 0.48 || (!silent && (old.on > strength * 0.6 || old.dip > 5))))
+      continue
     const meet = v.attack(at)
     const edge = v.center(Math.min(a, at), Math.max(a, at), n[2])
     if (at < a && margin > 60) {
@@ -230,7 +261,8 @@ function align(v: Voice, notes: Phrasing, peaks: ReturnType<typeof attacks>) {
       }
       if (lost > 15) continue
     }
-    if (at > a && prev && a - prev[1] < 26) prev[1] = release(v, prev[1], at)
+    if (at > a && prev && a - prev[1] < 26)
+      prev[1] = silent ? Math.min(prev[1], releaseAt) : release(v, prev[1], at)
     if (at < a && prev && prev[1] > at) prev[1] = at
     n[0] = at
     used.add(chosen)
@@ -239,7 +271,7 @@ function align(v: Voice, notes: Phrasing, peaks: ReturnType<typeof attacks>) {
 
 // 额外起声必须在原始人声中稳定存在。保留没唱的间隙，禁止对整句按拍点量化。
 function recover(v: Voice, notes: Phrasing) {
-  const peaks = attacks(v)
+  const peaks = attacks(v, notes)
   align(v, notes, peaks)
   let j = 0
   for (const [i, { at, strength, change }] of peaks.entries()) {
@@ -248,7 +280,7 @@ function recover(v: Voice, notes: Phrasing) {
       right = notes[j]
     const before = left ? at - left[0] : Infinity
     const after = right ? right[0] - at : Infinity
-    if (Math.min(before, after) < 92 || strength < 0.38) continue
+    if (Math.min(before, after) < 92 || strength < 0.32) continue
     const limit = Math.min(v.duration, right?.[0] ?? Infinity, peaks[i + 1]?.at ?? Infinity)
     const stop = left && at < left[1] ? left[1] : release(v, at, limit)
     if (stop - at < 80) continue
@@ -268,22 +300,40 @@ function recover(v: Voice, notes: Phrasing) {
       if (focus.fit < 48 || focus.loss > 9) continue
     }
     const { dip, off } = v.attack(at)
+    // 清楚的辅音变化允许复核稍弱的起声。仍须有收声或音量低谷、
+    // 同一键两侧的稳定元音以及足够的时长，不能单凭发音变化补键。
+    const split = left && at < left[1]
+    const end = split ? v.restBefore(left[0], at) : at
+    const inside = split && left[2] === key
+    const consonant =
+      v.articulation?.[Math.round(at / 20)] === newSyllable && (off > 0.33 || dip > 4)
+    // 同一个元音停下后重新发声，整段发音分布仍可能相同。
+    const restart = at - end >= 45 && v.peak(end - 65, end + 65, 1) > 0.25
+    const articulated =
+      split &&
+      (consonant || restart) &&
+      end - left[0] >= 145 &&
+      stop - at >= 145 &&
+      v.center(Math.max(left[0], end - 180), end - 10, key).near >= 75 &&
+      v.center(at + 10, Math.min(stop, at + 180), key).near >= 75 &&
+      (inside || verifiedKey(v, left[0], end, left[2]) === key)
+    if (strength < 0.38 && !articulated) continue
     const changed =
-      change &&
-      off >= 0.42 &&
-      left &&
-      at < left[1] &&
-      left[2] === key &&
-      before >= 150 &&
-      stop - at >= 150 &&
-      v.peak(at + 20, at + 100, 2) > 0.86 &&
-      v.center(at - 140, at - 20, key).near >= 70
+      articulated ||
+      (inside &&
+        change &&
+        off >= 0.42 &&
+        before >= 150 &&
+        stop - at >= 150 &&
+        v.peak(at + 20, at + 100, 2) > 0.86 &&
+        v.center(Math.max(left[0], end - 140), end - 20, key).near >= 70)
     const newAttack = changed || strength >= 0.54 || off >= 0.44 || dip >= 4
     if (!newAttack || (!changed && strength < 0.5 && dip < 4)) continue
     // 提前把滑向下一字的过程当成了落键。把原来这次移到实际字头，
     // 不在同一个很短的滑音里再加一个键。
     if (
       left &&
+      end === at &&
       before < 170 &&
       at < left[1] - 45 &&
       v.attack(left[0]).on < 0.15 &&
@@ -298,7 +348,7 @@ function recover(v: Voice, notes: Phrasing) {
     if (Math.min(before, after) < 145 && strength < 0.72) continue
     if (left && at < left[1] && stop - at < 125) continue
     if (left && at < left[1]) {
-      const prior = v.center(Math.max(left[0], at - 180), at, left[2])
+      const prior = v.center(Math.max(left[0], end - 180), end, left[2])
       // 初稿可能错键。原声在候选起音前后仍是同一个稳定音时，
       // 即便谱上键位不同，也不能让单个起声峰独自触发连击。
       const same = prior.stable >= 70 && prior.share > 0.6 && Math.abs(prior.median - key) < 0.55
@@ -308,55 +358,42 @@ function recover(v: Voice, notes: Phrasing) {
       }
       if (prior.clear < 50 && before < 165) continue
       if (prior.near < 45 && before < 135) continue
-      left[1] = at
+      left[1] = end
     }
     notes.splice(j, 0, inserted(v, at, stop, key))
     j++
   }
 }
 
-function correct(v: Voice, notes: Phrasing) {
-  for (const note of notes) {
-    const [start, end, key] = note
-    const s = v.center(start, end, key)
-    const target = Math.round(s.median)
-    if (
-      target === key ||
-      s.stable < Math.min(80, (end - start) * 0.5) ||
-      s.stable < 45 ||
-      s.share < 0.51 ||
-      Math.abs(s.median - key) < 0.73
-    )
-      continue
-    const leap = Math.abs(target - key) > 2
-    if (
-      leap &&
-      (s.near + s.weak >= 40 ||
-        s.share < 0.74 ||
-        s.clear < 95 ||
-        (s.clear < 0.75 * (end - start) && Math.abs(target - key) !== 12))
-    )
-      continue
-    if (s.near + s.weak > s.stable * 0.67 && (s.share < 0.72 || Math.abs(s.median - key) < 0.68))
-      continue
-    if (v.direct) {
-      const focus = position(v.direct, start, end, target)
-      if (focus.fit < Math.min(120, (end - start) * 0.5) || focus.loss > 8) continue
-    }
-    note[2] = target
-  }
-}
-
 export function traceVoice(data: Measurements, source: Phrasing) {
   const voice = measure(data)
-  if (voice.voiced < 8) return { notes: source, voice, verified: false }
-  const candidates = landings(voice, leadNotes(voice, source))
+  // 只有低置信的持续共识时，逐音核对初稿。只恢复两次同键之间
+  // 明确的停唱，不开放全曲删音、换键或对齐。任何一段不可靠便保留初稿。
+  if (!voice.canRetune) {
+    const notes: Phrasing = []
+    for (const [a, b, key, velocity] of source) {
+      const s = voice.center(a, b, key)
+      if (
+        s.near < (b - a) * 0.5 ||
+        Math.abs(s.median - key) > 0.55 ||
+        !voice.agrees(a, b, key, 200)
+      )
+        return { notes: source, voice, verified: false }
+      notes.push([a, b, key, velocity])
+    }
+    restarts(voice, notes)
+    if (notes.length <= source.length || notes.length > 8000)
+      return { notes: source, voice, verified: false }
+    return { notes, voice, verified: true }
+  }
+  const candidates = joinVowels(voice, landings(voice, leadNotes(voice, source)))
   // 先拆出独立起声，防止长音吞掉前面的短音。按新边界分别纠音后，
   // 再检查同键是否真的起了两次。初稿里几毫秒的间隔本身不是合音依据。
   recover(voice, candidates)
-  correct(voice, candidates)
+  for (const n of candidates) n[2] = verifiedKey(voice, n[0], n[1], n[2])
   const notes = clean(voice, candidates)
   steps(voice, notes)
+  restarts(voice, notes)
   sustain(voice, notes)
   if (!notes.length || notes.length > 8000) throw new Error('可用人声音符数量异常')
   return { notes, voice, verified: true }
