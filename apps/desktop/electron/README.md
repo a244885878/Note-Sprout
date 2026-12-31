@@ -195,7 +195,7 @@ Windows 上另需 NSIS 3 和 7-Zip。默认检查标准安装目录，也可以�
 
 - `pnpm test:desktop --review` 在后台验证取消、替换、六分钟测试信号与演奏并发。
 - `pnpm --silent test:native 曲谱.json 人声.wav` 用一组或多组本机逐音谱与独立人声比较原生和网页结果。人声为单声道 22.05 kHz PCM16 WAV。
-- `pnpm --silent test:desktop --separate 原录音.wav 52 21` 从第 52 秒取 21 秒人声演唱片段，测试取消、重新分轨、复核、保存重载和伴奏。原录音为双声道 22.05 kHz PCM16 WAV，两个时间参数可替换。只写临时曲库。
+- `pnpm --silent test:desktop --separate 原录音.wav 52 21` 从第 52 秒取 21 秒人声演唱片段，测试取消、重新分轨、复核和保存重载。在隐藏窗口里静音播完整个选段，检查实际触发次数、逐音键位、交界、休止和伴奏时长。原录音为双声道 22.05 kHz PCM16 WAV，两个时间参数可替换。只写临时曲库。
 
 ### 分轨对照
 

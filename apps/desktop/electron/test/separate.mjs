@@ -34,8 +34,66 @@ function slice([path, start = '0', seconds = '20']) {
   return { name: '本机人声验收.wav', mimeType: 'audio/wav', buffer }
 }
 
+// 读回的是落键前的原生指令，另用原生引擎的实际计数检查是否全部执行。
+// 只观察选段的本次示范，不把后面人声复核的试听混进来。
+async function playDemo(app, button, seconds) {
+  const capture = await app.evaluateHandle(({ ipcMain }) => {
+    const strikes = [],
+      backing = []
+    function observe(_, command) {
+      if (command.type === 'backing') backing.push(command)
+      if (command.type === 'strike') {
+        const { at, duration, midi, manual, velocity } = command.note
+        strikes.push({ at, duration, midi, manual, velocity })
+      }
+    }
+    ipcMain.on('studio:command', observe)
+    return { strikes, backing, stop: () => ipcMain.off('studio:command', observe) }
+  })
+  try {
+    await button('播放示范').click()
+    const pause = button('暂停示范')
+    await pause.waitFor()
+    await pause.waitFor({ state: 'hidden', timeout: seconds * 1000 + 15000 })
+    return await capture.evaluate(({ strikes, backing }) => ({ strikes, backing }))
+  } finally {
+    await capture.evaluate((trace) => {
+      trace.stop()
+    })
+    await capture.dispose()
+  }
+}
+
+function verifyDemo(notes, { strikes, backing }) {
+  assert.equal(backing.length, 1, '示范没有连续使用同一条伴奏')
+  const band = backing[0]
+  assert.ok(band.vocalDemo && band.from === 0, '未从头演奏乐队主旋律')
+  assert.equal(strikes.length, notes.length, '示范落键数与复核谱不同')
+  // 相邻两音可以共用一次交界调整。同音、休止、开头和收尾必须保持原位。
+  const ms = (time) => Math.round((time - band.at) * 1000)
+  let previous = 0
+  for (const [i, { at, duration, midi, manual, velocity }] of strikes.entries()) {
+    const [start, end, key] = notes[i]
+    assert.ok(
+      !manual && velocity > 0 && duration > 0 && midi === key,
+      '第 ' + (i + 1) + ' 次落键错误',
+    )
+    const shift = ms(at) - start
+    const prev = notes[i - 1]
+    const shared = prev && prev[1] === start && prev[2] !== key
+    const limit = shared ? Math.min(45, 0.22 * Math.min(start - prev[0], end - start)) : 0
+    assert.ok(
+      shift === previous && Math.abs(shift) <= limit,
+      '第 ' + (i + 1) + ' 次落键的交界或休止时间异常',
+    )
+    previous = ms(at + duration) - end
+  }
+  assert.ok(previous === 0, '示范末音没有在谱面指定的时间结束')
+}
+
 export async function separate(page, app, args) {
   const file = slice(args)
+  const seconds = (file.buffer.length - 44) / 88200
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   const click = (name) => button(name).click()
   const stats = () =>
@@ -75,7 +133,7 @@ export async function separate(page, app, args) {
   await click('选择曲目 分轨复核验收')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.locator('[aria-label="播放示范"][aria-disabled="false"]').first().waitFor()
-  const info = await page.evaluate(
+  const { native, performanceVersion, notes, melody, curves } = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
         const open = globalThis.indexedDB.open('notesprout.collection', 1)
@@ -88,28 +146,28 @@ export async function separate(page, app, args) {
             const sheet = request.result.find((item) => item.data?.title === '分轨复核验收')?.data
               ?.sheet
             db.close()
-            resolve([
-              sheet?.nativeVersion,
-              sheet?.performanceVersion,
-              sheet?.phrasing?.length,
-              sheet?.melodyVersion,
-              sheet?.expression?.length,
-            ])
+            resolve({
+              native: sheet?.nativeVersion,
+              performanceVersion: sheet?.performanceVersion,
+              notes: sheet?.phrasing,
+              melody: sheet?.melodyVersion,
+              curves: sheet?.expression?.length,
+            })
           }
         }
       }),
   )
-  assert.ok(info[0] === 1 && info[1] === 6 && info[2] > 0, '未保存完整复核结果')
-  assert.ok(info[3] === 1 && info[4] === info[2], '人声谱与实际落键没有一起复核')
+  assert.ok(native === 1 && performanceVersion === 6 && notes?.length, '未保存完整复核结果')
+  assert.ok(melody === 1 && curves === notes.length, '人声谱与表情没有一起复核')
   const before = await stats()
-  await click('播放示范')
-  await button('暂停示范').waitFor()
-  await new Promise((resolve) => setTimeout(resolve, 1200))
+  const demo = await playDemo(app, button, seconds)
   const after = await stats()
-  await click('停止示范')
+  verifyDemo(notes, demo)
+  assert.equal(after.started - before.started, notes.length, '原生引擎实际触发数与复核谱不同')
   assert.equal(after.muted, 1)
   assert.equal(after.dropped, 0)
-  assert.ok(after.backingFrames - before.backingFrames > 24000, '原速伴奏未恢复')
+  const played = (after.backingFrames - before.backingFrames) / 48000
+  assert.ok(Math.abs(played - seconds) <= 0.1, '示范未完整播放原速伴奏')
   await click('我的曲库')
   await click('人声复核')
   await page.getByText('使用本机原录音和伴奏恢复人声').waitFor()
@@ -125,8 +183,8 @@ export async function separate(page, app, args) {
   assert.equal(web, 0, '意外回退至网页复核')
   assert.deepEqual(errors, [])
   console.log(
-    '通过：分轨取消、重新分析、本机复核、保存重载、静音示范。音符数与耗时毫秒',
-    info[2],
+    '通过：分轨取消、重新分析、本机复核、保存重载、整段静音示范。落键数与转谱耗时毫秒',
+    notes.length,
     Math.round(elapsed),
   )
 }
