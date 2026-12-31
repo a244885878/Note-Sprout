@@ -6,9 +6,10 @@ import { inspect } from '../../import/review'
 import ModelWorker from './voice.worker?worker&inline'
 import type { Job, Evidence } from './network'
 
-export async function channels(original: Blob, backing: Blob, signal: AbortSignal) {
+async function split(original: Blob, backing: Blob, signal: AbortSignal, mode: 'side' | 'mix') {
   signal.throwIfAborted()
   const samples = await readBacking(backing)
+  signal.throwIfAborted()
   if (!samples || !original.size || original.size > maxAudioBytes) throw new Error('缺少配套音轨')
   const bytes = await original.arrayBuffer()
   signal.throwIfAborted()
@@ -20,20 +21,34 @@ export async function channels(original: Blob, backing: Blob, signal: AbortSigna
   const a = mix.getChannelData(0),
     b = mix.numberOfChannels > 1 ? mix.getChannelData(1) : a
   const pcm = new Int16Array(frames)
-  const side = new Int16Array(frames)
+  const second = new Int16Array(frames)
   const clip = (n: number) => Math.max(-32768, Math.min(32767, Math.round(32768 * Math.fround(n))))
   // 分轨时左右声道各自以相邻两点的均值减去歌声。按同一采样原点
   // 分别反推，过早混成单声道会让靠两侧的伴唱盖过中间的主唱。
   for (let i = 0; i < frames; i++) {
-    const l = (a[2 * i]! + a[2 * i + 1]!) / 2 - samples.getInt16(4 * i, true) / 32767
-    const r = (b[2 * i]! + b[2 * i + 1]!) / 2 - samples.getInt16(4 * i + 2, true) / 32767
+    const j = 2 * i
+    const left = a[j]! + a[j + 1]!
+    const right = b[j]! + b[j + 1]!
+    const l = left / 2 - samples.getInt16(4 * i, true) / 32767
+    const r = right / 2 - samples.getInt16(4 * i + 2, true) / 32767
     pcm[i] = clip((l + r) / 2)
-    side[i] = clip((l - r) / 2)
+    // 原声直接从解码数据降采样，不能用已削波的残差再加回伴奏。
+    second[i] = clip(mode === 'mix' ? (left + right) / 4 : (l - r) / 2)
   }
+  return { pcm, second, samples }
+}
+
+export async function channels(original: Blob, backing: Blob, signal: AbortSignal) {
+  const { pcm, second: side, samples } = await split(original, backing, signal, 'side')
   return { pcm, side, samples }
 }
 
-function measureVoice(job: Job, signal: AbortSignal) {
+export async function pairedChannels(original: Blob, backing: Blob, signal: AbortSignal) {
+  const { pcm, second: mix, samples } = await split(original, backing, signal, 'mix')
+  return { pcm, mix, samples }
+}
+
+export function measureVoice(job: Job, signal: AbortSignal) {
   return new Promise<Evidence>((resolve, reject) => {
     signal.throwIfAborted()
     const worker = new ModelWorker()
@@ -50,7 +65,7 @@ function measureVoice(job: Job, signal: AbortSignal) {
     worker.onerror = worker.onmessageerror = stop
     worker.onmessage = ({ data }: MessageEvent<Evidence | null>) => finish(data)
     try {
-      worker.postMessage(job, [job.side.buffer as ArrayBuffer])
+      worker.postMessage(job, job.side ? [job.side.buffer as ArrayBuffer] : [])
     } catch {
       stop()
     }

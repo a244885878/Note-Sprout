@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 
 // 可选的本机验收。截取在内存中完成，不把原始路径或音频写入项目。
-function slice([path, start = '0', seconds = '20']) {
+export function slice([path, start = '0', seconds = '20']) {
   const from = Number(start),
     length = Number(seconds)
   assert.ok(path && statSync(path).size <= 44 + 360 * 88200, '请传入六分钟以内的本机原录音')
@@ -91,7 +91,7 @@ function verifyDemo(notes, { strikes, backing }) {
   assert.ok(previous === 0, '示范末音没有在谱面指定的时间结束')
 }
 
-export async function separate(page, app, args) {
+export async function separate(page, app, args, expectedMelody = 4) {
   const file = slice(args)
   const seconds = (file.buffer.length - 44) / 88200
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
@@ -160,7 +160,7 @@ export async function separate(page, app, args) {
       }),
   )
   assert.ok(native === 1 && performanceVersion === 6 && notes?.length, '未保存完整复核结果')
-  assert.ok(melody === 4 && curves === notes.length, '人声谱与表情没有一起复核')
+  assert.ok(melody === expectedMelody && curves === notes.length, '人声谱与表情没有一起复核')
   const before = await stats()
   const demo = await playDemo(app, button, seconds)
   const after = await stats()

@@ -12,7 +12,9 @@ type Resources = {
   loadPitch: (name: 'swift' | 'basic') => Promise<ArrayBuffer>
 }
 
-export type Job = { base: string; pcm: Int16Array; side: Int16Array; notes: Phrasing }
+export type Job = { base: string; pcm: Int16Array } & (
+  { side: Int16Array; notes: Phrasing } | { side?: never; notes?: never }
+)
 export type Evidence = Pick<
   Measurements,
   'swift' | 'direct' | 'syllables' | 'changes' | 'articulation' | 'polyphony'
@@ -165,7 +167,7 @@ export async function analyze({ base, pcm, side, notes }: Job): Promise<Evidence
   let direct: Measurements['direct'], swift: Float32Array
   try {
     swift = await fundamental(ort, swiftSession, x)
-    if (centered(pcm, side, notes)) {
+    if (side && centered(pcm, side, notes)) {
       const lead = focus(pcm, side, spectrum)
       x = resample(lead)
       direct = {
