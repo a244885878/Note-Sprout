@@ -107,6 +107,8 @@ export function emptyCounts() {
 }
 export type Comparison = ReturnType<typeof emptyCounts>
 
+export type InspectStart = (note: Note, hit: Note | undefined, end: number) => void
+
 // 同一段连续时间只配对一次。匹配结果和相邻关系按参照起点归组，未配对的多音跟随实际起点。
 export function countStarts(
   ref: Notes,
@@ -114,6 +116,7 @@ export function countStarts(
   tolerance: number,
   end: number,
   group: (at: number) => Comparison,
+  inspect?: InspectStart,
 ) {
   if (!Number.isSafeInteger(tolerance) || tolerance < 0)
     throw new Error('起音容差必须为非负整数毫秒。')
@@ -130,6 +133,7 @@ export function countStarts(
     const j = indices[i]!
     const note = take[j]
     const row = group(a)
+    inspect?.(ref[i]!, note, end)
     const hit = note && note[2] === key
     if (hit) {
       row.correct++

@@ -5,6 +5,7 @@ import {
   countBreaks,
   align,
   emptyCounts,
+  type InspectStart,
   type Note,
 } from './alignment.ts'
 
@@ -15,7 +16,7 @@ export type Excerpt = {
 }
 type Span = { start: number; end: number; index: number }
 
-function ranges(sections: readonly Excerpt[]) {
+export function observedSpans(sections: readonly Excerpt[]) {
   const spans: Span[] = []
   let last = 0
   for (const [index, { start, end, ignore = [] }] of sections.entries()) {
@@ -48,10 +49,11 @@ export function compareSections(
   take: readonly Note[],
   sections: readonly Excerpt[],
   tolerance = 50,
+  inspect?: InspectStart,
 ) {
   validate(ref)
   validate(take)
-  const spans = ranges(sections)
+  const spans = observedSpans(sections)
   const rows = sections.map(() => ({ ...emptyCounts(), validMs: 0 }))
   for (const span of spans) {
     const row = rows[span.index]!
@@ -77,7 +79,14 @@ export function compareSections(
       }
       return rows[spans[lo]!.index]!
     }
-    const rest = countStarts(ref.filter(starts), take.filter(starts), tolerance, end, group)
+    const rest = countStarts(
+      ref.filter(starts),
+      take.filter(starts),
+      tolerance,
+      end,
+      group,
+      inspect,
+    )
     unmatched.extra.push(...rest.extra)
     unmatched.missing.push(...rest.missing)
     countBreaks(sounding(ref, { start, end }), sounding(take, { start, end }), group)
