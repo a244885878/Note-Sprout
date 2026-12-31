@@ -22,7 +22,7 @@ export type Point = {
   support: number
 }
 
-export type Lane = { points: Point[]; reference: number; pcm: Int16Array }
+export type Lane = { points: Point[]; reference: number; pcm: Int16Array; world: Int32Array }
 
 function levels(pcm: Int16Array, steps: number) {
   const out = new Float32Array(steps)
@@ -133,5 +133,5 @@ export function observe(channel: Channel, steps: number, signal?: AbortSignal): 
       change: !!changes[vowel],
     })
   }
-  return { points, reference, pcm }
+  return { points, reference, pcm, world }
 }

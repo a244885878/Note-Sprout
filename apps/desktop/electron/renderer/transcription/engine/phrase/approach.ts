@@ -1,10 +1,11 @@
 import { keys, lowestKey } from '../input.ts'
 import type { Evidence } from '../evidence/blend.ts'
+import { reach, nucleus } from './gesture/frames.ts'
+import { turnIn } from './gesture/turn.ts'
+import { hasStep } from './gesture/plateau.ts'
 
 // 同一个模型正向看字头、反向看收尾。候选必须包含足够长的稳定元音，
 // 不能刚遇到一个短暂的音高峰就领取整段滑行的收益。
-const reach = 21
-const nucleus = 14
 export const maxApproach = reach + nucleus
 
 function contour(e: Evidence, at: number, step: 1 | -1) {
@@ -126,8 +127,9 @@ function contour(e: Evidence, at: number, step: 1 | -1) {
 }
 
 export function approach(e: Evidence, at: number) {
-  const arc = contour(e, at, 1)
-  if (!arc) return
+  const slide = contour(e, at, 1)
+  const arc = slide ?? turnIn(e, at)
+  if (!arc || hasStep(e, at, arc.span, arc.key, !slide)) return
   const { key, origin, span, credit } = arc
   return { key, origin, landing: span, until: at + span + nucleus, credit }
 }
