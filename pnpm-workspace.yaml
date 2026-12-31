@@ -16,4 +16,5 @@ catalog:
   vitest: 5.1.2
 
 allowBuilds:
+  '@parcel/watcher': false
   protobufjs: false
