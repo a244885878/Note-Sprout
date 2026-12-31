@@ -1,0 +1,165 @@
+import { approach, maxApproach } from '../phrase/approach.ts'
+import { keys, lowestKey, tick } from '../input.ts'
+import type { Evidence } from '../evidence/blend.ts'
+import { unit } from '../evidence/channel.ts'
+import { boundary, type Boundary } from '../evidence/boundary.ts'
+
+type Start = {
+  value: number
+  at: number
+  previous: Note | undefined
+  edge: Boundary
+  until?: number
+  landing?: number
+}
+export type Note = {
+  key: number
+  start: Start
+  end: number
+  tail?: number
+}
+type Path = { value: number; last: Note | undefined }
+type Active = {
+  sum: number
+  recent: Start[]
+  mature?: Start
+}
+
+const horizon = 14
+
+// 半马尔可夫路径。短音需要比较不同的持续时间，满 140 ms 后时长代价
+// 不再变化，所有更早的起点只须保留得分最高者。长音可一直持续。
+function close(s: Active, key: number, end: number, duration: number): Path | undefined {
+  const first = s.recent[0]
+  if (first && end - first.at >= maxApproach) {
+    // 起点相同但持续时间约束不同的普通音和滑入音到这里才完全等价。
+    while (s.recent.length && end - s.recent[0]!.at >= maxApproach) {
+      const oldest = s.recent.shift()!
+      if (!s.mature || oldest.value > s.mature.value) s.mature = oldest
+    }
+  }
+  let start = s.mature,
+    value = start?.value ?? -Infinity
+  for (const trial of s.recent) {
+    const ms = Math.min(duration, end * tick) - trial.at * tick
+    if (ms < 30 || end < (trial.until ?? 0)) continue
+    // 有明确字头的快速短音，时长本身只有较弱的反证；无起声的漂移仍承受完整代价。
+    const penalty =
+      Math.max(0, 140 - ms) ** 2 *
+      0.00048 *
+      (trial.edge.detached ? 1 - 0.65 * trial.edge.onset ** 2 : 1)
+    if (trial.value - penalty > value) {
+      start = trial
+      value = trial.value - penalty
+    }
+  }
+  if (start) return { last: { key, start, end }, value: value + s.sum }
+}
+
+function begin(paths: Path[], rest: Path, key: number, i: number, edge: Boundary): Start {
+  let previous = rest.last,
+    value = rest.value - 5.4 + 3.25 * edge.onset
+  for (const path of paths) {
+    const last = path.last!
+    const jump = Math.abs(key - last.key)
+    // 起音证据只降低换键代价。同键重起没有音高收益，必须有新的发音。
+    const cost =
+      jump === 0
+        ? 7 * (0.595 - edge.repeat)
+        : 5.4 - 2.95 * edge.onset + (jump === 1 ? 1.55 : jump >= 10 ? 1.2 : 0)
+    if (path.value - cost > value) {
+      value = path.value - cost
+      previous = last
+    }
+  }
+  return { value, previous, at: i, edge }
+}
+
+function pause(paths: Path[], rest: Path, absence = 0): Path {
+  let best = rest
+  for (const p of paths) {
+    const value = p.value - 1.2 - absence
+    if (value > best.value) best = { value, last: p.last }
+  }
+  return best
+}
+
+// 进入休止要有换气空间。在有声但基频不稳的辅音或滑音处，优先比较
+// 前后有支撑的键。考察接下来 90 ms 内最弱的发声，真停顿不会被挡住。
+function sounding(e: Evidence, i: number) {
+  let least = 1
+  for (let j = i; j < Math.min(i + 9, e.vocal.points.length); j++) {
+    const q = e.vocal.points[j]!
+    if (q.quiet) return 0
+    least = Math.min(least, q.loud * (0.72 * q.singing + 0.28 * q.confidence))
+  }
+  return 4.8 * least
+}
+
+// 发音转接与休止是两种不同的路径。换字、滑向下一音时，周期性可能先
+// 消失。仅当右侧确实选中了另一个起音时，才允许左音延续到这个交界。
+// 按帧累加不确定性和耗时，实测静音直接切断，不能把尾声拖进换气。
+function contacts(e: Evidence, history: Path[][], i: number) {
+  const result = [...(history[history.length - 1] ?? [])]
+  let penalty = 0
+  for (let frames = 1; frames < history.length; frames++) {
+    const j = i - frames
+    const v = e.vocal.points[j]!
+    if (v.quiet || v.level < -58 || v.loud < 0.18) break
+    const voicing = Math.max(v.singing, 0.6 * v.confidence)
+    penalty += 0.035 + 0.35 * (1 - v.loud) + 0.42 * unit(0.52 - voicing) + 0.018 * frames
+    for (const path of history[history.length - 1 - frames]!) {
+      result.push({ last: { ...path.last!, end: i, tail: frames }, value: path.value - penalty })
+    }
+  }
+  return result
+}
+
+// 从头到尾共用一条时间线。每帧先从上一帧的结尾选择前驱，再写当前帧，
+// 休止、保持、重起和换音不能在同一帧各自生成一个互相重叠的音符。
+export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
+  const active = new Map<number, Active>()
+  let rest: Path = { value: 0, last: undefined }
+  let paths: Path[] = []
+  const history: Path[][] = []
+  for (const [i, choices] of e.proposals.entries()) {
+    if (i % 128 === 0) signal?.throwIfAborted()
+    history.push(paths)
+    if (history.length > horizon + 1) history.shift()
+    const turn = approach(e, i)
+    const from = choices.length || turn ? contacts(e, history, i) : paths
+    function enter(key: number, start: Start) {
+      let s = active.get(key)
+      if (!s) {
+        s = { sum: 0, recent: [] }
+        active.set(key, s)
+      }
+      start.value -= s.sum
+      s.recent.push(start)
+    }
+    for (const key of choices) enter(key, begin(from, rest, key, i, boundary(e, i, key)))
+    if (turn) {
+      const start = begin(from, rest, turn.key, i, boundary(e, i, turn.origin))
+      start.value += turn.credit
+      start.until = turn.until
+      start.landing = turn.landing
+      enter(turn.key, start)
+    }
+    rest = pause(paths, rest, sounding(e, i))
+    paths = []
+    for (const [key, s] of active) {
+      s.sum += e.scores[i * keys + key - lowestKey]!
+      const p = close(s, key, i + 1, duration)
+      if (p) paths.push(p)
+      // 无近期起点，且连重新从休止进入同一键都更有利，不会再成为最优路径。
+      if (!s.recent.length && (!p || p.value < rest.value - 12)) active.delete(key)
+    }
+  }
+  let { last } = pause(paths, rest)
+  const selected: Note[] = []
+  while (last) {
+    selected.push(last)
+    last = last.start.previous
+  }
+  return selected.reverse()
+}
