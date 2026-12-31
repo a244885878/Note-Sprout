@@ -11,6 +11,7 @@ export function dampStrings(
   note: DemoEvent,
   next: DemoEvent | undefined,
   speed: number,
+  steep = 0,
 ): LeadContour {
   const c = note.expression
   if (
@@ -58,7 +59,9 @@ export function dampStrings(
     const loss = 9.3 * Math.log10((head + 0.025) / (level + 0.025))
     const r = ramp ? unit((t - note.seconds + release) / ramp) : 0
     const written = existing * r * r * (3 - 2 * r)
-    remaining = Math.min(remaining, loss - written - 0.8)
+    // 急收的最后 105 毫秒逐步加深制音。沿用原生层的自然衰减扣除和速率上限。
+    const close = 4 * steep * steep * unit((0.105 - (note.seconds - t)) / 0.075)
+    remaining = Math.min(remaining, loss - written - 0.8 + close)
     if (remaining <= 0) break
     if (!damping && remaining * reserve < 0.4) return shape
     damping ??= new Float32Array(linePoints)

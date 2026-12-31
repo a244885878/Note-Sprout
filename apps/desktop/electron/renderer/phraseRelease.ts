@@ -52,11 +52,23 @@ export function phraseRelease(note: DemoEvent, next: DemoEvent | undefined, spee
   // 缓慢收束的长音要等到琴身站稳才加深制音。短音保留原来的起落。
   const held = unit((note.seconds - 0.25) / 0.25)
   const gentle = unit((drop - 1.65) / 1.25) * unit((5.5 - drop) / 1.5)
+  // 连续两个时窗都收住才能加深制音。弱元音、末端才明显下降、
+  // 接近谱面响度上限的强音可能重叠，只取一项，避免多次扣减。
+  const closing = unit((base - Math.max(approach, last) - 1) / 0.85) * unit((drop - 1.65) / 0.8)
+  const soft = unit((-base - 3) / 4) * (1 - 0.8 * air) * unit((drop - 1.65) / 1.8)
+  const finalFall = unit((turn - last - 3) / 4)
+  const crest = unit((base - 0.25) / 1.25)
+  const follow =
+    closing * (1 - hiss) * Math.max(0.7 * soft, 0.5 * finalFall, 0.75 * crest, 0.5 * gentle)
   const depth =
-    confidence * unit((drop - 1.65 + 0.75 * held * gentle) / 7) * unit((note.seconds - 0.15) / 0.08)
-  const steep = unit((drop - 9) / 5) * depth * (1 - air)
+    confidence *
+    unit((drop - 1.65 + 0.75 * held * gentle + follow) / 7) *
+    unit((note.seconds - 0.15) / 0.08)
+  const steep = unit((drop - 10) / 4) * depth * (1 - air)
   const early = unit((base - turn - 0.5) / 5)
-  const span = Math.min(note.seconds - 0.14, 0.08 + 0.04 * early + 0.015 * depth)
+  // 弱在最后 20 毫秒的音推迟收声，已经开始收束的音保持原来的起点。
+  const late = unit((approach - last - 1) / 4) * (1 - early) * (1 - steep)
+  const span = Math.min(note.seconds - 0.14, 0.08 + 0.04 * early + 0.015 * depth - 0.012 * late)
   return { depth, steep, held, seconds: Math.min(0.32, span / speed), duration: note.seconds }
 }
 
@@ -164,10 +176,13 @@ export function finishRelease<T extends LeadContour | LeadLine>(
 ): T {
   if (!release) return shape
   const { depth, steep, held, seconds } = release
+  // 急收超过 10 dB 时，仅靠 9 dB 的换气包络无法交代原来的落差。
+  // 保留已有的弓压或气息渐弱，拨弦与敲击则逐渐减少对自然衰减的依赖。
+  const natural = damping(tone, held)
   const dropDb =
     'motion' in shape && shape.motion
-      ? Math.max(0, 9 * depth - 0.8 * existingDrop(shape.motion, release.duration))
-      : 9 * depth * damping(tone, held)
+      ? Math.max(0, 9 * depth - 0.8 * (1 - steep) * existingDrop(shape.motion, release.duration))
+      : 9 * depth * (natural + (1 - natural) * 0.8 * steep)
   const ringing = tone === 'box' || tone === 'vibraphone' || tone === 'harp' || tone === 'guzheng'
   return {
     ...shape,

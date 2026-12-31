@@ -380,6 +380,55 @@ it('急收只提前松弓或抬指，保留明确的余响并遵守时长和制�
   }
 })
 
+it('末尾才放松的乐句晚一点收，前 140 毫秒仍然留给起音', () => {
+  const sample = phrase()[2]!
+  const levels = sample.expression!.levels
+  levels.fill(1).fill(0.47, -5)
+  const even = phraseRelease(sample, undefined, 1)!
+  // 两段末尾 50 毫秒的总功率相等，后一段到最后 20 毫秒才收住。
+  const first = Math.sqrt((5 * 0.47 ** 2 - 2 * 0.2 ** 2) / 3)
+  levels.fill(first, -5).fill(0.2, -2)
+  const late = phraseRelease(sample, undefined, 1)!
+  expect(late.seconds).toBeLessThan(even.seconds - 0.005)
+  expect(late.depth).toBeGreaterThanOrEqual(even.depth)
+  expect(late.seconds).toBeLessThanOrEqual(sample.seconds - 0.14)
+  expect(phraseRelease(sample, undefined, 0.5)!.seconds).toBeCloseTo(2 * late.seconds)
+})
+
+it('明确急收时保留弓压的下降，拨弦逐渐制音，两者都保留自然余响', () => {
+  const note = phrase()[2]!
+  note.start = 0
+  note.seconds = 0.48
+  const c = note.expression!
+  c.brightness = Array(48).fill(38)
+  c.cents = Array(48).fill(0)
+  c.levels = Array(48).fill(1).fill(0.55, -9).fill(0.12, -5)
+  const release = phraseRelease(note, undefined, 1)!
+  const motion = Float32Array.from({ length: 2 * linePoints }, (_, i) =>
+    i % 2 ? (-6 * Math.floor(i / 2)) / (linePoints - 1) : 0,
+  )
+  const line: LeadLine = { entry: 0, attack: 0.005, before: 0, after: 0.1, endDb: 0, motion }
+  const bowed = finishRelease('violin', line, release)
+  expect(bowed.motion).toBe(motion)
+  expect(bowed.breath!.dropDb).toBeGreaterThan(8.8)
+  expect(bowed.breath!.dropDb).toBeLessThanOrEqual(9)
+  expect(bowed.after).toBeGreaterThan(0.05)
+
+  const pcm = bed()
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const struck = play(pcm, [note], tone)[0]!.contour
+    if (!struck) continue
+    const loss = struck.damping!
+    expect(loss.at(-1), tone).toBeGreaterThan(6.5)
+    expect(
+      loss.every((v, i) => v >= 0 && v <= 8 && (!i || v >= loss[i - 1]!)),
+      tone,
+    ).toBe(true)
+    expect(struck.after, tone).toBeGreaterThan(0.05)
+    expect(play(pcm, [note], tone, 1, 0.34)[0]!.contour).toEqual(struck)
+  }
+})
+
 it('轻收保留短音，进入稳定余振的马林巴长音可逐渐加深制音', () => {
   const ending = (length: number) => {
     const note = phrase()[2]!

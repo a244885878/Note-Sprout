@@ -260,7 +260,7 @@ export function leadTouch(
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
     damp: (tone: string, shape: LeadContour) =>
-      lightRelease(tone, dampStrings(shape, n, next, speed), n, next, speed),
+      lightRelease(tone, dampStrings(shape, n, next, speed, ending?.steep), n, next, speed),
     ending,
     piano: {
       breath: lighter(breath, 0.86),
