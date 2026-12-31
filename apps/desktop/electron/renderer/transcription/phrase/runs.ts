@@ -1,3 +1,4 @@
+import { sharedOnset } from './rapid/register.ts'
 import { fadingTail, oneTone } from './rapid/continuity.ts'
 import type { Phrasing } from '../../../../src/library/score/phrasing'
 import { heldVowel, newSyllable } from './articulation.ts'
@@ -55,6 +56,14 @@ function overlap(v: Voice, prev: Note, curr: Note) {
       first += x
     }
   }
+  if (
+    before >= 0.72 * (split - start) &&
+    early >= 0.45 * (split - start) &&
+    other - early >= 0.36 * (stop - split) &&
+    v.center(l, a, old).near < 20 &&
+    sharedOnset(v, prev, curr)
+  )
+    return key
   if (after < 5 || after < 0.35 * (stop - split)) return
   if (before < 4 && after < 0.7 * (stop - split)) return
   if (Math.min(total, other) < 0.34 * (stop - start)) return
@@ -184,18 +193,28 @@ function releaseBefore(v: Voice, note: Note, next: Note) {
   return Math.min(b, at + 10)
 }
 
-export function vocalRuns(v: Voice, notes: Phrasing) {
+// 在查找再起声前先消除和声之间的错误跳转，避免用和声交界截短主唱。
+export function resolveVoices(v: Voice, notes: Phrasing) {
   const out: Phrasing = []
-  for (const [i, note] of notes.entries()) {
-    const prev = out.at(-1),
-      next = notes[i + 1]
+  for (const note of notes) {
+    const prev = out.at(-1)
     if (prev && fadingTail(v, prev, note)) continue
     const simultaneous = prev && note[0] - prev[1] <= 12 ? overlap(v, prev, note) : undefined
     if (prev && simultaneous !== undefined) {
       if (simultaneous === note[2]) prev[3] = note[3]
       prev[2] = simultaneous
       prev[1] = note[1]
-    } else if (prev && (oneTone(v, prev, note) || (next && continues(v, prev, note, next))))
+    } else out.push(note)
+  }
+  return out
+}
+
+export function vocalRuns(v: Voice, notes: Phrasing) {
+  const out: Phrasing = []
+  for (const [i, note] of notes.entries()) {
+    const prev = out.at(-1),
+      next = notes[i + 1]
+    if (prev && (oneTone(v, prev, note) || (next && continues(v, prev, note, next))))
       prev[1] = note[1]
     else out.push(note)
   }

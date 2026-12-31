@@ -1,4 +1,5 @@
 import type { Phrasing } from '../../../../src/library/score/phrasing'
+import { renewed } from './rapid/continuity.ts'
 import { heldVowel } from './articulation.ts'
 import { verifiedKey } from './lead.ts'
 import { position } from '../analysis/focus.ts'
@@ -12,7 +13,7 @@ function sameVowel(v: Voice, prev: Phrasing[number], curr: Phrasing[number]) {
   if (
     v.articulation?.[i] !== heldVowel ||
     prev[2] !== key ||
-    v.struck(a, key, true) ||
+    renewed(v, a, key) ||
     a - prev[1] > 20 ||
     Math.min(prev[1] - prev[0], b - a) < 120
   )

@@ -2,15 +2,23 @@ import type { Phrasing } from '../../../../../src/library/score/phrasing'
 import { frame, pitchFrame, type Voice } from '../../analysis/frames.ts'
 import { position } from '../../analysis/focus.ts'
 import { inserted } from '../connections.ts'
-import { heldVowel } from '../articulation.ts'
+import { heldVowel, newSyllable } from '../articulation.ts'
 
 // 两侧先分别确认是同一个键。换键的滑音、尾声的混响或边缘
 // 声部突然变响时，不能把中间的一次低谷解释成同键连唱。
-function sung(v: Voice, a: number, b: number, key: number) {
+function sung(v: Voice, a: number, b: number, key: number, closed = false) {
   const note = v.center(a, b, key)
-  if (note.near < Math.max(50, (b - a) * 0.55) || Math.abs(note.median - key) > 0.53) return false
   const main = v.direct && position(v.direct, a, b, key, 0.5)
   if (main && (main.fit < Math.max(48, (b - a) * 0.48) || main.loss > 8)) return false
+  if (note.near < Math.max(50, (b - a) * 0.55) || Math.abs(note.median - key) > 0.53) {
+    // 混合人声跑到另一八度时，只给已确认的闭合和独立强击
+    // 使用中央人声、原声周期及 WORLD 共同支持的同键。
+    if (!closed || !main || main.fit < (b - a) * 0.65 || v.periodFit(a, b, key) < 0.7) return false
+    let confirmed = 0
+    for (let j = frame(a); j < frame(b); j++)
+      if (Math.abs(v.world[j]! / 100 - key) < 0.68) confirmed += 5
+    if (confirmed < Math.max(50, (b - a) * 0.65)) return false
+  }
   const first = pitchFrame(a),
     last = pitchFrame(b)
   let sound = 0
@@ -35,7 +43,7 @@ export function rapidRestarts(v: Voice, notes: Phrasing) {
   for (let i = 0; i < notes.length; i++) {
     const note = notes[i]!
     const [a, b, key] = note
-    for (let j = frame(a + 75); j <= frame(b - 80); ++j) {
+    for (let j = frame(a + 75); j <= frame(b - 75); ++j) {
       const t = j * 5,
         level = v.level[j]!
       if (level > v.level[j - 1]! || level >= v.level[j + 1]!) continue
@@ -44,11 +52,23 @@ export function rapidRestarts(v: Voice, notes: Phrasing) {
       const before = v.range(left, t - 20).high,
         after = v.range(t + 20, right).high
       const dip = Math.min(before, after) - level
-      if (dip < 5.5 || Math.min(before, after) < v.floor + 8 || after < before - 10) continue
+      if (Math.min(before, after) < v.floor + 8 || after < before - 10) continue
+      // 12 至 25 ms 的闭合可能没有明显的均方低谷，仍需在逐键
+      // 强击、收声和新字头同时出现时检查小窗。
+      const brief =
+        dip >= 1.5 && v.peak(t - 15, t + 45) >= 0.48 && v.peak(t - 50, t + 20, 1) >= 0.48
+      if (dip < 5.5 && !brief) continue
       let at = t
       while (at < t + 70 && v.level[frame(at)]! < after - 4) at += 5
-      if (at - t >= 70 || at - a < 95 || b - at < 75 || !v.struck(at, key)) continue
-      const closed = level < v.floor && dip > 20 && v.struck(at, key, true)
+      if (at - t >= 70 || !v.struck(at, key)) continue
+      const quiet = level < v.floor && dip > 20
+      let gap = quiet || brief ? v.closure(t, Math.min(before, after)) : undefined
+      // 小窗中心按整毫秒移动，两端合计允许 1 ms 量化误差。
+      if (gap && gap.resume - gap.end >= 11 && v.struck(gap.resume, key, true)) at = gap.resume
+      else gap = undefined
+      const closed = !!gap || (quiet && v.struck(at, key, true))
+      if (!closed && dip < 5.5) continue
+      if (at - a < 95 || b - at < 75) continue
       if (
         !closed &&
         (v.peak(at - 20, Math.min(b - 40, at + 65)) < 0.48 ||
@@ -86,15 +106,74 @@ export function rapidRestarts(v: Voice, notes: Phrasing) {
             continue
         }
       }
-      if (!sung(v, left, t - 10, key) || !sung(v, at, right, key)) continue
+      if (!sung(v, left, gap?.end ?? t - 10, key, closed) || !sung(v, at, right, key, closed))
+        continue
       let end = at
       if (closed) {
-        end = t
-        while (end > t - 75 && v.level[frame(end)]! < before - 5) end -= 5
+        if (gap && gap.resume === at) end = gap.end
+        else {
+          end = t
+          while (end > t - 75 && v.level[frame(end)]! < before - 5) end -= 5
+        }
         if (end - a < 80 || at - end > 65) continue
       }
       note[1] = end
       notes.splice(i + 1, 0, inserted(v, at, b, key))
+      break
+    }
+  }
+}
+
+// 连续唱同一音高时，音量低谷可能很浅。寻找一个独立、已回落的
+// 逐键峰，不能把一直存在的高激活或者下一键的攻击沿当成新字头。
+function separatePeak(map: Uint8Array, at: number, key: number) {
+  const start = pitchFrame(at - 15),
+    end = pitchFrame(at + 45)
+  const value = (j: number) => (map[map.length / 2 + j * 88 + key - 21] ?? 0) / 255
+  let peak = start
+  for (let i = start + 1; i <= end; i++) if (value(i) > value(peak)) peak = i
+  const high = value(peak)
+  if (high < 0.65 || high < value(peak - 1) || high < value(peak + 1)) return
+  for (const side of [-1, 1]) {
+    const low = Math.min(value(peak + 3 * side), value(peak + 4 * side), value(peak + 5 * side))
+    if (high - low < 0.4) return
+  }
+  return { high, ms: Math.round((peak * 256) / 22.05) }
+}
+
+// 音节和逐键检测的帧长不同。先在一个音节内配对，再回看两侧
+// 是否都唱稳在同一键上。另有换键、气口或声部冲突时保留原谱。
+export function softRestarts(v: Voice, notes: Phrasing) {
+  if (!v.polyphony) return
+  for (let i = 0; i < notes.length; i++) {
+    const note = notes[i]!
+    const [start, end, key] = note
+    const next = notes[i + 1]
+    for (let j = Math.ceil((start + 110) / 20); j * 20 <= end - 85; j++) {
+      const t = j * 20 - 10
+      const score = v.syllables[j * 3]!
+      if (score < 0.4 || score <= v.syllables[3 * j - 3]! || score < v.syllables[3 * j + 3]!)
+        continue
+      if (Math.min(t - start, end - t) > 260) continue
+      if (next && next[0] - t < 160 && next[2] !== key) continue
+      const off = v.peak(t - 100, t + 25, 1)
+      if (off < 0.32) continue
+      const strike = separatePeak(v.polyphony, t, key)
+      // 音节峰与逐键峰之间若有真实停唱，交给闭合检测确定边界。
+      if (!strike || v.interrupted(t - 25, Math.max(t + 10, strike.ms))) continue
+      const at = Math.round((t + 10 + strike.ms) / 2)
+      if (end - at < 75 || (v.struck(start, key, true) && at - start < 105)) continue
+      const change = v.articulation?.[j] === newSyllable || v.changes?.[j]
+      if (!change || (v.continuousTone(at, key) && (strike.high < 0.8 || off < 0.5))) continue
+      // 跳过前字收尾时的短促滑落和后一字字头。截短右窗，
+      // 不把字末的气声当成新字缺少稳定音高。
+      const left = Math.max(start, t - 130),
+        right = Math.min(end, t + 95)
+      if (!sung(v, left, t - 30, key) || !sung(v, t + 10, right, key)) continue
+      if (!v.direct && (!v.agrees(left, t - 30, key, 40) || !v.agrees(t + 10, right, key, 40)))
+        continue
+      note[1] = at
+      notes.splice(i + 1, 0, inserted(v, at, end, key))
       break
     }
   }

@@ -1,4 +1,4 @@
-import { continuousTone } from './periodicity.ts'
+import { continuousTone, periodicity } from './periodicity.ts'
 import type { Direct } from './focus.ts'
 export type Measurements = {
   direct?: Direct
@@ -146,19 +146,36 @@ export function measure({
     }
     return { high, low }
   }
+  function quietWindow(time: number, threshold: number) {
+    const a = edge(time - 4)
+    const b = edge(time + 4)
+    let power = 0
+    for (let i = a; i < b; i++) power += pcm[i]! ** 2
+    return power < threshold * (b - a)
+  }
   // 基频帧和 25 ms 音量窗可能跨过一次很短的声门闭合。
   // 只在准备合音或填缝时回看原声，8 ms 内能量确实消失就保留间隔。
   function interrupted(start: number, end: number) {
     const threshold =
       (32768 * 10 ** (Math.max(floor, range(start - 25, end + 25).high - 17) / 20)) ** 2
-    for (let t = start - 4; t <= end + 4; t += 2) {
-      const a = edge(t - 4),
-        b = edge(t + 4)
-      let power = 0
-      for (let i = a; i < b; i++) power += pcm[i]! ** 2
-      if (power < threshold * (b - a)) return true
-    }
+    for (let t = start - 4; t <= end + 4; t += 2) if (quietWindow(t, threshold)) return true
     return false
+  }
+  // 对已经确认有起声的短闭合，在原声上用 8 ms 小窗找两侧的静音边缘。
+  // 25 ms 窗的音量恢复到元音强度时，新音可能已经过去了一小段。
+  function closure(time: number, reference: number) {
+    const threshold = (32768 * 10 ** (Math.min(floor, reference - 20) / 20)) ** 2
+    // 25 ms 最低点可能落在闭合边上，向两侧各检查一个小窗。
+    let middle = time
+    for (let d = 1; d <= 8 && !quietWindow(middle, threshold); d++) {
+      middle = quietWindow(time - d, threshold) ? time - d : time + d
+    }
+    if (!quietWindow(middle, threshold)) return
+    let first = middle,
+      last = middle
+    while (first > time - 65 && quietWindow(first - 1, threshold)) --first
+    while (last < time + 65 && quietWindow(last + 1, threshold)) ++last
+    return { end: first - 4, resume: last + 4 }
   }
   // 在再起声之前找静音。两种基频都消失才认作停唱，原声本身
   // 已接近数字静音时允许检测窗里还带有相邻元音。
@@ -270,13 +287,19 @@ export function measure({
   return {
     level,
     polyphony,
+    world,
     pitch,
     confidence,
     duration,
     floor,
     range,
     interrupted,
+    closure,
     continuousTone: (time: number, key: number) => continuousTone(pcm, time, key),
+    periodFit: (from: number, to: number, key: number) => {
+      const lag = Math.round(22050 / (440 * 2 ** ((key - 69) / 12)))
+      return periodicity(pcm, edge(from), edge(to) - edge(from) - lag, lag)
+    },
     restBefore,
     pause,
     peak,

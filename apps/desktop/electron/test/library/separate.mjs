@@ -160,7 +160,7 @@ export async function separate(page, app, args) {
       }),
   )
   assert.ok(native === 1 && performanceVersion === 6 && notes?.length, '未保存完整复核结果')
-  assert.ok(melody === 2 && curves === notes.length, '人声谱与表情没有一起复核')
+  assert.ok(melody === 3 && curves === notes.length, '人声谱与表情没有一起复核')
   const before = await stats()
   const demo = await playDemo(app, button, seconds)
   const after = await stats()

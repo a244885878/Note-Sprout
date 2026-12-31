@@ -5,6 +5,25 @@ import { position } from '../../analysis/focus.ts'
 
 type Note = Phrasing[number]
 
+// 单独的逐键弱峰可能只是持续元音的泛音。若字头、音素或同键的
+// 持续强度也重新起过，就和强峰一样保护。前后两轮合音共用这一判断。
+export function renewed(v: Voice, at: number, key: number) {
+  if (v.struck(at, key, true)) return true
+  if (!v.polyphony || !v.struck(at, key)) return false
+  const i = Math.round(at / 20)
+  if (v.changes?.[i] || v.articulation?.[i] === newSyllable) return true
+  const index = tick(at)
+  // 两种微弱峰必须彼此靠近，不能用两个相邻字的证据拼一次起音。
+  for (let j = index - 3; j <= index + 4; j++) {
+    if ((v.polyphony[v.polyphony.length / 2 + j * 88 + key - 21] ?? 0) < 0.46 * 255) continue
+    const time = (j * 256) / 22.05
+    if (v.peak(Math.max(at - 30, time - 30), Math.min(at + 35, time + 30)) >= 0.16) return true
+  }
+  const strength = (j: number) => (v.polyphony![(index + j) * 88 + key - 21] ?? 0) / 255
+  const weaker = Math.min(strength(-4), strength(2))
+  return weaker >= 0.45 && Math.min(strength(-2), strength(-1)) < weaker - 0.24
+}
+
 // 元音末端滑过另一个音高，后面只剩无声辅音。只在前一字
 // 已唱稳、此处没有新起声且各路都没有稳定目标时，撤销多余落键。
 // 保留原来的收尾，不能让前一键一直响到下一字。
@@ -110,7 +129,7 @@ export function oneTone(v: Voice, left: Note, right: Note) {
     v.attack(left[0]).on < 0.4 ||
     v.articulation?.[i] === newSyllable ||
     v.changes?.[i] ||
-    v.struck(a, key)
+    renewed(v, a, key)
   )
     return false
   if (v.interrupted(left[1] - 8, a + 8) || v.peak(a - 65, a - 20, 2) < 0.78) return false
@@ -125,7 +144,7 @@ export function oneTone(v: Voice, left: Note, right: Note) {
   }
   if (on < 0.05 && off < 0.08 && dip < 1.5 && steadyVowel(v, left, right))
     return v.continuousTone(a, key)
-  if (hint !== key) return false
+  if (hint !== key || v.struck(a, key)) return false
   // 平稳发声也可能在同一个音高上换字。没有元音延续标记时，
   // 还要能把初稿的第二击解释为一次收声。
   if (v.articulation?.[i] !== heldVowel && v.peak(a - 40, a + 45, 1) < 0.22) return false

@@ -197,19 +197,54 @@ export function alignTransitions(v: Voice, notes: Phrasing, turns: Turn[]) {
   return out
 }
 
+// 两个滑入段挤在一起时，快音唱稳的部分可能只剩四五十毫秒。
+// 用 WORLD 的原始轨迹找越过音程中线的时刻。中断、倒退和多次穿越
+// 都不插值。逐键起声和中央声部须各自支持这个短音。
+function quickCrossing(v: Voice, left: Hold, right: Hold, start: number, end: number) {
+  const from = Math.max(left.start, start)
+  const to = Math.min(right.end, end)
+  if (!v.direct || right.start - left.end > 30 || Math.min(left.voiced, right.voiced) < 45) return
+  const span = (right.key - left.key) * 100
+  const at = (i: number) => (v.world[i]! - left.key * 100) / span
+  let center: number | undefined
+  for (let i = frame(left.end); i <= frame(right.start); i++) {
+    if (!v.world[i - 1] || !v.world[i]) return
+    const x = at(i - 1),
+      y = at(i)
+    if (x < -0.2 || y > 1.2 || y < x - 0.04) return
+    if (x < 0.5 && y >= 0.5) {
+      if (center !== undefined || y - x < 0.08) return
+      center = Math.round(5 * (i - 1 + (0.5 - x) / (y - x)))
+    }
+  }
+  if (
+    center === undefined ||
+    Math.min(center - start, end - center) > 105 ||
+    !v.struck(center, right.key)
+  )
+    return
+  if (left.end - from < (center - start) * 0.5 || to - right.start < (end - center) * 0.5) return
+  if (!v.agrees(from, left.end, left.key, 40) || !v.agrees(right.start, to, right.key, 40)) return
+  return center
+}
+
 // 只有转折两侧分别唱稳且逐键证据也交接时才在一颗音内部补键。
 export function recoverTransitions(v: Voice, notes: Phrasing, turns: Turn[]) {
   let j = 0
-  for (const { left, right, at, alignOnly } of turns) {
+  for (const { left, right, at: middle, alignOnly } of turns) {
     if (alignOnly) continue
-    while (j < notes.length && notes[j]![0] <= at - 75) j++
+    while (j < notes.length && notes[j]![0] < middle) j++
     const prev = notes[j - 1],
       next = notes[j]
-    if (!prev || (next && next[0] - at < 75)) continue
+    if (!prev) continue
     const [start, end, key] = prev
-    if (at - start < 75 || end - at < 75 || end - start > 480) continue
+    if (end - start > 480 || right.start - left.end > 35) continue
     if (left.key !== key && right.key !== key) continue
-    if (left.voiced < 60 || right.voiced < 60 || right.start - left.end > 35) continue
+    const narrow =
+      Math.min(left.voiced, right.voiced) < 60 || Math.min(middle - start, end - middle) < 75
+    const at = narrow ? quickCrossing(v, left, right, start, end) : middle
+    if (at === undefined || at - start < 75 || end - at < 75 || (next && next[0] - at < 75))
+      continue
     if (left.start - start > 50 || end - right.end > 50) continue
     const prior = notes[j - 2]
     if (prior && prior[2] === left.key && start - prior[1] < 40) continue

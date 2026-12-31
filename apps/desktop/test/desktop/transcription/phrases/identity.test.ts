@@ -59,7 +59,7 @@ it('原音判重照常执行，主动另存时区分仅增加短音衔接的复�
     data: (await enhanceHere(d, new Blob(), new Blob(), abort)).data,
   })
   const updated = await review()
-  expect(updated.data.sheet).toMatchObject({ melodyVersion: 2 })
+  expect(updated.data.sheet).toMatchObject({ melodyVersion: 3 })
   expect(updated.data.sheet.phrasing).toEqual(notes)
   expect(updated.data.sheet.expression).not.toEqual(expression)
   expect(duplicateOf([old], updated)).toBe(old)

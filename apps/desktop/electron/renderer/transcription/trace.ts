@@ -1,6 +1,8 @@
-import { rapidRestarts } from './phrase/rapid/reattacks.ts'
+import { repairOctaves } from './phrase/rapid/register.ts'
+import { renewed } from './phrase/rapid/continuity.ts'
+import { rapidRestarts, softRestarts } from './phrase/rapid/reattacks.ts'
 import { alignTransitions, recoverTransitions, transitions } from './phrase/rapid/transitions.ts'
-import { vocalRuns } from './phrase/runs.ts'
+import { resolveVoices, vocalRuns } from './phrase/runs.ts'
 import { newSyllable } from './phrase/articulation.ts'
 import { inserted, joinVowels, restarts, steps, sustain } from './phrase/connections.ts'
 import type { Phrasing } from '../../../src/library/score/phrasing'
@@ -143,7 +145,7 @@ function clean(v: Voice, input: Phrasing) {
         dip < 0.45
       const repeated =
         same &&
-        !v.struck(a, key, true) &&
+        !renewed(v, a, key) &&
         continuous &&
         off < 0.44 &&
         on < 0.08 &&
@@ -401,9 +403,13 @@ export function traceVoice(data: Measurements, source: Phrasing) {
   const separated = clean(voice, candidates)
   steps(voice, separated)
   recoverTransitions(voice, separated, turns)
-  restarts(voice, separated)
-  rapidRestarts(voice, separated)
-  const notes = vocalRuns(voice, separated)
+  // 先恢复八度，再对完整元音查找重复起声。原谱的错键边界
+  // 有时在真正换字之前，若最后才合并就会丢失后面的再起。
+  const pitched = resolveVoices(voice, repairOctaves(voice, data, separated))
+  restarts(voice, pitched)
+  rapidRestarts(voice, pitched)
+  softRestarts(voice, pitched)
+  const notes = vocalRuns(voice, pitched)
   for (const [i, note] of notes.entries()) shortLanding(voice, note, notes[i + 1])
   sustain(voice, notes)
   if (!notes.length || notes.length > 8000) throw new Error('可用人声音符数量异常')

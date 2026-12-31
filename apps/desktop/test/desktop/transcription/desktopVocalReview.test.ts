@@ -34,6 +34,7 @@ it('只让有原录音的自动谱走新复核，保护配对、已编辑、器�
     { nativeKey: 'fake' },
     { melodyVersion: 1 },
     { melodyVersion: 2 },
+    { melodyVersion: 3 },
     { performanceVersion: 8 },
     { vocalAnalysis: 'invalid' },
     { expression: [] },
