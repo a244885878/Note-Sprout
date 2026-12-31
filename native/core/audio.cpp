@@ -116,6 +116,7 @@ struct Message {
     lead::Motion motion{};
     lead::Breath breath{};
     float warmth = 0;
+    pluck::History guitar{};
 };
 struct KeyUp {
     const Zone *sample = nullptr;
@@ -154,6 +155,31 @@ float strike(const Zone &z, const int16_t *p, int ch, int k, int next, double fr
         return dry;
     const auto *soft = z.touch.soft.data() + ch * lead::Attack::length;
     return dry + warmth * (interpolate(soft[k], soft[k + 1], fraction) - dry);
+}
+float monoStrike(const Zone &z, const std::vector<int16_t> &data, double phase, float warmth) {
+    const auto k = static_cast<int>(phase);
+    const auto next = k + 1 < static_cast<int>(data.size()) ? k + 1 : (z.loop ? z.loop : k);
+    return strike(z, data.data(), 0, k, next, phase - k, warmth);
+}
+// 在发送指令的控制线程上恢复琴箱，不在音频回调里回放整段历史。
+// 最慢模态的时间常数为 41 ms，半秒前的振动已衰减到约百万分之五。
+pluck::History guitarHistory(const Zone &z, unsigned rate, const ns_command &c, float warmth) {
+    const double pitch = 440 * std::exp2((c.midi - 69) / 12.);
+    const double step = 24000. / rate * pitch / z.hz;
+    const double end = c.offset * 24000 * pitch / z.hz;
+    if (!z.loop && end >= z.frames)
+        return {};
+    const auto count = std::min<uint64_t>(std::llround(c.offset * rate), rate / 2);
+    auto phase = std::max(0., end - count * step);
+    pluck::Voice body;
+    body.tuneBody(rate, c.velocity / 127.);
+    for (uint64_t i = 0; i < count; ++i) {
+        if (phase >= z.frames)
+            phase = z.loop + std::fmod(phase - z.loop, z.frames - z.loop);
+        body.sound(monoStrike(z, z.samples, phase, warmth));
+        phase += step;
+    }
+    return body.history;
 }
 void mix(const Zone &z, double phase, float gain, float *out, float *stem = nullptr, bool lead = false,
          float warmth = 0, const int16_t *line = nullptr) {
@@ -392,6 +418,8 @@ struct ns_engine {
             if (z.pluck) {
                 v->pluck.begin(z.pluck, rate, pitch, c.velocity, c.offset, z.strength, v->level,
                                v->sustain.fade, v->envelope.source ? v->envelope.support : -1.);
+                if (z.pluck == NS_GUITAR && c.offset > 0 && v->envelope.source)
+                    v->pluck.history = message.guitar;
                 // 乐队示范已经按谱面和制音包络收声，不能再被手弹的自由衰减时限截断。
                 if (!v->envelope.source) {
                     const bool box = z.pluck == NS_MUSIC_BOX;
@@ -663,6 +691,8 @@ static int sendNote(ns_engine *e, ns_command c, float tailDepth, bool band = fal
     message.line = line;
     message.shape = shape;
     message.warmth = warmth;
+    if (shape.after && c.offset > 0 && e->zones[c.zone].pluck == NS_GUITAR)
+        message.guitar = guitarHistory(e->zones[c.zone], e->rate, c, message.warmth);
     return e->push(message);
 }
 int ns_send(ns_engine *e, ns_command c) {
@@ -892,10 +922,8 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                     amplitude *= std::clamp(budget / std::max(1e-7f, peak), 1.f, v.recovery);
                 }
                 if (v.pluck.kind || ring) {
-                    const auto k = static_cast<int>(v.phase);
-                    const auto next = k + 1 < size ? k + 1 : (z.loop ? z.loop : k);
                     const auto &data = ring ? z.ring : z.samples;
-                    const auto sample = strike(z, data.data(), 0, k, next, v.phase - k, v.warmth);
+                    const auto sample = monoStrike(z, data, v.phase, v.warmth);
                     const auto value = (ring ? sample : v.pluck.sound(sample)) * amplitude;
                     out[2 * i] += value;
                     out[2 * i + 1] += value;

@@ -532,6 +532,42 @@ static void phrasing() {
     std::puts("PASS: bounded phrase shaping, dynamics, 8000 events");
 }
 
+// 从拨弦前段、跨循环和长尾中间恢复，同一琴箱在不同音频块大小下也要连续。
+static void guitarResume() {
+    constexpr int size = 9600;
+    std::vector<int16_t> wave(size);
+    for (int i = 0; i < size; ++i) {
+        const auto angle = 6.283185307179586 * 100 * i / 24000;
+        wave[i] = static_cast<int16_t>(12000 * std::sin(angle) + 5700 * std::cos(8 * angle));
+    }
+    for (int rate : {8000, 44100, 48000, 96000, 192000}) {
+        const auto play = [&](int offset, int block) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, wave.data(), size, 1, 4800, 100) == 0);
+            CHECK(ns_pluck(e, 0, NS_GUITAR));
+            const double cut = double(offset) / rate;
+            const ns_command c{NS_NOTE, 1, 0, 44, 0, 0, 1.4 - cut, cut, 84};
+            CHECK(ns_send_touch(e, c, .14, {.64, .02, .08, 5}, .75));
+            const int frames = rate * 3 / 2 - offset;
+            std::vector<float> out(2 * frames);
+            for (int i = 0; i < frames; i += block)
+                ns_render(e, out.data() + 2 * i, std::min(block, frames - i));
+            CHECK(ns_read(e).started == 1 && !ns_read(e).voices && !ns_read(e).dropped);
+            ns_destroy(e);
+            return out;
+        };
+        const auto full = play(0, 1031);
+        for (const int cut : {rate / 25, rate / 3, rate * 13 / 10}) {
+            const auto resumed = play(cut, 79);
+            double error = 0;
+            for (int i = rate / 250; i < static_cast<int>(resumed.size()); ++i)
+                error = std::max(error, std::abs(double(resumed[i]) - full[2 * cut + i]));
+            CHECK(error < .000025);
+        }
+    }
+    std::puts("PASS: guitar body on seek, warm attack, loop, long tail and five sample rates");
+}
+
 static void plucked() {
     constexpr int testRate = 24000;
     std::vector<int16_t> wave(testRate / 5);
@@ -746,6 +782,7 @@ static void oneShot() {
 int main() {
     captureTest();
     plucked();
+    guitarResume();
     phrasing();
     articulationCheck();
     pianoHead();

@@ -580,6 +580,25 @@ export function verifyDecay(openAudio) {
       }
       assert.equal(power(shaped, 781, 1000), 0)
       assert.deepEqual(shaped, render({ contour }, 157))
+      if (tone === 'acoustic') {
+        const release = {
+          ...contour,
+          warmth: 0.8,
+          breath: { seconds: 0.12, dropDb: 5 },
+        }
+        for (const midi of [43, 55, 62, 74]) {
+          const whole = render({ midi, contour: release })
+          for (const ms of [35, 157, 660]) {
+            const offset = ms / 1000
+            const resume = render({ midi, contour: release, offset, duration: 0.74 - offset }, 431)
+            let error = 0
+            // 略过防爆音的淡入，核对柔触、琴箱余响和句尾换气。
+            for (let i = 2 * 160; i < whole.length - ms * 96; i++)
+              error = Math.max(error, Math.abs(resume[i] - whole[ms * 96 + i]))
+            assert.ok(error < 0.000025, `木吉他 ${midi} 续播 ${ms} ms 后共鸣偏差 ${error}`)
+          }
+        }
+      }
       if (tone === 'box') {
         assert.ok(power(plain, 805, 885) > 0, '普通八音盒保留自然余响')
         const at = engine.poll().seconds
