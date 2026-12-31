@@ -109,6 +109,45 @@ void Attack::prepare(const int16_t *data, int frames, int channels, int loop, do
         select((width + longer) / 2);
 }
 
+void PeakMap::include(const std::vector<int16_t> &pcm, int channels, int loop, bool interleaved) {
+    if (pcm.empty())
+        return;
+    const int frames = static_cast<int>(pcm.size()) / channels;
+    const int blocks = (frames + hop - 1) / hop;
+    const int stride = interleaved ? channels : 1;
+    peaks.resize(std::max(peaks.size(), static_cast<std::size_t>(blocks + 1)));
+    for (int i = 0; i < blocks; ++i) {
+        // 左右节点都包含整窗和下一采样，线性插值也不会低估窗口里的峰值。
+        int high = 0;
+        const auto end = std::min(frames, (i + 1) * hop + 1);
+        for (int ch = 0; ch < channels; ++ch) {
+            const auto *data = pcm.data() + (interleaved ? ch : ch * frames);
+            for (int k = i * hop; k < end; ++k)
+                high = std::max(high, std::abs(int(data[k * stride])));
+        }
+        const auto peak = high / 32768.f;
+        peaks[i] = std::max(peaks[i], peak);
+        peaks[i + 1] = std::max(peaks[i + 1], peak);
+    }
+    // 每窗最多改变约 1.2 dB。跨循环也提前收拢，避免遇到瞬态时突然缩小音量。
+    const int count = static_cast<int>(peaks.size()) - 1;
+    auto connect = [&] {
+        if (!loop)
+            return;
+        const auto k = loop / hop;
+        const auto high = std::max({peaks[k], peaks[k + 1], peaks[count - 1], peaks[count]});
+        peaks[k] = peaks[k + 1] = peaks[count - 1] = peaks[count] = high;
+    };
+    connect();
+    for (int pass = 0; pass < (loop ? 2 : 1); ++pass) {
+        for (int i = 1; i <= count; ++i)
+            peaks[i] = std::max(peaks[i], peaks[i - 1] * .87f);
+        for (int i = count; i > 0; --i)
+            peaks[i - 1] = std::max(peaks[i - 1], peaks[i] * .87f);
+        connect();
+    }
+}
+
 void Response::measure(const int16_t *samples, int frames, int channels, int loop) {
     level.fill(1);
     masked.fill(1);

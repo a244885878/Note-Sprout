@@ -7,6 +7,65 @@ function power(out, start, end) {
   return energy / ((end - start) * 96)
 }
 
+// 固定采样、速度和奏法，只改变乐句给出的强弱。区分尖峰一闪与整个字头的音量。
+function checkDynamicRange(openAudio, tones, sustained) {
+  const engine = openAudio('offline', undefined, new Set(tones))
+  let id = 0
+  try {
+    for (const name of tones) {
+      const tone = name === 'piano' ? 'normal' : name
+      for (let midi = 38; midi <= 86; midi++) {
+        for (const joined of [false, true]) {
+          const shape = sustained
+            ? {
+                line: {
+                  entry: joined ? 0.105 : 0,
+                  attack: joined ? 0.025 : 0.005,
+                  before: 0.008,
+                  after: 0.05,
+                  endDb: 0,
+                },
+              }
+            : {
+                contour: {
+                  warmth: joined ? 0.55 : 0.06,
+                  softness: joined ? 0.76 : 0.08,
+                  before: 0.018,
+                  after: 0.04,
+                  support: 3,
+                },
+              }
+          const play = (leadRms) => {
+            const note = {
+              id: ++id,
+              at: engine.poll().seconds,
+              tone,
+              midi,
+              manual: false,
+              velocity: 72,
+              duration: 0.31,
+              offset: 0,
+              leadRms,
+              ...shape,
+            }
+            assert.ok(engine.command({ type: 'strike', note }))
+            const out = engine.render(19200)
+            assert.equal(engine.poll().voices, 0)
+            return power(out, 10, 140)
+          }
+          const ratio = play(0.18) / play(0.055)
+          const error = 10 * Math.log10(ratio) - 20 * Math.log10(0.18 / 0.055)
+          assert.ok(Math.abs(error) < 2, `${tone} ${midi} 连奏=${joined} 强弱偏差 ${error} dB`)
+        }
+      }
+    }
+    assert.equal(engine.poll().dropped, 0)
+    assert.ok(engine.poll().peak < 0.93)
+  } finally {
+    engine.close()
+  }
+}
+
 // 归一化一阶差分功率，单纯减小音量不能通过。
 function tilt(out) {
   let slope = 0
@@ -16,6 +75,7 @@ function tilt(out) {
 
 // 检查实际打包的琴键。两条指令只改变演奏包络，不修改音高、落键位置或采样力度。
 export function verifyContour(openAudio) {
+  checkDynamicRange(openAudio, ['piano'], false)
   const engine = openAudio('offline')
   const contour = { softness: 0.95, before: 0.02, after: 0.032, support: 5 }
   const event = {
@@ -197,6 +257,7 @@ export function verifyHandover(openAudio) {
     'trombone',
     'organ',
   ]
+  checkDynamicRange(openAudio, tones, true)
   const engine = openAudio('offline', undefined, new Set(tones))
   let id = 0
   const line = { entry: 0.12, attack: 0.032, before: 0, after: 0.032, endDb: -2.5 }
@@ -450,6 +511,7 @@ export function verifyDecay(openAudio) {
     'vibraphone',
     'epiano',
   ]
+  checkDynamicRange(openAudio, tones, false)
   const engine = openAudio('offline', undefined, new Set(tones))
   const contour = { softness: 0.36, before: 0.02, after: 0.04, support: 4 }
   let id = 0

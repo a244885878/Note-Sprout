@@ -41,6 +41,20 @@ struct Attack {
     void prepare(const int16_t *data, int frames, int channels, int loop, double hz);
 };
 
+// 24 kHz 采样每 5 ms 一个点。立体声两边共用余量，控制线程合并同一音的不同音头。
+struct PeakMap {
+    static constexpr int hop = 120;
+    std::vector<float> peaks;
+    void include(const std::vector<int16_t> &pcm, int channels, int loop = 0, bool interleaved = false);
+    float at(double phase) const {
+        const auto position = phase / hop;
+        const auto i = static_cast<std::size_t>(position);
+        if (i + 1 >= peaks.size())
+            return 0;
+        return peaks[i] + static_cast<float>(position - i) * (peaks[i + 1] - peaks[i]);
+    }
+};
+
 // 每 100 ms 一个点，时间由录音本身决定。超过 1.6 秒不再增加补偿。
 struct Response {
     static constexpr int last = 16;
@@ -124,6 +138,7 @@ struct Envelope {
     uint64_t age = 0, attack = 0;
     float endChange = 0, opening = 0, relax = 0;
     double progress = 0, increment = 0, ratio = 1;
+    float unshaped = 1;
     Motion motion;
     Breath breath;
     void connect(const Response &response, ns_line line, unsigned rate, double phase, double advance,
@@ -164,6 +179,8 @@ struct Envelope {
             const auto body = source->body.empty() ? gain : source->bodyGain(phase);
             gain = gain * (1 + opening) * head + body * (1 - head);
         }
+        // 恢复动态时不能把弱起、句内渐弱和换气抵消掉。
+        unshaped = gain;
         if (motion.active()) {
             gain *= static_cast<float>(Motion::at(motion.gain, progress));
             // 以采样区间中点积分。变速只改变时间推进速度，不重置相位。

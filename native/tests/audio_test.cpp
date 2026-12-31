@@ -64,6 +64,56 @@ static void pianoHead() {
     std::puts("PASS: piano lead head, overtone guard, profiles, seek and 4 rates");
 }
 
+// 一个声道开头有短促尖峰，后续的稳定段仍应能演奏强弱。两声道必须用同一增益。
+static void dynamicRange() {
+    constexpr int size = 9600;
+    std::vector<int16_t> pcm(size * 2);
+    for (int i = 0; i < size; ++i) {
+        pcm[i] = i >= 119 && i <= 123 ? -16000 : int(2750 * std::sin(i * 6.283185307179586 / 100));
+        pcm[i + size] = -2 * pcm[i];
+    }
+    for (const int rate : {32000, 44100, 48000, 96000}) {
+        const auto render = [&](double target, double offset, int block) {
+            auto *e = ns_create(NS_AUDIO_ABI, rate);
+            CHECK(ns_zone(e, pcm.data(), size, 2, 0, 220) == 0);
+            const ns_command key{NS_NOTE, 1, 0, 57, 0, 0, .3 - offset, offset, 65};
+            CHECK(ns_send_lead(e, key, target, {0, 0, .045, 0}));
+            std::vector<float> out(rate);
+            for (int i = 0; i < rate / 2; i += block)
+                ns_render(e, out.data() + 2 * i, std::min(block, rate / 2 - i));
+            CHECK(ns_read(e).peak <= .46 && !ns_read(e).voices);
+            ns_destroy(e);
+            return out;
+        };
+        const auto soft = render(.055, 0, rate / 2);
+        const auto loud = render(.18, 0, rate / 2);
+        const auto resumed = render(.18, .1, 193);
+        CHECK(render(.18, 0, 251) == loud);
+        double a = 0, b = 0;
+        for (int i = rate * 12 / 100; i < rate / 4; ++i) {
+            CHECK(loud[2 * i + 1] == -2 * loud[2 * i]);
+            CHECK(std::abs(loud[2 * i] - resumed[2 * (i - rate / 10)]) < 1e-5);
+            a += soft[2 * i] * soft[2 * i];
+            b += loud[2 * i] * loud[2 * i];
+        }
+        CHECK(a > 0 && b > 8 * a && b < 12 * a);
+    }
+    // 伴奏仅在交错右声道撞上第二个重音。只收窄此处额外恢复的余量。
+    auto *e = ns_create(NS_AUDIO_ABI, 48000);
+    pcm[4800 + size] = 19000;
+    std::vector<int16_t> bed(22050);
+    bed[2 * 4410 + 1] = 31000;
+    CHECK(ns_zone(e, pcm.data(), size, 2, 0, 220) == 0);
+    CHECK(ns_pcm(e, bed.data(), bed.size() / 2));
+    CHECK(ns_send(e, {NS_BACKING, 0, 0, 0, 0, 0, .5}));
+    CHECK(ns_send_lead(e, {NS_NOTE, 1, 0, 57, 0, 0, .3, 0, 65}, .18, {0, 0, .045, 0}));
+    std::vector<float> mix(48000);
+    ns_render(e, mix.data(), 24000);
+    CHECK(mix[2 * 9600 + 1] > .88f && ns_read(e).peak < .92f);
+    ns_destroy(e);
+    std::puts("PASS: transient headroom, stereo, dynamics, seek and blocks at four rates");
+}
+
 static void demoBalance() {
     std::vector<float> block(4800 * 2);
     for (int amp : {2048, 8192}) {
@@ -707,6 +757,7 @@ int main() {
     splitPartialTest();
     dampingTest();
     breathTest();
+    dynamicRange();
     demoBalance();
     boundaries();
     pitch_review();

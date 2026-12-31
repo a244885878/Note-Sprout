@@ -23,6 +23,7 @@ struct Zone {
     std::vector<int16_t> aligned{};
     lead::LoopTuning tuning{};
     lead::Response response{};
+    lead::PeakMap peaks{};
     lead::Attack touch{};
     std::vector<int16_t> ring{};
     bool isPiano = false;
@@ -72,6 +73,7 @@ struct Zone {
 struct Track {
     std::vector<int16_t> data;
     uint64_t revision;
+    lead::PeakMap peaks{};
 };
 constexpr int local = 65536;
 constexpr uint64_t maxBytes = 128ull * 1024 * 1024;
@@ -137,6 +139,7 @@ struct Voice {
     lead::Envelope envelope{};
     bool band = false;
     float warmth = 0;
+    float recovery = 1, ceiling = 0;
 };
 float limit(float value) {
     const float x = std::abs(value);
@@ -328,6 +331,7 @@ struct ns_engine {
                   z.isPiano && bool(profile & NS_STRINGS)};
             v->band = message.band;
             // 分区和力度已确定。只调整示范本音的增益，恢复播放时按原音长度计算。
+            const auto base = v->level;
             if (message.leadRms > 0)
                 v->level = z.demoLevel(v->level, message.leadRms, (c.offset + c.length) * pitch / z.hz,
                                        message.line.attack > 0, message.shape.after > 0);
@@ -368,8 +372,17 @@ struct ns_engine {
                 }
                 v->end += v->envelope.tail;
             }
-            if (v->envelope.source)
+            if (v->envelope.source) {
                 v->envelope.breath = message.breath;
+                // 极短的瞬态不应把同一音后面的强弱都压平。仅补回因峰值放弃的
+                // 增益，上限约 9.5 dB，仍受触键力度、目标电平和实时余量限制。
+                if (z.rms > 1e-6 && v->level > 0) {
+                    const auto desired = std::min(base * 12., message.leadRms / z.rms);
+                    v->recovery = static_cast<float>(std::clamp(desired / v->level, 1., 3.));
+                    // 拨弦的琴箱共鸣不在干声里，额外留出空间。
+                    v->ceiling = message.line.attack ? .8f : z.isPiano ? .58f : z.pluck ? .64f : .7f;
+                }
+            }
             if (z.isPiano && bank && bank->keyUp && bank->releaseIndex[c.midi] >= 0) {
                 const auto &up = bank->entries[bank->releaseIndex[c.midi]];
                 v->bank = bank;
@@ -480,6 +493,8 @@ int ns_zone(ns_engine *e, const int16_t *data, int frames, int channels, int loo
     z.measure();
     z.response.measure(z.samples.data(), z.frames, z.channels, z.loop);
     z.touch.prepare(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
+    z.peaks.include(z.samples, z.channels, z.loop);
+    z.peaks.include(z.touch.soft, z.channels, z.loop);
     return static_cast<int>(e->zones.size() - 1);
 }
 int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
@@ -491,8 +506,11 @@ int ns_piano(ns_engine *e, int zone, const double *pairs, int count) {
         return 0;
     z.isPiano = true;
     z.sample.prepareHead(z.samples.data(), z.frames, z.channels, z.loop, z.hz);
-    if (!z.sample.head.empty())
+    if (!z.sample.head.empty()) {
         z.touch.prepare(z.sample.head.data(), piano::Sample::headFrames, z.channels, 0, z.hz);
+        z.peaks.include(z.sample.head, z.channels, z.loop);
+        z.peaks.include(z.touch.soft, z.channels, z.loop);
+    }
     return 1;
 }
 int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
@@ -514,6 +532,7 @@ int ns_tuning(ns_engine *e, int zone, const double *pairs, int count) {
     if (!z.loop && z.channels == 1 && !z.sample.curve.empty())
         z.ring = lead::resonance(z.samples.data(), z.frames, z.hz / z.sample.curve.back().ratio,
                                  z.rms, z.response);
+    z.peaks.include(z.ring, z.channels);
     return 1;
 }
 int ns_line_tuning(ns_engine *e, int zone, const double *pairs, int count) {
@@ -522,6 +541,7 @@ int ns_line_tuning(ns_engine *e, int zone, const double *pairs, int count) {
     auto &z = e->zones[zone];
     if (z.channels == 1) {
         lead::stabilize(z.voiced, z.aligned, z.samples.data(), z.frames, z.loop, z.hz, pairs, count);
+        z.peaks.include(z.aligned, z.channels, z.loop);
         if (!z.aligned.empty())
             z.tuning.prepare(z.aligned.data() + z.loop, z.frames - z.loop,
                              z.hz / z.voiced.curve.back().ratio);
@@ -762,6 +782,7 @@ int ns_pcm(ns_engine *e, const int16_t *p, int frames) {
     auto &t = e->tracks.back();
     if (frames)
         t.data.assign(p, p + frames * 2);
+    t.peaks.include(t.data, 2, 0, true);
     if (e->push({{}, &t}))
         return 1;
     e->tracks.pop_back();
@@ -856,6 +877,20 @@ void ns_render(ns_engine *e, float *out, unsigned frames) {
                 auto amplitude = static_cast<float>(v.gain * v.level);
                 if (v.envelope.source)
                     amplitude *= v.envelope.next(e->cursor + i, v.end, phase);
+                if (v.recovery > 1.001f) {
+                    auto budget = v.ceiling;
+                    const auto now = e->cursor + i;
+                    if (e->track && now >= e->from && now < e->until) {
+                        const auto sample = e->offset + (now - e->from) * 22050. / e->rate;
+                        // 默认主音量 .65 下给合奏留到 .91，低于软限幅起点 .93。
+                        const auto bed = e->backingGain * e->track->peaks.at(sample);
+                        budget = std::min(budget, 1.4f - bed);
+                    }
+                    const auto original = static_cast<float>(v.level) * v.envelope.unshaped;
+                    const auto reference = std::max(amplitude, original);
+                    const auto peak = reference * z.peaks.at(phase);
+                    amplitude *= std::clamp(budget / std::max(1e-7f, peak), 1.f, v.recovery);
+                }
                 if (v.pluck.kind || ring) {
                     const auto k = static_cast<int>(v.phase);
                     const auto next = k + 1 < size ? k + 1 : (z.loop ? z.loop : k);
