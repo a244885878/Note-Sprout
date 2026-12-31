@@ -1,3 +1,4 @@
+import { contactLimit } from './contact.ts'
 import { reinforcement } from '../evidence/attack/burst/detect.ts'
 import { leadIn } from '../phrase/leadIn.ts'
 import { transfer, type Transfer } from '../evidence/pitch/transfer.ts'
@@ -188,7 +189,7 @@ function sounding(e: Evidence, i: number) {
 // 发音转接与休止是两种不同的路径。换字、滑向下一音时，周期性可能先
 // 消失。仅当右侧确实选中了另一个起音时，才允许左音延续到这个交界。
 // 按帧累加不确定性和耗时，实测静音直接切断，不能把尾声拖进换气。
-function contacts(e: Evidence, history: Path[][], i: number) {
+function contacts(e: Evidence, history: Path[][], i: number, limit: number) {
   const result = [...(history[history.length - 1] ?? [])]
   let penalty = 0
   for (let frames = 1; frames < history.length; frames++) {
@@ -198,7 +199,8 @@ function contacts(e: Evidence, history: Path[][], i: number) {
     const voicing = Math.max(v.singing, 0.6 * v.confidence)
     penalty += 0.035 + 0.35 * (1 - v.loud) + 0.42 * unit(0.52 - voicing) + 0.009 * frames
     for (const path of history[history.length - 1 - frames]!) {
-      result.push({ last: { ...path.last!, end: i, tail: frames }, value: path.value - penalty })
+      const end = Math.max(j, limit)
+      result.push({ last: { ...path.last!, end, tail: end - j }, value: path.value - penalty })
     }
   }
   return result
@@ -207,6 +209,7 @@ function contacts(e: Evidence, history: Path[][], i: number) {
 // 从头到尾共用一条时间线。每帧先从上一帧的结尾选择前驱，再写当前帧，
 // 休止、保持、重起和换音不能在同一帧各自生成一个互相重叠的音符。
 export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
+  const limit = contactLimit(e.vocal, e.mix)
   const returns = steps(e, signal)
   const active = new Map<number, Active>()
   let rest: Path = { value: 0, last: undefined }
@@ -218,7 +221,7 @@ export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
     history.push(paths)
     if (history.length > horizon + 1) history.shift()
     const turn = approach(e, i)
-    const from = choices.length || turn ? contacts(e, history, i) : paths
+    const from = choices.length || turn ? contacts(e, history, i, limit(i)) : paths
     function enter(key: number, start: Start) {
       let s = active.get(key)
       if (!s) {

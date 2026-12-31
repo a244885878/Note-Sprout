@@ -1,3 +1,4 @@
+import { impulseWeights } from './attack/burst/impulse.ts'
 import { bursts, type Burst } from './attack/burst/detect.ts'
 import { continuity } from './pitch/continuity.ts'
 import { vibrato } from './pitch/vibrato.ts'
@@ -29,9 +30,16 @@ export type Evidence = {
   proposals: number[][]
 }
 
-function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSignal) {
+function emissions(
+  vocal: Lane,
+  mix: Lane,
+  matches: Matches,
+  world: Int32Array,
+  signal?: AbortSignal,
+) {
   const sustained = continuity(vocal, mix, signal)
   const curves = vibrato(vocal, signal)
+  const weights = impulseWeights(vocal, mix, world, signal)
   const arcs = glides(vocal.points)
   const profile = pitchPreference(vocal.points)
   const scores = new Float32Array(vocal.points.length * keys)
@@ -50,7 +58,7 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
     const arc = arcs[i]
     const second = arc ? undefined : overlap(vocal, mix, i)
     if (second) supported[i] = second.other + lowestKey
-    const level = v.presence
+    const level = v.presence * weights[i]!
     const heard = level * (v.confidence * 0.47 + v.support * 0.24 + v.singing * 0.29)
     const direct = m.loud * (0.28 + 0.72 * m.confidence)
     const uncertain = (1 - v.confidence) * v.singing
@@ -113,7 +121,11 @@ export function gather(input: Recording, duration: number, signal?: AbortSignal)
   const vocal = observe(input.vocal, steps, signal)
   const mix = observe(input.mix, steps, signal)
   const matches = similarity({ vocal }, signal)
-  const measured = { vocal, mix, ...emissions(vocal, mix, matches, signal) }
+  const measured = {
+    vocal,
+    mix,
+    ...emissions(vocal, mix, matches, input.vocal.frames.world, signal),
+  }
   return {
     ...measured,
     matches,
