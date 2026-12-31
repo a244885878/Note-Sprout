@@ -127,6 +127,7 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   const targets = new Float64Array(track.length)
   const floor = new Float64Array(track.length)
   const pressure = new Float64Array(track.length).fill(-100)
+  const bedLevel = new Float64Array(track.length)
   let masked = false
   const measured = (n: DemoEvent) =>
     n.expression?.backingDb !== undefined && !!n.expression.brightness && n.expression.step <= 0.02
@@ -136,6 +137,7 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
   for (const [i, n] of track.entries()) {
     if (!measured(n)) continue
     const head = backingLevel(n, pcm)
+    bedLevel[i] = head
     const target = phraseTarget(track, i, head, pcm)
     if (!target) continue
     targets[i] = target
@@ -187,6 +189,6 @@ export function prepareMix(track: readonly DemoEvent[], samples?: DataView) {
       boost[i] = Math.max(boost[i]!, boost[j]! - step - 3 * Math.max(0, gap))
     }
   }
-  const shaped = shapePhrases(track, targets, floor, boost, pressure)
+  const shaped = shapePhrases(track, targets, floor, boost, { pressure, bed: bedLevel })
   if (masked || shaped) return { track, boost }
 }

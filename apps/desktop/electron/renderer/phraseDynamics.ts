@@ -31,6 +31,7 @@ function emphasis(note: DemoEvent, prev?: DemoEvent) {
 // 收声和整句力度共用换气边界。
 export const phrasePause = 0.165
 const maxShift = 2.25
+const balanceSpan = 6.4
 
 function stroke(note: DemoEvent, prev: DemoEvent | undefined, raw: number, ceiling: number) {
   const level = Math.min(ceiling, raw)
@@ -46,6 +47,8 @@ function stroke(note: DemoEvent, prev: DemoEvent | undefined, raw: number, ceili
     written: 0,
     shift: 0,
     reserve: 0,
+    residual: 0,
+    extra: 0,
   }
 }
 type Stroke = ReturnType<typeof stroke>
@@ -53,7 +56,7 @@ type Stroke = ReturnType<typeof stroke>
 // 以谱面时间取对称窗口。长音权重稍高，单个拖腔不能决定整句的力度。
 function neighborhood(phrase: Stroke[], mode: 'trend' | 'balance') {
   const trend = mode === 'trend'
-  const span = trend ? 1.6 : 6.4
+  const span = trend ? 1.6 : balanceSpan
   let first = 0
   for (const n of phrase) {
     while (n.note.start - phrase[first]!.note.start >= span) first++
@@ -109,12 +112,81 @@ function keepAccent(n: Stroke, near: Stroke, gap: number) {
   if (missing > 0) n.shift = Math.min(maxShift, n.room, n.shift + Math.min(contrast, missing))
 }
 
+// 伴奏渐强，主旋律却可能在回落。先比较附近几个音和长句各自还缺多少力度，
+// 再对照字头，避免补偿时把原本的轻带抬成重音。已给弱音留出的支撑不回收。
+function restoreDirection(phrase: Stroke[], bed: Float64Array, start: number, support: number) {
+  const room = (n: Stroke) => Math.max(0, Math.min(maxShift, n.room - support) - n.shift)
+  const accent = (n: Stroke) => n.value - n.level - n.shift
+  let quiet = Infinity,
+    loud = -Infinity
+  for (const [j, n] of phrase.entries()) {
+    // 两个连续音都感受到变化，才算伴奏的起伏。忽略单独的鼓点和短暂停顿。
+    if (j > 0) {
+      const a = bed[start + j - 1]!
+      const b = bed[start + j]!
+      quiet = Math.min(quiet, Math.max(a, b))
+      loud = Math.max(loud, Math.min(a, b))
+    }
+    // offset 已扣除谱面上的乐句起伏。只抵消一小部分随伴奏变化的余量，
+    // 静音、极响鼓点都不能继续放大这个修正。
+    n.residual = -n.offset - n.shift - 0.1 * clamp(bed[start + j]!, -30, -12)
+  }
+  // 与字头校正使用相同的有效范围。极弱背景中的底噪变化不算渐强。
+  const range = Math.min(-12, loud) - Math.max(-30, quiet)
+  const movement = clamp((range - 0.5) / 2, 0, 1)
+  if (!movement) return
+  let first = 0
+  for (const n of phrase) {
+    while (n.note.start - phrase[first]!.note.start >= balanceSpan) first++
+    let local = 0,
+      localWeight = 0,
+      full = 0,
+      fullWeight = 0,
+      emphasis = 0
+    for (let i = first; i < phrase.length; i++) {
+      const other = phrase[i]!
+      const distance = Math.abs(n.note.start - other.note.start)
+      if (distance >= balanceSpan) break
+      const weight = other.weight * (1 - (distance / balanceSpan) ** 2)
+      full += weight * other.residual
+      fullWeight += weight
+      if (distance >= 0.6) continue
+      const near = other.weight * (1 - (distance / 0.6) ** 2)
+      local += near * other.residual
+      localWeight += near
+      emphasis += near * accent(other)
+    }
+    const direction = local / localWeight - full / fullWeight
+    const attack = accent(n) - emphasis / localWeight
+    n.extra = clamp(0.7 * direction + 0.3 * attack, 0, Math.min(1, room(n)))
+  }
+  // 明确的强弱反转大于半分贝时，给重音补一点力度。
+  neighbors(phrase, (n, near, gap) => {
+    if (gap > 0.065) return
+    const inverted = near.level + near.shift - (n.level + n.shift)
+    if (inverted > 0.5 && n.value > near.value) {
+      n.extra = Math.max(
+        n.extra,
+        Math.min(room(n), 0.5, (inverted - 0.5) * 0.6, n.value - near.value),
+      )
+    }
+  })
+  // 先算出两侧所需的力度，再同时服从两侧的余量，避免补偿造成跳变。
+  neighbors(phrase, (n, near, gap) => {
+    if (gap > 0.065) return
+    const seconds = Math.abs(n.note.start - near.note.start)
+    const contrast = 0.5 * Math.max(0, n.value - near.value)
+    n.extra = Math.min(n.extra, room(near) + 0.65 * seconds + contrast)
+  })
+  for (const n of phrase) n.extra *= movement
+}
+
 export function shapePhrases(
   track: readonly DemoEvent[],
   targets: Float64Array,
   floor: Float64Array,
   boost: Float64Array,
-  pressure?: Float64Array,
+  mix?: { pressure: Float64Array; bed?: Float64Array },
 ) {
   const ceiling = 20 * Math.log10(0.18)
   let shaped = false
@@ -154,11 +226,13 @@ export function shapePhrases(
     let room = Infinity
     for (const [j, n] of phrase.entries()) {
       if (Math.abs(n.shift) < 0.025) n.shift = 0
-      if (pressure) need = Math.max(need, pressure[start + j]! - n.level - n.shift)
+      if (mix) need = Math.max(need, mix.pressure[start + j]! - n.level - n.shift)
       room = Math.min(room, n.room - n.shift)
     }
     const support = Math.min(1, need, 0.8 * Math.max(0, room))
+    if (mix?.bed) restoreDirection(phrase, mix.bed, start, support)
     for (const [j, n] of phrase.entries()) {
+      if (n.extra >= 0.025) n.shift += n.extra
       if (support >= 0.025) n.shift += support
       if (!n.shift) continue
       const i = start + j

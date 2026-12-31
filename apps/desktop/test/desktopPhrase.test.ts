@@ -98,7 +98,7 @@ it('整句保护服从最响音的余量，不跨换气，也不替没有动态�
   const pressure = new Float64Array(track.length).fill(-100)
   function levels() {
     const boost = new Float64Array(track.length)
-    shapePhrases(track, target, floor, boost, pressure)
+    shapePhrases(track, target, floor, boost, { pressure })
     return Array.from(boost)
   }
   const original = levels()
@@ -173,6 +173,50 @@ it('留白达到收句条件时，下一句的重音不再改变前一句的力�
   const before = gains()
   for (const n of next) n.velocity += 18
   expect(gains()).toEqual(before)
+})
+
+it('伴奏和主奏反向变化时，首尾三音仍然保有谱上的渐强和回落', () => {
+  const track = Array.from({ length: 9 }, (_, i) => {
+    const note = phrase()[2]!
+    note.seconds = 0.25
+    note.start = i * 0.25
+    note.expression!.pianoAccentDb = 0.1
+    note.expression!.levels = Array(25).fill(1)
+    note.expression!.brightness = Array(25).fill(40)
+    note.expression!.cents = Array(25).fill(0)
+    return note
+  })
+  for (const direction of [1, -1]) {
+    const pcm = direction > 0 ? bed(14000, 2200) : bed(2200, 14000)
+    for (const [i, n] of track.entries()) n.velocity = 67 + direction * (i - 4)
+    for (const tone of Object.keys(toneLabels) as Tone[]) {
+      const notes = play(pcm, track, tone)
+      const level = notes.map((n) => 20 * Math.log10(n.leadRms!))
+      const mean = (x: number[]) => x.reduce((a, b) => a + b, 0) / x.length
+      const difference = mean(level.slice(-3)) - mean(level.slice(0, 3))
+      expect(direction * difference, tone).toBeGreaterThan(direction > 0 ? 0.35 : 0.7)
+      expect(Math.max(...notes.map((n) => n.leadRms!))).toBeLessThanOrEqual(0.18)
+      for (let i = 1; i < level.length; i++)
+        expect(Math.abs(level[i]! - level[i - 1]!), tone).toBeLessThan(0.6)
+    }
+  }
+})
+
+it('忽略孤立的鼓点、瞬时停顿和低于伴奏有效范围的底噪起伏', () => {
+  const track = phrase()
+  const target = new Float64Array(track.length).fill(0.09)
+  const floor = new Float64Array(track.length).fill(-36)
+  const pressure = new Float64Array(track.length).fill(-100)
+  function gains(levels: number[]) {
+    const boost = new Float64Array(track.length)
+    shapePhrases(track, target, floor, boost, { pressure, bed: Float64Array.from(levels) })
+    return boost
+  }
+  const steady = gains(Array(7).fill(-18))
+  expect(gains([-18, -18, -8, -18, -18, -18, -18])).toEqual(steady)
+  expect(gains([-18, -18, -18, -18, -60, -18, -18])).toEqual(steady)
+  expect(gains([-65, -65, -65, -60, -50, -45, -40])).toEqual(steady)
+  expect(gains([-25, -25, -24, -20, -17, -15, -14])).not.toEqual(steady)
 })
 
 function linkedPair() {
