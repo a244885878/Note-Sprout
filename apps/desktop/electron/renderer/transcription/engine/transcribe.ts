@@ -22,6 +22,7 @@ export type Decision = {
   stepSupport: number
   transferSupport: number
   shortSupport: number
+  sustainedMs: number
   vibratoMs: number
   overlapMs: number
 }
@@ -30,6 +31,7 @@ function describe(note: Note, e: Evidence) {
   const { key, start, end } = note
   const prev = start.previous
   let fixed = 0
+  let sustainedMs = 0
   let vibratoMs = 0
   let overlapMs = 0
   let peak = -100,
@@ -43,6 +45,7 @@ function describe(note: Note, e: Evidence) {
       vibratoMs += tick
       shared = sharedPitch(e.vocal, e.mix, i, key)
     }
+    if (e.sustained[i] === key) sustainedMs += tick
     if (e.supported[i] === key) overlapMs += tick
     peak = Math.max(peak, a.level)
     const voice = a.pitch[key - lowestKey]! * a.loud
@@ -71,6 +74,7 @@ function describe(note: Note, e: Evidence) {
     stepSupport: start.stepSupport ?? 0,
     transferSupport: start.transferSupport ?? 0,
     shortSupport: note.shortSupport ?? 0,
+    sustainedMs,
     vibratoMs,
     overlapMs,
   }

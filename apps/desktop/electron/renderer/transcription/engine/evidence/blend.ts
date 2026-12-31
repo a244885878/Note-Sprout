@@ -1,3 +1,4 @@
+import { continuity } from './pitch/continuity.ts'
 import { vibrato } from './pitch/vibrato.ts'
 import { glides } from '../phrase/motion.ts'
 import { keys, lowestKey, tick, type Recording } from '../input.ts'
@@ -18,6 +19,8 @@ export type Evidence = {
   scores: Float32Array
   /** 发生周期复核且支持另一候选的键，仅用于追溯。 */
   supported: Uint8Array
+  /** 遮挡前后在两路保持相位的声部。 */
+  sustained: Uint8Array
   /** 两个以上连续摆动周期指向的中心键。 */
   centers: Uint8Array
   /** 可作为一个发音开头的键。发声前的辅音允许先于稳定音高出现。 */
@@ -25,6 +28,7 @@ export type Evidence = {
 }
 
 function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSignal) {
+  const sustained = continuity(vocal, mix, signal)
   const curves = vibrato(vocal, signal)
   const arcs = glides(vocal.points)
   const profile = pitchPreference(vocal.points)
@@ -63,6 +67,11 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
         if (k === second.other) pitch += second.strength * (1 - pitch)
         if (k === second.best) pitch *= 1 - 0.65 * second.strength
       }
+      // 保留短时变强的竞争者，不允许它凭响度直接取代持续主声。
+      if (sustained[i]) {
+        if (k + lowestKey === sustained[i]) pitch = Math.max(pitch, 0.78)
+        else pitch *= 0.45
+      }
       let strength = v.quiet ? -3.5 : silence + level * 1.47 * pitch
       // 连续颤音依据同一中心比较附近几个已有的键。保留原来的
       // 发声强度和起止证据，不能凭拟合结果越过停唱。
@@ -94,7 +103,7 @@ function emissions(vocal: Lane, mix: Lane, matches: Matches, signal?: AbortSigna
       }
     }
   }
-  return { scores, supported, centers, proposals: proposed }
+  return { sustained, scores, supported, centers, proposals: proposed }
 }
 
 export function gather(input: Recording, duration: number, signal?: AbortSignal): Evidence {
