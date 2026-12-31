@@ -1,11 +1,11 @@
 import { noteGap, type DemoEvent } from '../../src/library/phrasing'
-import { finishRelease, lightRelease, phraseRelease } from './phraseRelease'
+import { finishRelease, shapeTransition, phraseRelease } from './phraseRelease'
 import { vocalLine } from './vocalLine'
 import { breathLink, contact, strikeTouch } from './touch'
 import { dampStrings } from './stringDamping'
 import { expressionOffset } from './vocalTiming'
 import type { Tone } from '../../src/piano/timbres'
-import type { Breath, LeadContour, LeadLine } from '../host/bridge'
+import { demoBackingGain, type Breath, type LeadContour, type LeadLine } from '../host/bridge'
 import { backingLevel, leadTarget, phraseTarget, windowLevel } from './demoMix'
 
 const unit = (value: number) => Math.max(0, Math.min(1, value))
@@ -245,6 +245,14 @@ export function leadTouch(
   const { support: masked, gain, drop } = balance(prev, n, next, head, pcm)
   const support = Math.max(masked, breath ? 0 : joinedBody(n, next, speed))
   const target = phraseTarget(track, index, head, pcm)
+  // 用最终主奏目标和伴奏实际增益估计余量。接近遮蔽或乐队在长音中途
+  // 持续进入时，不再给句中的长音加深收声。
+  const margin = target
+    ? Math.min(20 * Math.log10(0.18), 20 * Math.log10(target) + boostDb) -
+      head -
+      20 * Math.log10(demoBackingGain)
+    : 0
+  const room = unit((margin + 5.5) / 2) * (1 - unit((masked - 2) / 2))
   const incoming = handover(prev, n, speed)
   const outgoing = handover(n, next, speed)
   const line = {
@@ -260,7 +268,14 @@ export function leadTouch(
   const result = (before: number, after: number, pianoAfter = after, changeGap?: number) => ({
     changeGap,
     damp: (tone: string, shape: LeadContour) =>
-      lightRelease(tone, dampStrings(shape, n, next, speed, ending?.steep), n, next, speed),
+      shapeTransition(
+        tone,
+        dampStrings(shape, n, next, speed, ending?.steep),
+        n,
+        next,
+        speed,
+        room,
+      ),
     ending,
     piano: {
       breath: lighter(breath, 0.86),
@@ -275,7 +290,7 @@ export function leadTouch(
     speed,
     line: (tone: Tone) => {
       const shaped = vocalLine(tone, n, line, breathLink(prev, n), breathLink(n, next), masked)
-      return lightRelease(tone, finishRelease(tone, shaped, ending), n, next, speed)
+      return shapeTransition(tone, finishRelease(tone, shaped, ending), n, next, speed, room)
     },
     contour: { breath, warmth, softness, before, after, support },
   })

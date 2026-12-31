@@ -130,7 +130,7 @@ function fadeDb(shape: LeadContour | LeadLine, early = 0) {
 
 // 一口气里的轻收。谱面交界相对两侧的低谷、前音末尾的回落和下一音的
 // 元音都要有依据。只读 10 毫秒精度的原始曲线，不把单帧噪声当作抬指。
-export function lightRelease<T extends LeadContour | LeadLine>(
+function lightRelease<T extends LeadContour | LeadLine>(
   tone: string,
   shape: T,
   note: DemoEvent,
@@ -221,6 +221,80 @@ export function lightRelease<T extends LeadContour | LeadLine>(
   const room = Math.min(0.05, (note.seconds - 0.12) / speed) - shape.before
   const shift = Math.min(room, 0.018, amount * span * ring * (repeat ? 0.45 : 1))
   return shift > 0.0001 ? { ...result, before: shape.before + shift } : result
+}
+
+// 句中长音可能在交接前就已经显著变轻，最后一瞬却没有额外气口。
+// 分三段验证持续回落，短暂低谷、重新起声、整颗弱音和句末换气维持原样。
+function sustainedFall<T extends LeadContour | LeadLine>(
+  tone: string,
+  shape: T,
+  note: DemoEvent,
+  next: DemoEvent | undefined,
+  speed: number,
+  room: number,
+): T {
+  const c = note.expression
+  if (
+    !next?.expression?.brightness ||
+    next.expression.backingDb === undefined ||
+    !c?.brightness ||
+    c.step !== 0.01 ||
+    note.seconds < 0.28 ||
+    c.backingDb === undefined ||
+    c.levels.length < 27 ||
+    c.brightness.length !== c.levels.length
+  )
+    return shape
+  const gap = noteGap(note, next)
+  if (gap < 0 || gap >= phrasePause) return shape
+  const { levels, step } = c
+  const head = power(levels, 1, 13)
+  if (head < 0.42 || levels.at(-1)! ** 2 > 0.65 * head) return shape
+
+  const span = Math.min(note.seconds * 0.32, 0.21)
+  const edge = (t: number) => levels.length - Math.round(t / step)
+  function drop(from: number, to: number) {
+    const level = power(levels, edge(from), edge(to))
+    return 10 * Math.log10((head + 0.01) / (level + 0.01))
+  }
+  const turn = unit((drop(span, 0.6 * span) - 4) / 6)
+  const middle = unit((drop(0.6 * span, 0.2 * span) - 6) / 5)
+  const tail = unit((drop(0.2 * span, 0) - 4) / 4)
+  const strength = turn * middle * tail * unit((note.seconds - 0.28) / 0.14)
+  if (!strength) return shape
+
+  // 保留下一键的衔接。重复触键和自然衰减明显的乐器少做一次制音，
+  // 强伴奏托住的琴身也保留支撑。已有的深收声不重复叠加。
+  const held = 'entry' in shape
+  const support = held ? 1 : 1 - 0.55 * unit((shape.support - 3) / 3)
+  const link = unit(1 - gap / 0.065) * unit(1 - (c.pianoDipDb ?? 3) / 3)
+  const dry =
+    tone === 'piano' ||
+    tone === 'box' ||
+    tone === 'marimba' ||
+    tone === 'guzheng' ||
+    tone === 'acoustic'
+  const retain = held ? 0.12 : dry || note.midi === next.midi ? 0.93 : 0.55
+  const prior = shape.breath?.dropDb ?? 0
+  const extra = 3.8 * room * strength * unit((7 - prior) / 4) * support * (1 - link * retain)
+  if (extra <= 0.1) return shape
+
+  const duration = Math.min(0.32, (span + 0.025) / speed)
+  const start = shape.breath?.seconds ?? duration
+  const seconds = Math.min(0.32, start + Math.max(0, duration - start) * unit(extra / 2.2))
+  return { ...shape, breath: { seconds, dropDb: prior + extra } }
+}
+
+export function shapeTransition<T extends LeadContour | LeadLine>(
+  tone: string,
+  shape: T,
+  note: DemoEvent,
+  next: DemoEvent | undefined,
+  speed: number,
+  room: number,
+): T {
+  const touch = lightRelease(tone, shape, note, next, speed)
+  return room > 0 ? sustainedFall(tone, touch, note, next, speed, room) : touch
 }
 
 export function finishRelease<T extends LeadContour | LeadLine>(

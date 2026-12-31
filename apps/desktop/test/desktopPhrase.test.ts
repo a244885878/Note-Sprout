@@ -558,6 +558,63 @@ it('击弦后只跟随持续到末端的弱化，琴身制音与续播位置一�
   expect(play(pcm, [sample, rest])[0]!.contour!.damping).toBeUndefined()
 })
 
+it('句中长音连续三段变轻才展开回落，起音、余响、速度和续播位置独立', () => {
+  const note = phrase()[2]!
+  note.start = 0
+  note.seconds = 0.6
+  const c = note.expression!
+  c.brightness = Array(60).fill(34)
+  c.cents = Array(60).fill(0)
+  c.levels = Array(60).fill(1).fill(0.25, -20)
+  const next = { ...phrase()[2]!, start: 0.65, midi: 62 }
+  const track = [note, next]
+  const original = structuredClone(track)
+  const pcm = bed()
+  for (const tone of Object.keys(toneLabels) as Tone[]) {
+    const sound = (speed: number, at = 0) => play(pcm, track, tone, speed, at)[0]!
+    const current = sound(1)
+    const shape = (current.line ?? current.contour)!
+    expect(shape.breath?.dropDb, tone).toBeGreaterThan(2)
+    expect(shape.breath!.dropDb).toBeLessThanOrEqual(3.8)
+    expect(shape.breath!.seconds).toBeGreaterThan(0.17)
+    expect(current.duration).toBe(0.6)
+    for (const speed of [0.5, 1, 1.5]) {
+      const n = sound(speed, 0.45)
+      const resumed = (n.contour ?? n.line)!
+      expect(resumed.breath!.dropDb).toBeCloseTo(shape.breath!.dropDb)
+      expect(resumed.breath!.seconds).toBeCloseTo(Math.min(0.32, shape.breath!.seconds / speed))
+      expect(n.leadRms).toBe(current.leadRms)
+    }
+  }
+  expect(track).toEqual(original)
+})
+
+it('句内长音保留中段低谷后的再起、单帧变化和改谱边界', () => {
+  const note = phrase()[2]!
+  note.start = 0
+  note.seconds = 0.6
+  const c = note.expression!
+  c.brightness = Array(60).fill(35)
+  c.cents = Array(60).fill(0)
+  const next = { ...phrase()[2]!, start: 0.65, midi: 64 }
+  const shape = () => play(bed(), [note, next], 'flute')[0]!.line!
+  c.levels = Array(60).fill(1).fill(0.25, -20).fill(1, -2)
+  expect(shape().breath).toBeUndefined()
+  c.levels.fill(1).fill(0.2, -1)
+  expect(shape().breath).toBeUndefined()
+  c.levels.fill(0.25, -20)
+  expect(shape().breath).toBeDefined()
+  expect(play(bed(20000), [note, next], 'flute')[0]!.line!.breath).toBeUndefined()
+  const entering = bed(1800)
+  for (let i = 5513; i < entering.byteLength / 4; i++) {
+    entering.setInt16(i * 4, 20000, true)
+    entering.setInt16(i * 4 + 2, -20000, true)
+  }
+  expect(play(entering, [note, next], 'electric')[0]!.contour!.breath).toBeUndefined()
+  next.expression = undefined
+  expect(shape().breath).toBeUndefined()
+})
+
 it('收弓不会重复扣除已有的气息渐弱，也不把滑音当作音量变化', () => {
   function loss(cents: number, db: number) {
     const motion = Float32Array.from({ length: 2 * linePoints }, (_, i) =>
