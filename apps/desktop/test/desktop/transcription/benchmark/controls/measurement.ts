@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -28,4 +29,19 @@ function lane<S extends Source>(folder: string, kind: S): Channel<S> {
 
 export function recording(folder: string): Recording {
   return { mix: lane(folder, 'mix'), vocal: lane(folder, 'vocal') }
+}
+
+// 任一路在不同目录重复出现都可能造成数据泄漏或重复计分。
+// 摘要不进入特征、模型和报告。不同版本的同曲仍须在实验前分组。
+export function checkDistinct(dirs: readonly string[]) {
+  const ids = new Set<string>()
+  for (const dir of dirs) {
+    const lanes = ['mix.pcm', 'vocal.pcm'].map((file) =>
+      createHash('sha256')
+        .update(readFileSync(join(dir, file)))
+        .digest('hex'),
+    )
+    for (const id of lanes) if (ids.has(id)) throw new Error('重复录音')
+    for (const id of lanes) ids.add(id)
+  }
 }
