@@ -8,7 +8,8 @@ import numpy as np
 from .logistic import estimate, samples
 
 BASE = 6
-WAVE = 26
+# 10 个相位和幅度量、2 个归一化频谱功率量、16 个线性预测量。
+WAVE = 28
 
 
 def fit(rows):

@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import {
   center,
+  phaseReader,
+  phaseWidth,
   type Fourier,
 } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/phase.ts'
 import { measures } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/measure.ts'
@@ -17,6 +19,45 @@ const edge = { repeat: 0, onset: 0, detached: false }
 it('半采样取偶数，绝对帧时钟正负对称、不累计舍入偏差', () => {
   expect([-6, -2, 0, 2, 6, 8].map(center)).toEqual([-662, -220, 0, 220, 662, 882])
   expect(center(72000)).toBe(360 * 22050)
+})
+
+it('交替的帧移不会把稳定纯音误测为相位突变，频谱功率符合差分响应', () => {
+  for (const hz of [220, 440, 1000, 2000, 4000, 8000]) {
+    const pcm = Int16Array.from({ length: 22050 }, (_, i) =>
+      Math.round(16000 * Math.sin((2 * Math.PI * hz * i) / 22050)),
+    )
+    const read = phaseReader(pcm, fft)
+    const x = new Float32Array(phaseWidth)
+    let worst = 0,
+      response = 0,
+      change = 0
+    for (let t = 0; t < 90; t++) {
+      read(x)
+      if (t < 10) continue
+      worst = Math.max(worst, x[0]!, x[5]!)
+      response = Math.max(response, Math.abs(x[10]! - Math.sin((Math.PI * hz) / 22050) ** 2))
+      change = Math.max(change, Math.abs(x[11]!))
+    }
+    expect(worst).toBeLessThan(0.002)
+    expect(response).toBeLessThan(0.0001)
+    expect(change).toBeLessThan(0.0001)
+  }
+})
+
+it('幅度不变的真正相位突变仍能留下预测误差，之后恢复平稳', () => {
+  const pcm = Int16Array.from(
+    { length: 22050 },
+    (_, i) => Math.round(16000 * Math.sin((2 * Math.PI * 1720 * i) / 22050)) * (i < 11025 ? 1 : -1),
+  )
+  const read = phaseReader(pcm, fft)
+  const x = new Float32Array(phaseWidth)
+  let peak = 0
+  for (let t = 0; t < 65; t++) {
+    read(x)
+    if (t >= 47 && t < 54) peak = Math.max(peak, x[0]!, x[5]!)
+  }
+  expect(peak).toBeGreaterThan(0.1)
+  expect(x[0]).toBeLessThan(0.002)
 })
 
 it('静音和直流不产生非有限量，复用同一帧不会提前读入下一帧', () => {
