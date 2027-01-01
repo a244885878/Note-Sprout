@@ -1,9 +1,24 @@
 import unittest
 
+import numpy as np
+
 from study.windows import assemble, predict, RATE
+from study.windows_from_voice import select
 
 
 class WindowTest(unittest.TestCase):
+    def test_additional_windows(self):
+        pcm = np.random.default_rng(0).integers(-500, 500, 165 * RATE, dtype=np.int16)
+        initial = select(pcm)
+        extra = select(pcm, additional=True)
+        self.assertEqual(len(initial), 5)
+        self.assertEqual([w["kind"] for w in extra].count("fast"), 3)
+        self.assertEqual([w["kind"] for w in extra].count("ordinary"), 2)
+        times = sorted(w["start"] for w in initial + extra)
+        self.assertTrue(all(b - a >= 8000 for a, b in zip(times, times[1:])))
+        with self.assertRaises(ValueError):
+            select(pcm[:60 * RATE], additional=True)
+
     def join(self, left, right):
         return assemble([(0, [(*left, 45)]), (12000, [(*right, 52)])], 16 * RATE)
 

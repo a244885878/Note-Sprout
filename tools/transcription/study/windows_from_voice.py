@@ -8,7 +8,7 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks, resample_poly
 
 
-def select(pcm):
+def select(pcm, *, additional=False):
     if pcm.ndim != 1 or not 50 * 22050 <= len(pcm) <= 360 * 22050:
         raise ValueError("需要 50 至 360 秒的单声道样本")
     x = resample_poly(pcm.astype("float32") / 32768, 8000, 22050)
@@ -38,7 +38,7 @@ def select(pcm):
     def remaining():
         available = [w for w in windows if all(abs(w[0] - v[0]) >= 8 for v in selected)]
         if not available:
-            raise ValueError("录音缺少五个互不重叠的完整窗口")
+            raise ValueError("录音没有足够的互不重叠完整窗口")
         return available
 
     def prefer_voiced(options):
@@ -53,16 +53,27 @@ def select(pcm):
     count = np.percentile([w[2] for w in candidates], 33)
     selected.append(max(candidates, key=lambda w: (-abs(count - w[2]), w[1], -w[3], -w[0])))
     selected.append(min(remaining(), key=lambda w: w[4]))
+    kinds = ("fast", "fast", "fast", "ordinary", "quiet")
+    if additional:
+        # 补测仍是原录音，不能拆到训练和测试两侧。避开首轮全部窗口。
+        for q in (95, 85, 75, 50, 20):
+            available = remaining()
+            choices = [w for w in available if w[1] >= .78] or available
+            target = np.percentile([w[2] + w[3] for w in choices], q)
+            selected.append(max(choices, key=lambda w: (-abs(w[2] + w[3] - target), w[1], w[4], -w[0])))
+        selected = selected[5:]
+        kinds = ("fast", "fast", "fast", "ordinary", "ordinary")
     return sorted([
         {"kind": kind, "start": 1000 * t, "end": 1000 * (t + 6)}
-        for kind, (t, *_) in zip(("fast", "fast", "fast", "ordinary", "quiet"), selected)
+        for kind, (t, *_) in zip(kinds, selected)
     ], key=lambda s: s["start"])
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("vocal", type=Path, help="22,050 Hz 有符号 16 位小端单声道 PCM")
+    parser.add_argument("--additional", action="store_true", help="只输出同一录音中与首轮不重叠的补测段")
     args = parser.parse_args()
     if args.vocal.stat().st_size % 2:
         parser.error("PCM 数据所含采样不完整")
-    print(json.dumps(select(np.fromfile(args.vocal, dtype="<i2"))))
+    print(json.dumps(select(np.fromfile(args.vocal, dtype="<i2"), additional=args.additional)))
