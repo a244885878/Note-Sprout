@@ -1,4 +1,5 @@
 import { contactLimit } from './contact.ts'
+import { jointTransfer, type TransferMode } from './transfer.ts'
 import { reinforcement } from '../evidence/attack/burst/detect.ts'
 import { leadIn } from '../phrase/leadIn.ts'
 import { transfer } from '../evidence/pitch/transfer.ts'
@@ -73,6 +74,7 @@ export function frontier(
   duration: number,
   seed: 'initial' | 'branch',
   maxGap?: number,
+  mode: TransferMode = 'prefix',
 ) {
   const active = new Map<number, Active>()
   let rest: Path = seed === 'initial' ? { value: 0, last: undefined } : empty
@@ -86,6 +88,7 @@ export function frontier(
     let s = active.get(key)
     if (!s) {
       s = { sum: 0, recent: [] }
+      if (mode === 'joint') s.transfer = {}
       active.set(key, s)
     }
     start.value -= s.sum
@@ -103,7 +106,10 @@ export function frontier(
       if (burst) start.burst = burst
       add(key, start)
       if (link?.to === key) {
-        const next = crossing(paths, link, i, edge)
+        const next =
+          mode === 'joint'
+            ? jointTransfer(active.get(link.from), paths, link, i, edge, duration)
+            : crossing(paths, link, i, edge)
         if (next) add(key, next)
       }
     }
@@ -155,9 +161,14 @@ export function frontier(
   return { enter, offer, advance, finish }
 }
 
-export function decode(e: Evidence, duration: number, signal?: AbortSignal) {
+export function decode(
+  e: Evidence,
+  duration: number,
+  signal?: AbortSignal,
+  mode: TransferMode = 'prefix',
+) {
   const frame = frames(e, signal)
-  const path = frontier(e, duration, 'initial')
+  const path = frontier(e, duration, 'initial', undefined, mode)
   for (let i = 0; i < e.proposals.length; i++) {
     const at = frame(i)
     path.offer(at, path.enter)

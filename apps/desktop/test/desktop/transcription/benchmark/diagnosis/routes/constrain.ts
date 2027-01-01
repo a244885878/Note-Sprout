@@ -5,6 +5,7 @@ import {
   type Offer,
 } from '../../../../../../electron/renderer/transcription/engine/decoder/path.ts'
 import { tick } from '../../../../../../electron/renderer/transcription/engine/input.ts'
+import type { TransferMode } from '../../../../../../electron/renderer/transcription/engine/decoder/transfer.ts'
 import { account, difference, type Route } from './account.ts'
 import type { Note } from '../../alignment.ts'
 
@@ -43,10 +44,15 @@ export function connected(
 // 无条件前缀、只走过左音的前缀和已连上两音的前缀各自竞争。
 // 不给指定键加分。相邻两音之间只允许保持或合法的短休止。
 // 保留原解码器的合并和剪枝行为，分差描述同一搜索下的反事实，不保证全局枚举。
-export function replay(e: Evidence, duration: number, signal?: AbortSignal) {
+export function replay(
+  e: Evidence,
+  duration: number,
+  signal?: AbortSignal,
+  mode: TransferMode = 'prefix',
+) {
   const at = frames(e, signal)
   const clock = e.proposals.map((_, i) => at(i))
-  const main = frontier(e, duration, 'initial')
+  const main = frontier(e, duration, 'initial', undefined, mode)
   const offers = clock.map((frame) => {
     const options: Parameters<Offer>[] = []
     main.offer(frame, (key, start) => {
@@ -60,8 +66,8 @@ export function replay(e: Evidence, duration: number, signal?: AbortSignal) {
   const original = account(e, clock, duration, base)
 
   function constrain(left: Target, right: Target) {
-    const first = frontier(e, duration, 'branch', 40 / tick)
-    const both = frontier(e, duration, 'branch')
+    const first = frontier(e, duration, 'branch', 40 / tick, mode)
+    const both = frontier(e, duration, 'branch', undefined, mode)
     for (let i = left.from; i < clock.length; i++) {
       if (i % 128 === 0) signal?.throwIfAborted()
       const frame = clock[i]!

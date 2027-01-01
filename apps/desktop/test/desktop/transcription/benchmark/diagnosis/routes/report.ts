@@ -13,9 +13,17 @@ try {
   const pitch = args.includes('--pitch')
   const attacks = args.includes('--attacks')
   const enumerate = args.includes('--enumerate')
+  const joint = args.includes('--joint')
   const dirs = args.filter(
     (s) =>
-      !['--all-pairs', '--include-disputed', '--pitch', '--enumerate', '--attacks'].includes(s),
+      ![
+        '--all-pairs',
+        '--include-disputed',
+        '--pitch',
+        '--enumerate',
+        '--attacks',
+        '--joint',
+      ].includes(s),
   )
   if (!dirs.length) throw new Error()
   checkDistinct(dirs)
@@ -30,6 +38,7 @@ try {
     const result = study(input, reference, ranges, {
       includeHits,
       enumerate,
+      transfer: joint ? 'joint' : 'prefix',
       onFailedStart: (note) => missed.push(note),
     })
     return {
@@ -38,7 +47,9 @@ try {
       attacks: attacks ? reviewAttacks(input, reference, ranges, missed) : undefined,
     }
   })
-  process.stdout.write(JSON.stringify({ includeHits, wide, results }) + '\n')
+  process.stdout.write(
+    JSON.stringify({ includeHits, wide, joint: joint || undefined, results }) + '\n',
+  )
 } catch {
   console.error('无法完成快速连接复核，请检查音频测量、分组、参照和路径分值。')
   process.exitCode = 1

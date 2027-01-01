@@ -5,6 +5,7 @@ import { checkRecording, keys, lowestKey, tick, type Recording } from './input.t
 import { gather, type Evidence } from './evidence/blend.ts'
 import { unit } from './evidence/channel.ts'
 import { decode, type Note } from './decoder/path.ts'
+import type { TransferMode } from './decoder/transfer.ts'
 
 export type Decision = {
   from: 'rest' | 'repeat' | 'change'
@@ -97,10 +98,14 @@ function describe(note: Note, e: Evidence, duration: number) {
   return { decision, velocity }
 }
 
-export function transcribe(recording: Recording, signal?: AbortSignal) {
+export function transcribe(
+  recording: Recording,
+  signal?: AbortSignal,
+  mode: TransferMode = 'prefix',
+) {
   const duration = checkRecording(recording, signal)
   const evidence = gather(recording, duration, signal)
-  return decide(recording, evidence, duration, signal)
+  return decide(recording, evidence, duration, signal, mode)
 }
 
 /** 基线与实验使用完全相同的整句搜索、音量、来源追溯和完整性检查。 */
@@ -109,8 +114,9 @@ export function decide(
   evidence: Evidence,
   duration: number,
   signal?: AbortSignal,
+  mode: TransferMode = 'prefix',
 ) {
-  const path = decode(evidence, duration, signal)
+  const path = decode(evidence, duration, signal, mode)
   const notes: Phrasing = [],
     decisions: Decision[] = []
   let voiced = 0,

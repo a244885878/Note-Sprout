@@ -10,6 +10,7 @@ import { availability, continuousSpans } from '../../controls/pairAccess.ts'
 import { connections, inspectConnections } from '../connections.ts'
 import type { Route } from './account.ts'
 import { replay, target, connected } from './constrain.ts'
+import type { TransferMode } from '../../../../../../electron/renderer/transcription/engine/decoder/transfer.ts'
 
 function timeline(path: Route, ms: number) {
   return path.notes.map(({ start, end, key }): Note => [
@@ -75,6 +76,7 @@ export function study(
   options: {
     includeHits?: boolean
     enumerate?: boolean
+    transfer?: TransferMode
     signal?: AbortSignal
     onFailedStart?: (note: Note) => void
   } = {},
@@ -84,7 +86,7 @@ export function study(
   if (!sections.length || sections.some((s) => s.end > ms) || reference.some((q) => q[1] > ms))
     throw new Error('参照时钟超出录音范围或窗口为空')
   const e = gather(recording, ms, signal)
-  const search = replay(e, ms, signal)
+  const search = replay(e, ms, signal, options.transfer)
   const take = timeline(search.base, ms)
   const spans = continuousSpans(sections)
   const span = ([at]: Note) => spans.find((s) => s.start <= at && at < s.end)!

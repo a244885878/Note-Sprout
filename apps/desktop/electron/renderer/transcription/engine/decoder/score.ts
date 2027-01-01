@@ -35,6 +35,7 @@ export type Active = {
   sum: number
   recent: Start[]
   mature?: Start
+  transfer?: { mature?: Start }
 }
 
 export const horizon = 24
@@ -72,6 +73,12 @@ export function close(s: Active, key: number, end: number, duration: number): Pa
     while (s.recent.length && end - s.recent[0]!.at >= maxApproach) {
       const oldest = s.recent.shift()!
       if (!s.mature || oldest.value > s.mature.value) s.mature = oldest
+      if (
+        s.transfer &&
+        permitsTransfer(oldest, key) &&
+        (!s.transfer.mature || oldest.value > s.transfer.mature.value)
+      )
+        s.transfer.mature = oldest
     }
   }
   let shortSupport = 0
@@ -121,6 +128,15 @@ export function begin(
   return { value, previous, at: i, edge, stepSupport, fee }
 }
 
+// 这部分资格不会随发声时间改变，普通收声和接到下一键须分别保留最优前缀。
+function permitsTransfer(start: Start, key: number) {
+  return (
+    !start.leadIn &&
+    !start.landing &&
+    !(start.previous?.key === key && start.previous.end >= start.at - 3)
+  )
+}
+
 // 只有确实从左边的平台走到右边的平台时才使用这条路。
 // 普通换键照常保留。短音可以由跳变结束，无须强行制造换气。
 // 已通过独立声核或前一次换键领取的时长减免不能重复计入。
@@ -132,10 +148,9 @@ export function crossing(
 ): Start | undefined {
   const source = paths.find((p) => p.last?.key === link.from)
   const left = source?.last
-  if (!source || !left || left.start.at > link.left || left.start.leadIn || left.start.landing)
+  if (!source || !left || left.start.at > link.left || !permitsTransfer(left.start, left.key))
     return
   const start = left.start
-  if (start.previous?.key === left.key && start.previous.end >= start.at - 3) return
   const duration = (i - start.at) * tick
   if (duration <= 130 && !start.transferSupport && start.edge.onset < 0.45 && !start.edge.detached)
     return
