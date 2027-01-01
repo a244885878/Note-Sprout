@@ -5,6 +5,21 @@ from scipy.optimize import minimize
 from scipy.special import expit
 
 
+def samples(stream, args):
+    """调用方知道本折字节数。读取足量即返回，不依赖进程退出或管道关闭。"""
+    if not args:
+        return np.frombuffer(stream.read(), dtype="<f4")
+    if len(args) != 1 or not args[0].isdecimal():
+        raise ValueError("训练数据长度参数无效")
+    size = int(args[0])
+    if not size or size % 4:
+        raise ValueError("训练数据没有对齐到浮点数")
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("训练数据不完整")
+    return np.frombuffer(data, dtype="<f4")
+
+
 def estimate(features, labels, penalty):
     x = np.asarray(features, dtype=np.float64)
     y = np.asarray(labels, dtype=np.float64)

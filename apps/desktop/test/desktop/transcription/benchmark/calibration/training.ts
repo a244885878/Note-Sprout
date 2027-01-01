@@ -14,11 +14,13 @@ export function fit(rows: Buffer[], target?: 'pitch'): Model
 export function fit(rows: Buffer[], target: 'renewal'): number[]
 export function fit(rows: Buffer[], target: 'renewal' | 'pitch' = 'pitch'): Model | number[] {
   const cwd = fileURLToPath(new URL('../../../../../../../tools/transcription/', import.meta.url))
+  const input = Buffer.concat(rows)
   // 只通过管道传递选出的训练测量和本折参数，不写临时录音与权重文件。
   return JSON.parse(
-    execFileSync('python3', ['-B', '-m', 'calibration.' + target], {
+    execFileSync('python3', ['-B', '-m', 'calibration.' + target, String(input.byteLength)], {
       cwd,
-      input: Buffer.concat(rows),
+      input,
+      timeout: 60_000,
       encoding: 'utf8',
       stdio: 'pipe',
       windowsHide: true,

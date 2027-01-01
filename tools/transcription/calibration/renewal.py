@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 
-from .logistic import estimate
+from .logistic import estimate, samples
 
 BASE = 6
 WAVE = 26
@@ -24,5 +24,5 @@ def fit(rows):
 
 
 if __name__ == "__main__":
-    data = np.frombuffer(sys.stdin.buffer.read(), dtype="<f4").reshape(-1, 1 + BASE + WAVE)
+    data = samples(sys.stdin.buffer, sys.argv[1:]).reshape(-1, 1 + BASE + WAVE)
     print(json.dumps(fit(data).tolist(), allow_nan=False))

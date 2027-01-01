@@ -1,11 +1,23 @@
+from io import BytesIO
 import unittest
 
 import numpy as np
 
+from .logistic import samples
 from .pitch import fit
 
 
 class Calibration(unittest.TestCase):
+    def test_framed_training_input(self):
+        raw = np.array([.2, .3], dtype="<f4").tobytes()
+        stream = BytesIO(raw + b"next")
+        np.testing.assert_allclose(samples(stream, ["8"]), [.2, .3])
+        self.assertEqual(stream.read(), b"next")
+        np.testing.assert_allclose(samples(BytesIO(raw), []), [.2, .3])
+        for args in (["0"], ["-4"], ["3"], ["12"], ["8", "8"]):
+            with self.assertRaises(ValueError):
+                samples(BytesIO(raw), args)
+
     def test_shared_and_reversed(self):
         rows = np.random.default_rng(11).random((160, 2, 4))
         rows[:, 0, 1] *= .5

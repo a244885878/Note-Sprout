@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 
-from .logistic import estimate
+from .logistic import estimate, samples
 
 
 def fit(pairs, pooled=False):
@@ -23,6 +23,6 @@ def fit(pairs, pooled=False):
 
 
 if __name__ == "__main__":
-    rows = np.frombuffer(sys.stdin.buffer.read(), dtype="<f4").reshape(-1, 2, 4)
+    rows = samples(sys.stdin.buffer, sys.argv[1:]).reshape(-1, 2, 4)
     print(json.dumps({"separate": fit(rows).tolist(), "pooled": fit(rows, True).tolist()},
                      allow_nan=False))

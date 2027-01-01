@@ -12,7 +12,7 @@ import { examples as pairs } from '../examples.ts'
 import { fit, truth } from '../training.ts'
 import { examples } from './examples.ts'
 
-function sample(dir: string, fft: Fourier) {
+export function sample(dir: string, fft: Fourier) {
   const input = recording(dir)
   const baseline = transcribe(input)
   if (!baseline.verified) throw new Error('训练对照未通过完整性检查')
@@ -25,7 +25,7 @@ function sample(dir: string, fft: Fourier) {
   }
 }
 
-function learn(rows: ReturnType<typeof sample>[]): Model {
+export function learn(rows: ReturnType<typeof sample>[]): Model {
   return {
     pitch: fit(rows.map((x) => x.pitch)).separate,
     renewal: fit(
