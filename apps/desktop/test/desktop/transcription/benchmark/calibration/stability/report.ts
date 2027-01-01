@@ -10,11 +10,21 @@ import { truth } from '../training.ts'
 import { learn, sample } from '../renewal/experiment.ts'
 import * as change from '../transition/experiment.ts'
 import * as selection from '../disagreement/experiment.ts'
+import * as timing from '../timing/experiment.ts'
 import { folds } from './folds.ts'
 import { stability } from './compare.ts'
 
-type Mode = 'renewal' | 'transition' | 'disagreement'
+type Mode = 'renewal' | 'transition' | 'disagreement' | 'timing'
 function predictions(train: string[], fft: Fourier, mode: Mode) {
+  if (mode === 'timing') {
+    const measurements = train.map(change.measure)
+    const models = folds(
+      train.map((dir, i) => timing.sample(dir, measurements[i]!, fft)),
+      (rows) => timing.learn(rows).timed,
+    )
+    return (input: Recording, i: number) =>
+      models[i]!.map((model) => transcribeDisagreement(input, model, measurements[i]!, fft))
+  }
   if (mode === 'disagreement') {
     const measurements = train.map(change.measure)
     const models = folds(
@@ -43,12 +53,12 @@ function predictions(train: string[], fft: Fourier, mode: Mode) {
 
 try {
   const option = process.argv[2]
-  const mode: Mode =
-    option === '--disagreement'
-      ? 'disagreement'
-      : option === '--transition'
-        ? 'transition'
-        : 'renewal'
+  const modes = new Map<string, Mode>([
+    ['--transition', 'transition'],
+    ['--disagreement', 'disagreement'],
+    ['--timing', 'timing'],
+  ])
+  const mode = (option && modes.get(option)) || 'renewal'
   const { train, holdout } = groups(process.argv.slice(mode === 'renewal' ? 2 : 3))
   if (holdout || train.length < 3) throw new Error('请只传入参与交叉复测的完整录音组')
   const engine = 'demucs-web/fft'

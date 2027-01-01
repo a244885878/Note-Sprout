@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
-import { width } from '../../../../../../electron/renderer/transcription/engine/calibration/transition/context.ts'
-import { transcribeTransition } from '../../../../../../electron/renderer/transcription/engine/calibration/transition/transcribe.ts'
+import {
+  timingWidth,
+  width,
+} from '../../../../../../electron/renderer/transcription/engine/calibration/transition/context.ts'
+import {
+  prepareTransition,
+  transcribeTransition,
+} from '../../../../../../electron/renderer/transcription/engine/calibration/transition/transcribe.ts'
 import { width as onset } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/measure.ts'
 import type { Fourier } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/phase.ts'
 import { transcribeRenewal } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/transcribe.ts'
@@ -92,4 +98,53 @@ it('零换键增量复现旧路径，不写回音高输入，拒绝错误参数�
   expect(() => transcribeTransition(r, { ...model, transition: [] }, local, fft)).toThrow()
   model.transition[2] = NaN
   expect(() => transcribeTransition(r, model, local, fft)).toThrow()
+})
+
+it('中心窗模型使用最后一列系数，两种布局不能混用', () => {
+  const notes = input()
+  const native = local.slice()
+  native.set([0, 0, 65, 0.5], 4 * 50)
+  const transition = Array<number>(timingWidth + 1).fill(0)
+  const model = {
+    pitch: [0, 0, 0, 0],
+    renewal: Array<number>(onset + 1).fill(0),
+    transition,
+    timing: true,
+  }
+  expect(transcribeTransition(notes, model, native, fft)).toEqual(
+    transcribeRenewal(notes, model, fft),
+  )
+  transition[timingWidth] = 4
+  const { e } = prepareTransition(notes, model, native, fft)
+  const edge = { repeat: 0, onset: 0, detached: false }
+  expect(e.transition!(50, 62, 65, edge)).toBe(1)
+  expect(e.transition!(51, 62, 65, edge)).toBe(1)
+  expect(e.transition!(52, 62, 65, edge)).toBe(0)
+  expect(() => prepareTransition(notes, { ...model, timing: false }, native, fft)).toThrow()
+  expect(() =>
+    prepareTransition(notes, { ...model, transition: transition.slice(0, width + 1) }, native, fft),
+  ).toThrow()
+})
+
+it('扩展窗口前后同一候选仍对应同一组和同一标签', () => {
+  const read = (timing: boolean) =>
+    examples(
+      input(),
+      local,
+      [
+        [0, 500, 62],
+        [500, 960, 65],
+      ],
+      [{ start: 0, end: 960 }],
+      timing,
+    )
+  const prior = read(false),
+    current = read(true)
+  const size = timingWidth + 2
+  expect(current.length / size).toBe(prior.length / (width + 2))
+  for (let i = 0; i < current.length; i += size) {
+    const j = (i / size) * (width + 2)
+    expect(current.slice(i, i + 25)).toEqual(prior.slice(j, j + 25))
+    expect(current.slice(i + 29, i + 45)).toEqual(prior.slice(j + 25, j + width + 2))
+  }
 })

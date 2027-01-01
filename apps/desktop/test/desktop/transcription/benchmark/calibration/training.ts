@@ -10,7 +10,7 @@ export function truth(dir: string): Trial {
 
 export type Model = { pooled: number[]; separate: number[] }
 
-type Adjustment = 'renewal' | 'transition.choice' | 'disagreement.interval'
+type Adjustment = 'renewal' | 'transition.choice' | 'transition.timing' | 'disagreement.interval'
 
 export function run(
   target: Adjustment | 'pitch' | 'transition.praat',

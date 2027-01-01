@@ -41,8 +41,8 @@ def estimate(samples, labels, first, group):
     return np.r_[opt.x[0] - mean @ slopes, slopes]
 
 
-def fit(rows):
-    if (rows.ndim != 2 or rows.shape[1] != 2 + WIDTH or not len(rows)
+def fit(rows, *, width=WIDTH):
+    if (rows.ndim != 2 or rows.shape[1] != 2 + width or not len(rows)
             or not np.isfinite(rows).all() or not np.isin(rows[:, :2], [0, 1]).all()
             or rows[0, 0] != 1):
         raise ValueError("换键训练布局、分组或标签错误")
@@ -52,9 +52,9 @@ def fit(rows):
     y, x = data[:, 1], data[:, 2:]
     if not np.array_equal(np.unique(np.add.reduceat(y, first)), [0, 1]):
         raise ValueError("需要同时有保持和换键，每帧至多选一个键")
-    # 保持原有测量的索引顺序。每个键有四个窗，每窗前两列是原有基频。
+    # 每个观测窗的前两列始终是原有基频。两次拟合必须使用同一时间分辨率。
     original = np.r_[np.arange(SHARED), SHARED + np.flatnonzero(
-        np.arange(WIDTH - SHARED) % CHANNELS < 2)]
+        np.arange(width - SHARED) % CHANNELS < 2)]
     baseline = estimate(x[:, original], y, first, group)
     updated = estimate(x, y, first, group)
     updated[np.r_[0, original + 1]] -= baseline

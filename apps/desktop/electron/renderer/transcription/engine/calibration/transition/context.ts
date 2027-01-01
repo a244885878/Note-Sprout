@@ -2,12 +2,19 @@ import type { Boundary } from '../../evidence/boundary.ts'
 import { keys, lowestKey, tick, type Frames } from '../../input.ts'
 
 // 与逐帧时序模型使用相同的左右观测窗。旧基频两路，额外的自相关和互相关各一路。
-const offsets = [-12, -4, 0, 4, 12]
+const bands = [
+  [-12, -4],
+  [-4, 0],
+  [0, 4],
+  [4, 12],
+] as const
+// 让四路测量都能看见紧贴换键点的左右各一帧，先对称平均再参与拟合。
+const centered = [...bands, [-1, 1] as const]
 const sources = 4
-const perKey = sources * (offsets.length - 1)
 const shared = 7
-export const pairWidth = 2 * perKey
+export const pairWidth = 2 * sources * bands.length
 export const width = shared + pairWidth
+export const timingWidth = shared + 2 * sources * centered.length
 
 export function validateNative(data: Float32Array, length: number) {
   if (!(data instanceof Float32Array) || data.length !== 4 * length)
@@ -25,8 +32,10 @@ function support(midi: number, strength: number, key: number) {
 }
 
 /** 同一时刻各路径共享前后窗。只按需测当前竞争键，可以乱序回放。 */
-export function pairContext(f: Frames, native: Float32Array, length: number) {
+export function pairContext(f: Frames, native: Float32Array, length: number, timing = false) {
   validateNative(native, length)
+  const windows = timing ? centered : bands
+  const perKey = sources * windows.length
   const measured = new Float32Array(perKey * keys)
   const seen = new Int32Array(keys).fill(-1)
   const sum = new Float64Array(sources)
@@ -34,9 +43,8 @@ export function pairContext(f: Frames, native: Float32Array, length: number) {
     const k = key - lowestKey
     const start = k * perKey
     if (seen[k] !== at) {
-      for (let band = 0; band < offsets.length - 1; band++) {
-        const left = offsets[band]!,
-          right = offsets[band + 1]!
+      for (let band = 0; band < windows.length; band++) {
+        const [left, right] = windows[band]!
         sum.fill(0)
         for (let d = left; d < right; d++) {
           const i = Math.max(0, Math.min(length - 1, at + d))
@@ -66,9 +74,9 @@ export function pairContext(f: Frames, native: Float32Array, length: number) {
   }
 }
 
-export function context(f: Frames, native: Float32Array, length: number) {
-  const pair = pairContext(f, native, length)
-  const row = new Float32Array(width)
+export function context(f: Frames, native: Float32Array, length: number, timing = false) {
+  const pair = pairContext(f, native, length, timing)
+  const row = new Float32Array(timing ? timingWidth : width)
   // 本帧的起音选项共享旧音，模型只能看相对距离和对候选的支持，不含曲名和绝对时码。
   return (at: number, from: number, to: number, edge: Boundary) => {
     const i = 3 * Math.min(f.syllables.length / 3 - 1, Math.round(((at + 0.5) * tick) / 20))

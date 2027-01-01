@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from .choice import WIDTH, fit, objective
+from .timing import TIMING_WIDTH
 
 
 class Choices(unittest.TestCase):
@@ -51,3 +52,20 @@ class Choices(unittest.TestCase):
             broken[i, j] = v
             with self.assertRaises(ValueError):
                 fit(broken)
+
+    def test_symmetric_window_has_a_matched_baseline(self):
+        rows = np.zeros((120, 2 + TIMING_WIDTH))
+        rows[::2, 0] = 1
+        rows[::4, 1] = 1
+        # 原有基频的中心窗已经完全给出目标，单凭新增的时间分辨率不应获得额外权重。
+        rows[:, -4] = rows[:, 1]
+        np.testing.assert_allclose(fit(rows, width=TIMING_WIDTH), 0., atol=1e-6)
+        rows[:, -4] = 0
+        rows[:, -1] = rows[:, 1]
+        weights = fit(rows, width=TIMING_WIDTH)
+        self.assertEqual(weights.shape, (1 + TIMING_WIDTH,))
+        self.assertGreater(weights[-1], 1)
+        with self.assertRaises(ValueError):
+            fit(rows)
+        with self.assertRaises(ValueError):
+            fit(rows[:, :2 + WIDTH], width=TIMING_WIDTH)

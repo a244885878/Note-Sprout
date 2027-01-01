@@ -16,11 +16,12 @@ export function examples(
   native: Float32Array,
   reference: Note[],
   sections: Excerpt[],
+  timing = false,
 ) {
   const { duration } = trainingRanges(input, reference, [], sections)
   const e = gather(input, duration)
   const frame = frames(e)
-  const read = context(input.vocal.frames, native, e.proposals.length)
+  const read = context(input.vocal.frames, native, e.proposals.length, timing)
   const data: number[] = []
   let j = 0
   for (const span of continuousSpans(sections)) {
