@@ -26,22 +26,13 @@ export function onsetOnly(
   }
 }
 
-// 诊断时提供参照时段，完全落在可见区间内的音才计入。
-// 对中间 60% 按实际持续时间取众数。无法发声与并列都不能算对。
-// 此处不看起音，所以不能与正常转谱 F1 比高低。
-export function pitchGivenIntervals(
-  reference: readonly Note[],
-  take: readonly Note[],
-  sections: readonly Excerpt[],
-) {
-  validate(reference)
+// 按输入时段的顺序取中间 60% 的时长众数。时段可以来自参照，也可以来自
+// 一个独立预测。音高轨有空白或多个键并列时保留原状。
+export function centralPitches(intervals: readonly Note[], take: readonly Note[]) {
+  validate(intervals)
   validate(take)
-  const spans = observedSpans(sections)
-  const out = { expected: 0, correct: 0, wrong: 0, empty: 0, tied: 0 }
   let first = 0
-  for (const [start, end, key] of reference) {
-    if (!spans.some((s) => s.start <= start && end <= s.end)) continue
-    out.expected++
+  return intervals.map(([start, end]) => {
     // 用五倍整数时钟，避免边缘的浮点舍入打破票数相同的情况。
     const left = 4 * start + end,
       right = start + 4 * end
@@ -54,9 +45,26 @@ export function pitchGivenIntervals(
       weights.set(k, (weights.get(k) ?? 0) + length)
     }
     const [best, next] = [...weights].sort((a, b) => b[1] - a[1])
-    if (!best) out.empty++
-    else if (best[1] === next?.[1]) out.tied++
-    else if (best[0] === key) out.correct++
+    if (!best) return 'empty' as const
+    return best[1] === next?.[1] ? ('tied' as const) : best[0]
+  })
+}
+
+// 提供参照时段时只计完整可见的音。此处不看起音，不能与正常转谱 F1 比高低。
+export function pitchGivenIntervals(
+  reference: readonly Note[],
+  take: readonly Note[],
+  sections: readonly Excerpt[],
+) {
+  const spans = observedSpans(sections)
+  const out = { expected: 0, correct: 0, wrong: 0, empty: 0, tied: 0 }
+  const pitches = centralPitches(reference, take)
+  for (const [i, [start, end, key]] of reference.entries()) {
+    if (!spans.some((s) => s.start <= start && end <= s.end)) continue
+    out.expected++
+    const pitch = pitches[i]!
+    if (pitch === 'empty' || pitch === 'tied') out[pitch]++
+    else if (pitch === key) out.correct++
     else out.wrong++
   }
   return out

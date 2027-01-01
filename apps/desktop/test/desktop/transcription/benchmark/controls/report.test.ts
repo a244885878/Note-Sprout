@@ -34,6 +34,8 @@ it('离线入口在同一帧上运行五组对照，缺测时不可返回部分�
       'vocal',
     ])
     expect(diagnosis[0].extra.paired.timing.hits).toBe(1)
+    expect(diagnosis[0].crossed.paired.all.pitch.baseline.correct).toBe(1)
+    expect(diagnosis[0].crossed.paired.fast.expected).toBe(0)
     expect(diagnosis[0].opportunities.hits).toBe(1)
     expect(raw).not.toContain(JSON.stringify(reference))
     save({ paired: reference })

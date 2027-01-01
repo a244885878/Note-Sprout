@@ -17,6 +17,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, help="SOME 推理源码压缩包")
     parser.add_argument("--seed", type=int, default=0, help="GAME 的试验编号")
+    parser.add_argument("--language", choices=["zh", "en", "ja", "yue"],
+                        help="GAME 实验组预先指定的语种，默认 zh")
     args = parser.parse_args()
     size = args.input.stat().st_size
     if size % 2 or not RATE <= size // 2 <= 360 * RATE:
@@ -27,10 +29,10 @@ def main():
         if args.seed < 0 or args.source:
             parser.error("GAME 需使用非负的试验编号，无需源码包")
         from models.game import load
-        engine = load(args.weights, args.seed)
+        engine = load(args.weights, args.seed, args.language or "zh")
     else:
-        if not args.source or args.seed:
-            parser.error("请提供固定版本的 SOME 源码包，该模型不改变试验编号")
+        if not args.source or args.seed or args.language:
+            parser.error("请提供固定版本的 SOME 源码包，该模型不接受语种或其他试验编号")
         from models.some import load
         engine = load(args.weights, args.source)
     pcm = np.fromfile(args.input, dtype="<i2").astype("float32") / 32768

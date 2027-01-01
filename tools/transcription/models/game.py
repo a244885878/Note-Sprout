@@ -1,5 +1,6 @@
 """独立运行 GAME small 的四个 ONNX 图。只读本地的官方 1.0.3 发布包。"""
 from contextlib import contextmanager
+import json
 from zipfile import ZipFile
 
 import numpy as np
@@ -36,9 +37,13 @@ def f32(x):
 
 
 @contextmanager
-def load(weights, seed):
+def load(weights, seed, language="zh"):
     check(weights, DIGEST)
     with ZipFile(weights) as package:
+        languages = json.loads(package.read("GAME-1.0.3-small-onnx/config.json"))["languages"]
+        if language not in languages:
+            raise ValueError("模型没有所指定的语种")
+        language_id = np.array([languages[language]], dtype=np.int64)
         encoder, segmenter, duration, pitch = (
             session(package, key) for key in ("encoder", "segmenter", "bd2dur", "estimator")
         )
@@ -52,7 +57,7 @@ def load(weights, seed):
         rng = np.random.default_rng([seed, origin])
         for step in range(8):
             (edges,) = segmenter.run(None, {
-                "x_seg": features, "language": np.array([4], dtype=np.int64),
+                "x_seg": features, "language": language_id,
                 "known_boundaries": known, "prev_boundaries": edges, "maskT": mask,
                 "threshold": f32(0.2), "radius": np.array(2, dtype=np.int64),
                 "t": f32([step / 8]),

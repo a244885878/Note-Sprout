@@ -10,6 +10,7 @@ import { gather } from '../../../../../electron/renderer/transcription/engine/ev
 import { transcribe } from '../../../../../electron/renderer/transcription/engine/transcribe.ts'
 import { evaluate, type Trial } from '../experiment.ts'
 import { onsetOnly, pitchGivenIntervals, proposalAccess } from './parts.ts'
+import { crossBoundaries } from './crossed.ts'
 import { paths } from './sources.ts'
 import { withoutSimilarity } from './isolated.ts'
 
@@ -52,6 +53,20 @@ function run(folder: string) {
     throw new Error('完整对照未通过校验')
   const { proposals, matches } = gather(r, duration)
   const trial = { reference, sections, tracks: { ...tracks, ...controls } }
+  const crossed = Object.fromEntries(
+    Object.entries(trial.tracks).map(([name, track]) => [
+      name,
+      {
+        all: crossBoundaries(reference, track, trial.tracks, sections),
+        fast: crossBoundaries(
+          reference,
+          track,
+          trial.tracks,
+          sections.filter((s) => s.kind === 'fast'),
+        ),
+      },
+    ]),
+  )
   const extra = Object.fromEntries(
     Object.entries(trial.tracks).map(([key, track]) => [
       key,
@@ -65,6 +80,7 @@ function run(folder: string) {
     trial,
     diagnosis: {
       extra,
+      crossed,
       opportunities: proposalAccess(reference, controls.paired, sections, proposals),
       similarFrames: matches.weight.reduce((count, v) => count + Number(v > 0), 0),
     },
