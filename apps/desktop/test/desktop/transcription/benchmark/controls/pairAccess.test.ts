@@ -9,6 +9,28 @@ const ref: Note[] = [
 const sections = [{ start: 0, end: 300 }]
 const frames = (): number[][] => Array.from({ length: 30 }, () => [])
 
+it('相邻窗口与独立评分使用同一个起音容差，留白处不跨窗', () => {
+  const p = frames()
+  p[11] = [61]
+  p[18] = [61]
+  const joint = [
+    { start: 0, end: 110 },
+    { start: 110, end: 300 },
+  ]
+  expect(pairAccess(ref, ref, joint, p).intact.ordered).toBe(1)
+  expect(
+    pairAccess(
+      ref,
+      ref,
+      [
+        { start: 0, end: 110 },
+        { start: 111, end: 300 },
+      ],
+      p,
+    ).intact.ordered,
+  ).toBe(0)
+})
+
 it('一个候选帧不能解释两次同键发声，两个不同帧能按顺序覆盖', () => {
   const p = frames()
   p[14] = [61]
