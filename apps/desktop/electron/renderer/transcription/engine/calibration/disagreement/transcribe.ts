@@ -87,7 +87,18 @@ export function transcribeDisagreement(
   fft: Fourier,
   signal?: AbortSignal,
 ) {
+  const { e, duration } = prepareDisagreement(input, model, native, fft, signal)
+  return decide(input, e, duration, signal)
+}
+
+export function prepareDisagreement(
+  input: Recording,
+  model: DisagreementModel,
+  native: Float32Array,
+  fft: Fourier,
+  signal?: AbortSignal,
+) {
   const { e, duration } = prepareTransition(input, model, native, fft, signal)
   calibrateDisagreement(input.vocal.frames, e, native, model.disagreement, signal)
-  return decide(input, e, duration, signal)
+  return { e, duration }
 }

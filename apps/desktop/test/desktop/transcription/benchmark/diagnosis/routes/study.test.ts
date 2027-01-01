@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { pair } from '../../../engine/fixture'
 import type { Note } from '../../alignment'
-import { study } from './study'
+import { gather } from '../../../../../../electron/renderer/transcription/engine/evidence/blend'
+import { transcribe } from '../../../../../../electron/renderer/transcription/engine/transcribe'
+import { study, studyPrepared } from './study'
 
 const ref: Note[] = [
   [80, 240, 60],
@@ -79,4 +81,49 @@ it('离线入口不输出文件、参照、候选路径和谱面，复核遮蔽�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('以旧谱的遗漏定位找回的共用起点，一次禁用同时复核两对，不输出原谱', () => {
+  const source = pair(800, [
+    { at: 60, end: 240, key: 60 },
+    { at: 240, end: 420, key: 64 },
+    { at: 420, end: 640, key: 62 },
+  ])
+  const expected = transcribe(source).notes
+  expect(expected).toHaveLength(3)
+  const before = [expected[0]!, expected[2]!]
+  const compare = (original: Note[], now: Note[]) =>
+    studyPrepared(gather(source, 800), 800, expected, sections, {
+      contrast: { before: original, expected: now },
+    })
+  const result = compare(before, expected)
+  expect(result.items.map((r) => r.comparison)).toEqual([
+    { ordinal: 1, was: false, excluded: [1] },
+    { ordinal: 2, was: false, excluded: [1] },
+  ])
+  expect(result.exclusions).toHaveLength(1)
+  const alt = result.exclusions![0]!
+  expect(alt.effect.lost).toBe(2)
+  expect(alt.gap).toBeGreaterThan(0)
+  expect(result.items.every((r) => r.intact && r.covered && r.timed)).toBe(true)
+  expect(JSON.stringify(result)).not.toMatch(
+    /"notes"|"key"|"from"|"until"|"expected"|"reference"|"start"/,
+  )
+  expect(compare(expected, expected).items).toEqual([])
+  expect(() => compare(expected, before)).toThrow(/重放/)
+  expect(() =>
+    compare(
+      before,
+      expected.map(([a, b, k]) => [a, b, k + 1]),
+    ),
+  ).toThrow(/重放/)
+})
+
+it('旧谱已连对但新路径丢失时显示原位置，不计为已找回的起点', () => {
+  const input = voice()
+  const contrast = { before: ref, expected: transcribe(input).notes }
+  const r = studyPrepared(gather(input, 700), 700, ref, sections, { contrast })
+  expect(r.items.map((q) => q.comparison?.was)).toEqual([true, true])
+  expect(r.exclusions).toEqual([])
+  expect(r.failedStarts).toBe(2)
 })

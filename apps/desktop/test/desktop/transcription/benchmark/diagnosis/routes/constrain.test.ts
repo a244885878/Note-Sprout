@@ -94,3 +94,33 @@ it('空白没有强行填音，取消时不返回部分路径', () => {
   expect(c.constrain(key(10, 60), key(20, 61))).toBeUndefined()
   expect(() => replay(e, 700, AbortSignal.abort())).toThrow()
 })
+
+it('反向复查只禁用窗内该键的起音，不截断早先的延音或改变其他键的资格', () => {
+  const e = gather(
+    pair(800, [
+      { at: 60, end: 340, key: 60 },
+      { at: 340, end: 720, key: 64 },
+    ]),
+    800,
+  )
+  const signal = new AbortController()
+  const c = replay(e, 800, signal.signal)
+  const original = structuredClone(c.base)
+  const a = c.base.notes[0]!,
+    b = c.base.notes[1]!
+  const span = { from: b.start.at - 5, until: b.start.at + 6, key: b.key }
+  const removed = c.exclude(span)
+  expect(removed.gap).toBeGreaterThan(0)
+  expect(
+    removed.result.notes.some(
+      (n) => n.key === b.key && n.start.at >= span.from && n.start.at < span.until,
+    ),
+  ).toBe(false)
+  expect(Object.values(removed.parts).reduce((s, v) => s + v, 0)).toBeCloseTo(removed.gap, 7)
+  expect(c.exclude({ ...span, key: a.key }).result).toEqual(original)
+  expect(c.exclude({ ...span, until: b.start.at }).result).toEqual(original)
+  expect(c.base).toEqual(original)
+  expect(c.exclude(span)).toEqual(removed)
+  signal.abort()
+  expect(() => c.exclude(span)).toThrow()
+})

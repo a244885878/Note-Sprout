@@ -111,5 +111,27 @@ export function replay(
     }
     return { tried, feasible, bestGap: feasible ? best : null }
   }
-  return { base, original, constrain, enumerate }
+  // 对已找回的起点做反向对照。按原顺序重放所有入口，只禁用该键在指定窗内的
+  // 新起音，不改变发声收益，不阻止早先起音的延续，也不删除成谱中的音。
+  function exclude(t: Target) {
+    const branch = frontier(e, duration, 'initial', undefined, mode)
+    for (const frame of clock) {
+      const i = frame.i
+      if (i % 128 === 0) signal?.throwIfAborted()
+      branch.offer(frame, (key, start) => {
+        if (key !== t.key || i < t.from || i >= t.until) branch.enter(key, start)
+      })
+      branch.advance(frame)
+    }
+    const result = branch.finish()
+    if (
+      result.notes.some(
+        ({ key, start }) => key === t.key && start.at >= t.from && start.at < t.until,
+      )
+    )
+      throw new Error('禁用的起音仍在回溯路径中')
+    const alternate = account(e, clock, duration, result)
+    return { result, gap: base.value - result.value, parts: difference(original, alternate) }
+  }
+  return { base, original, constrain, enumerate, exclude }
 }

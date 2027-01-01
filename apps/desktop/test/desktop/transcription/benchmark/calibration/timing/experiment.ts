@@ -1,4 +1,8 @@
-import { transcribeDisagreement } from '../../../../../../electron/renderer/transcription/engine/calibration/disagreement/transcribe.ts'
+import { studyPrepared } from '../../diagnosis/routes/study.ts'
+import {
+  prepareDisagreement,
+  transcribeDisagreement,
+} from '../../../../../../electron/renderer/transcription/engine/calibration/disagreement/transcribe.ts'
 import type { Fourier } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/phase.ts'
 import { transcribe } from '../../../../../../electron/renderer/transcription/engine/transcribe.ts'
 import { recording } from '../../controls/measurement.ts'
@@ -26,7 +30,9 @@ export function learn(rows: ReturnType<typeof sample>[]) {
   return { prior, timed: { ...prior, timing: true, transition } }
 }
 
-export function compare(args: string[], fft: Fourier): Trial[] {
+export type Review = ReturnType<typeof studyPrepared> | null
+
+export function compare(args: string[], fft: Fourier, review?: (result: Review) => void): Trial[] {
   const { train, test, holdout } = groups(args)
   const observations = train.map(measure)
   const rows = train.map((dir, i) => sample(dir, observations[i]!, fft))
@@ -41,6 +47,17 @@ export function compare(args: string[], fft: Fourier): Trial[] {
     if (!paired.verified || !selection.verified || !timing.verified)
       throw new Error('整曲预测不完整')
     const { reference, sections } = truth(dir)
+    if (review) {
+      const fast = sections.filter((s) => s.kind === 'fast')
+      if (fast.length) {
+        const { e, duration } = prepareDisagreement(input, models.timed, native, fft)
+        review(
+          studyPrepared(e, duration, reference, fast, {
+            contrast: { before: paired.notes, expected: timing.notes },
+          }),
+        )
+      } else review(null)
+    }
     return {
       reference,
       sections,
