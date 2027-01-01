@@ -23,6 +23,11 @@ it('在原先胜出的路径上重放两音，逐项总分一致且不改原路�
   const left = key(a.start.at, a.key),
     right = key(b.start.at, b.key)
   expect(connected(c.base, left, right)).toBe(true)
+  const wrong = { ...right, key: right.key + 1 }
+  expect(connected(c.base, left, wrong)).toBe(false)
+  expect(connected(c.base, left, wrong, 'timing')).toBe(true)
+  const last = c.base.notes[2]!
+  expect(connected(c.base, left, key(last.start.at, last.key), 'timing')).toBe(false)
   const force = c.constrain(left, right)!
   expect(force.gap).toBeCloseTo(0, 8)
   expect(Object.values(force.parts).every((x) => Math.abs(x) < 1e-8)).toBe(true)
@@ -45,6 +50,7 @@ it('同键再起必须用两个不同候选，单个长音不能命中两次', (
   const left = key(12, 60),
     right = key(20, 60)
   expect(connected(c.base, left, right)).toBe(false)
+  expect(connected(c.base, left, right, 'timing')).toBe(false)
   const forced = c.constrain(left, right)!
   expect(forced.gap).toBeGreaterThan(0)
   expect(forced.parts.repeat).toBeGreaterThan(0)

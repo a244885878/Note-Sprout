@@ -19,11 +19,16 @@ export function target([at, , key]: Note, span: { start: number; end: number }):
   }
 }
 
-function hit(at: number, key: number, t: Target) {
-  return at >= t.from && at < t.until && key === t.key
-}
-
-export function connected({ notes }: Route, left: Target, right: Target) {
+// 只看时间时仍需要两个不同的相邻起点，不能借一次长音兼作两次弹奏。
+export function connected(
+  { notes }: Route,
+  left: Target,
+  right: Target,
+  mode: 'notes' | 'timing' = 'notes',
+) {
+  function hit(at: number, key: number, t: Target) {
+    return at >= t.from && at < t.until && (mode === 'timing' || key === t.key)
+  }
   return notes.some(({ key, start }, i) => {
     const a = notes[i - 1]
     return (

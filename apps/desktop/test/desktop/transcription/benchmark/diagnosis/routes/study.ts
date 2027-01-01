@@ -114,6 +114,7 @@ export function study(
       tight,
       regular,
       covered,
+      timed: covered || connected(search.base, a, b, 'timing'),
       anchors: options.enumerate && !intact ? search.enumerate(a, b) : undefined,
       first: current(first),
       second: current(second),

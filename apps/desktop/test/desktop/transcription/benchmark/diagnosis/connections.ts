@@ -21,6 +21,10 @@ function changes() {
   return { retained: 0, recovered: 0, lost: 0, failed: 0 }
 }
 
+function transition(before: boolean, after: boolean) {
+  return before ? (after ? 'retained' : 'lost') : after ? 'recovered' : 'failed'
+}
+
 export function compareConnections() {
   return {
     before: connections(),
@@ -28,6 +32,7 @@ export function compareConnections() {
     rapid: changes(),
     tight: changes(),
     repeated: changes(),
+    runs: { isolated: changes(), longer: changes() },
   }
 }
 
@@ -38,18 +43,41 @@ export function observeConnections(
   to: readonly Note[],
 ) {
   const prior = new Map<number, boolean>()
+  let previous: number | undefined
+  let links = 0,
+    allBefore = true,
+    allAfter = true
+  // 相邻对只有共用一个参照起点才属于同一串。串内任一处中断都不能算完整。
+  // 按参照划分，避免漏了中间音以后反而多算两串较短的成功。
+  function finish() {
+    if (!links) return
+    const bucket = links === 1 ? counts.runs.isolated : counts.runs.longer
+    bucket[transition(allBefore, allAfter)]++
+    links = 0
+    previous = undefined
+    allBefore = allAfter = true
+  }
   const before = inspectConnections(from, counts.before, ({ second, intact }) => {
     prior.set(second[0], intact)
   })
-  const after = inspectConnections(to, counts.after, ({ second, intact, tight, repeated }) => {
-    const old = prior.get(second[0])
-    if (old === undefined) throw new Error('两次比较需要同一组相邻参照音。')
-    const state = old ? (intact ? 'retained' : 'lost') : intact ? 'recovered' : 'failed'
-    counts.rapid[state]++
-    if (tight) counts.tight[state]++
-    if (repeated) counts.repeated[state]++
-  })
-  return { before, after }
+  const after = inspectConnections(
+    to,
+    counts.after,
+    ({ first, second, intact, tight, repeated }) => {
+      const old = prior.get(second[0])
+      if (old === undefined) throw new Error('两次比较需要同一组相邻参照音。')
+      if (previous !== first[0]) finish()
+      previous = second[0]
+      links++
+      allBefore &&= old
+      allAfter &&= intact
+      const state = transition(old, intact)
+      counts.rapid[state]++
+      if (tight) counts.tight[state]++
+      if (repeated) counts.repeated[state]++
+    },
+  )
+  return { before, after, finish }
 }
 
 // 在原有的一对一配对上核对连续两个起音。这里只做诊断，不改变主指标或生产识别。

@@ -37,6 +37,7 @@ it('总数相同也能识别换掉的相邻对，同时按同键与速度分组'
   expect(adjacent.rapid).toEqual({ retained: 0, lost: 1, recovered: 1, failed: 0 })
   expect(adjacent.tight).toEqual({ retained: 0, lost: 1, recovered: 0, failed: 0 })
   expect(adjacent.repeated).toEqual(adjacent.tight)
+  expect(adjacent.runs.longer).toEqual({ retained: 0, lost: 0, recovered: 0, failed: 1 })
 })
 
 it('同一时刻在不同录音中分别计数，被遮蔽的连接不参加得失统计', () => {
@@ -47,6 +48,25 @@ it('同一时刻在不同录音中分别计数，被遮蔽的连接不参加得�
   expect(trusted.adjacent.rapid).toEqual({ retained: 1, lost: 0, recovered: 0, failed: 1 })
   expect(all.adjacent.rapid).toEqual({ retained: 2, lost: 0, recovered: 0, failed: 2 })
   expect(trusted.adjacent.repeated).toEqual({ retained: 0, lost: 0, recovered: 0, failed: 0 })
+  expect(trusted.adjacent.runs.isolated).toEqual(trusted.adjacent.rapid)
+  expect(all.adjacent.runs.longer).toEqual({ retained: 1, recovered: 0, lost: 0, failed: 1 })
+})
+
+it('按最长连续参照片段逐串核对，丢失的整串和新找回的两音分别统计', () => {
+  const more: Note[] = [...reference, [1200, 1300, 63], [1300, 1430, 62]]
+  const { trusted } = diagnose(
+    [
+      {
+        reference: more,
+        sections: [{ start: 0, end: 1500, kind: 'fast' }],
+        tracks: { a: reference, b: more.slice(1) },
+      },
+    ],
+    'a',
+    'b',
+  )
+  expect(trusted.adjacent.runs.isolated).toEqual({ retained: 0, recovered: 1, lost: 0, failed: 0 })
+  expect(trusted.adjacent.runs.longer).toEqual({ retained: 0, recovered: 0, lost: 1, failed: 0 })
 })
 
 it('两侧都命中也要检查中间多音和断连', () => {

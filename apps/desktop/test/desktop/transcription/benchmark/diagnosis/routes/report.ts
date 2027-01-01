@@ -4,15 +4,18 @@ import { checkDistinct, recording } from '../../controls/measurement.ts'
 import type { Trial } from '../../experiment.ts'
 import { study } from './study.ts'
 import { reviewPitch } from '../../controls/independent/pitch.ts'
+import { reviewAttacks } from '../../controls/independent/attacks.ts'
 
 try {
   const args = process.argv.slice(2)
   const includeHits = args.includes('--all-pairs')
   const wide = args.includes('--include-disputed')
   const pitch = args.includes('--pitch')
+  const attacks = args.includes('--attacks')
   const enumerate = args.includes('--enumerate')
   const dirs = args.filter(
-    (s) => !['--all-pairs', '--include-disputed', '--pitch', '--enumerate'].includes(s),
+    (s) =>
+      !['--all-pairs', '--include-disputed', '--pitch', '--enumerate', '--attacks'].includes(s),
   )
   if (!dirs.length) throw new Error()
   checkDistinct(dirs)
@@ -29,8 +32,11 @@ try {
       enumerate,
       onFailedStart: (note) => missed.push(note),
     })
-    if (!pitch) return result
-    return { ...result, pitch: reviewPitch(input, reference, ranges, missed) }
+    return {
+      ...result,
+      pitch: pitch ? reviewPitch(input, reference, ranges, missed) : undefined,
+      attacks: attacks ? reviewAttacks(input, reference, ranges, missed) : undefined,
+    }
   })
   process.stdout.write(JSON.stringify({ includeHits, wide, results }) + '\n')
 } catch {

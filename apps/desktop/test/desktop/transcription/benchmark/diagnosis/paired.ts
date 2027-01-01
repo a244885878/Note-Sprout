@@ -65,6 +65,7 @@ function paired(trials: readonly Trial[], from: string, to: string, trusted: boo
       if (hit && Math.abs(hit[2] - note[2]) === 1) adjacentWrong++
       midpoint[state][middle(take, note, end)]++
     })
+    observe.finish()
     countVoiced(voicedMs, reference, tracks[from]!, take, ranges)
     return { before, after }
   })
