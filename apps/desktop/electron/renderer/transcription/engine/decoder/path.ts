@@ -101,7 +101,7 @@ export function frontier(
     let from = contact === undefined ? paths : contacts(e, history, i, contact)
     if (maxGap !== undefined) from = from.filter((p) => i - p.last!.end <= maxGap)
     for (const { key, edge, core, burst } of regular) {
-      const start = begin(from, rest, key, i, edge, step)
+      const start = begin(from, rest, key, i, edge, step, e.transition)
       if (core) start.core = core
       if (burst) start.burst = burst
       add(key, start)
@@ -115,14 +115,14 @@ export function frontier(
     }
     if (head) {
       // 字头本身解释了短时间的弱基频，不能同时延长前一音。
-      const start = begin(paths, rest, head.key, i, head.edge)
+      const start = begin(paths, rest, head.key, i, head.edge, undefined, e.transition)
       start.value += head.credit
       start.until = head.until
       start.leadIn = head.span
       add(head.key, start)
     }
     if (turn) {
-      const start = begin(from, rest, turn.key, i, turn.edge)
+      const start = begin(from, rest, turn.key, i, turn.edge, undefined, e.transition)
       if (!turn.connected || (start.previous?.end === i && start.previous.key !== turn.key)) {
         start.value += turn.credit
         start.until = turn.until

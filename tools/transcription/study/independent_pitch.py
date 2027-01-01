@@ -1,10 +1,10 @@
-"""离线诊断专用。只从标准输入读入分轨或混音，不接受参照、歌词或预测。"""
+"""本机独立测音。只接收分轨或混音，不接受参照、歌词或预测。"""
 import sys
 
 import numpy as np
 
 
-def measure(pcm):
+def tracks(pcm):
     import parselmouth as pm
 
     if pcm.ndim != 1 or not 662 <= len(pcm) <= 360 * 22050:
@@ -16,10 +16,15 @@ def measure(pcm):
         hz = pitch.selected_array["frequency"]
         midi = np.where(hz > 0, 69 + 12 * np.log2(np.maximum(hz, 1.) / 440), 0)
         # 两种方法的帧原点不同，保留原生时钟，不能只按帧下标配对。
-        rows.append(np.column_stack((pitch.xs() * 1000, midi)))
+        rows.append(np.column_stack((pitch.xs() * 1000, midi, pitch.selected_array["strength"])))
     if not all(np.isfinite(data).all() for data in rows):
         raise ValueError("音高测量失败")
     return rows
+
+
+def measure(pcm):
+    """保留诊断工具原来的时间和音高双列协议。"""
+    return [lane[:, :2] for lane in tracks(pcm)]
 
 
 if __name__ == "__main__":

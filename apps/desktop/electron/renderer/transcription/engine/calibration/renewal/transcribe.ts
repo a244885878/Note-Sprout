@@ -14,6 +14,11 @@ export function transcribeRenewal(
   fft: Fourier,
   signal?: AbortSignal,
 ) {
+  const { e, duration } = prepare(input, model, fft, signal)
+  return decide(input, e, duration, signal)
+}
+
+export function prepare(input: Recording, model: Model, fft: Fourier, signal?: AbortSignal) {
   const duration = checkRecording(input, signal)
   const w = Float64Array.from(model.renewal)
   if (w.length !== 1 + width || !w.every(Number.isFinite)) throw new Error('重起校准参数不完整')
@@ -27,5 +32,5 @@ export function transcribeRenewal(
     if (!Number.isFinite(value)) throw new Error('重起校准超出数值范围')
     return value
   }
-  return decide(input, e, duration, signal)
+  return { e, duration }
 }

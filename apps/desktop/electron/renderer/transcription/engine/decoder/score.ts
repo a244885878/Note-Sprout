@@ -104,6 +104,7 @@ export function begin(
   i: number,
   edge: Boundary,
   step?: Step,
+  transition?: Evidence['transition'],
 ): Start {
   let stepSupport = 0
   let fee = 5.4 - 3.25 * edge.onset
@@ -120,7 +121,9 @@ export function begin(
     // 只减免已复核的这一对键的转换代价。短音的时长、起音和
     // 每一帧是否在该键上发声仍与其余路径一起比较。
     const support = step && step.from === last.key && step.to === key ? step.confidence : 0
-    const paid = support ? Math.max(0.18, cost - 5.8 * support) : cost
+    const feeBefore = support ? Math.max(0.18, cost - 5.8 * support) : cost
+    const delta = transition && jump && last.end === i ? transition(i, last.key, key, edge) : 0
+    const paid = feeBefore - delta
     if (path.value - paid > value) {
       fee = paid
       stepSupport = support

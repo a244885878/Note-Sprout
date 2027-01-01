@@ -15,6 +15,8 @@ import type { Boundary } from './boundary.ts'
 export type Evidence = {
   /** 可选的同键重新发声对数优势。逐帧读取，不能依据已选音符修改。 */
   renewal?: (frame: number, edge: Boundary) => number
+  /** 同时有保持和换键两种选择时，额外基频测量给换键带来的对数优势。 */
+  transition?: (frame: number, from: number, to: number, edge: Boundary) => number
   vocal: Lane
   bursts: (Burst | undefined)[]
   mix: Lane

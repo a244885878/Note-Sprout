@@ -1,25 +1,45 @@
 import { transcribeRenewal } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/transcribe.ts'
+import { transcribeTransition } from '../../../../../../electron/renderer/transcription/engine/calibration/transition/transcribe.ts'
+import type { Fourier } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/phase.ts'
+import type { Recording } from '../../../../../../electron/renderer/transcription/engine/input.ts'
 import { transcribe } from '../../../../../../electron/renderer/transcription/engine/transcribe.ts'
 import { recording } from '../../controls/measurement.ts'
 import { groups } from '../../sequence/groups.ts'
 import { truth } from '../training.ts'
 import { learn, sample } from '../renewal/experiment.ts'
+import * as change from '../transition/experiment.ts'
 import { folds } from './folds.ts'
 import { stability } from './compare.ts'
 
-try {
-  const { train, holdout } = groups(process.argv.slice(2))
-  if (holdout || train.length < 3) throw new Error('请只传入参与交叉复测的完整录音组')
-  const engine = 'demucs-web/fft'
-  const { fft } = await import(/* @vite-ignore */ engine)
+function predictions(train: string[], fft: Fourier, transition: boolean) {
+  if (transition) {
+    const measurements = train.map(change.measure)
+    const models = folds(
+      train.map((dir, i) => change.sample(dir, measurements[i]!, fft)),
+      change.learn,
+    )
+    return (input: Recording, i: number) =>
+      models[i]!.map((model) => transcribeTransition(input, model, measurements[i]!, fft))
+  }
   const models = folds(
     train.map((dir) => sample(dir, fft)),
     learn,
   )
+  return (input: Recording, i: number) =>
+    models[i]!.map((model) => transcribeRenewal(input, model, fft))
+}
+
+try {
+  const transition = process.argv[2] === '--transition'
+  const { train, holdout } = groups(process.argv.slice(transition ? 3 : 2))
+  if (holdout || train.length < 3) throw new Error('请只传入参与交叉复测的完整录音组')
+  const engine = 'demucs-web/fft'
+  const { fft } = await import(/* @vite-ignore */ engine)
+  const predict = predictions(train, fft, transition)
   const rows = train.map((dir, i) => {
     const input = recording(dir)
     const original = transcribe(input)
-    const takes = models[i]!.map((model) => transcribeRenewal(input, model, fft))
+    const takes = predict(input, i)
     if (!original.verified || takes.some((q) => !q.verified)) throw new Error('预测不完整')
     const { reference, sections } = truth(dir)
     const dense = sections.filter((s) => s.kind === 'fast')
