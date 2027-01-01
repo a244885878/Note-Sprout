@@ -13,10 +13,16 @@ import { trainingRanges } from '../examples.ts'
 
 /** 声音提供哪些起点由候选生成器决定。训练时只看参照键存在的发声帧，
  * 在同一键上区分新起音与延续。可判区首帧不知道左边是否发声，故跳过。 */
-export function examples(input: Recording, reference: Note[], sections: Excerpt[], fft: Fourier) {
+export function examples(
+  input: Recording,
+  reference: Note[],
+  sections: Excerpt[],
+  fft: Fourier,
+  texture = false,
+) {
   const { duration } = trainingRanges(input, reference, [], sections)
   const e = gather(input, duration)
-  const read = measures(input.vocal.frames, e.proposals.length, fft)
+  const read = measures(input.vocal.frames, e.proposals.length, fft, undefined, texture)
   const frame = frames(e)
   let j = 0
   const result: number[] = []

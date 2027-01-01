@@ -5,14 +5,19 @@ import { compare, type Review } from './experiment.ts'
 try {
   const engine = 'demucs-web/fft'
   const { fft } = await import(/* @vite-ignore */ engine)
-  const routes: Review[] | undefined = process.argv[2] === '--routes' ? [] : undefined
-  const rows = compare(process.argv.slice(routes ? 3 : 2), fft, routes && ((r) => routes.push(r)))
+  const args = process.argv.slice(2)
+  const texture = args[0] === '--texture'
+  if (texture) args.shift()
+  const routes: Review[] | undefined = args[0] === '--routes' ? [] : undefined
+  if (routes) args.shift()
+  const rows = compare(args, fft, routes && ((r) => routes.push(r)), texture)
+  const current = texture ? 'texture' : 'timing'
   const fast = rows.map((t) => ({ ...t, sections: t.sections.filter((x) => x.kind === 'fast') }))
   const result = {
     scores: evaluate(rows),
     routes,
-    timing: diagnose(fast, 'paired', 'timing'),
-    contribution: diagnose(fast, 'selection', 'timing'),
+    [current]: diagnose(fast, 'paired', current),
+    contribution: diagnose(fast, texture ? 'timing' : 'selection', current),
   }
   process.stdout.write(JSON.stringify(result) + '\n')
 } catch {

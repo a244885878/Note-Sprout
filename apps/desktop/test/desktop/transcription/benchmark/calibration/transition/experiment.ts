@@ -32,8 +32,8 @@ export function measure(dir: string) {
   return native
 }
 
-export function sample(dir: string, native: Float32Array, fft: Fourier) {
-  const base = waveform(dir, fft)
+export function sample(dir: string, native: Float32Array, fft: Fourier, texture = false) {
+  const base = waveform(dir, fft, texture)
   const { reference, sections } = truth(dir)
   const rows = examples(recording(dir), native, reference, sections)
   return { ...base, transition: Buffer.from(rows.buffer) }

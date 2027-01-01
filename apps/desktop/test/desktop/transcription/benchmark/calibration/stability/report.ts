@@ -14,13 +14,16 @@ import * as timing from '../timing/experiment.ts'
 import { folds } from './folds.ts'
 import { stability } from './compare.ts'
 
-type Mode = 'renewal' | 'transition' | 'disagreement' | 'timing'
+type Mode = 'renewal' | 'transition' | 'disagreement' | 'timing' | 'texture'
 function predictions(train: string[], fft: Fourier, mode: Mode) {
-  if (mode === 'timing') {
+  if (mode === 'timing' || mode === 'texture') {
+    const texture = mode === 'texture'
+    if (texture && train.length < 4) throw new Error('帧内两两留出需要至少四份录音')
+    const calibrate = texture ? timing.learnTexture : timing.learn
     const measurements = train.map(change.measure)
     const models = folds(
-      train.map((dir, i) => timing.sample(dir, measurements[i]!, fft)),
-      (rows) => timing.learn(rows).timed,
+      train.map((dir, i) => timing.sample(dir, measurements[i]!, fft, texture)),
+      (rows) => calibrate(rows).timed,
     )
     return (input: Recording, i: number) =>
       models[i]!.map((model) => transcribeDisagreement(input, model, measurements[i]!, fft))
@@ -57,6 +60,7 @@ try {
     ['--transition', 'transition'],
     ['--disagreement', 'disagreement'],
     ['--timing', 'timing'],
+    ['--texture', 'texture'],
   ])
   const mode = (option && modes.get(option)) || 'renewal'
   const { train, holdout } = groups(process.argv.slice(mode === 'renewal' ? 2 : 3))

@@ -11,18 +11,18 @@ import { groups } from '../../sequence/groups.ts'
 import { examples as pairs } from '../examples.ts'
 import { fit, truth } from '../training.ts'
 import { examples } from './examples.ts'
+import { split } from '../texture/rows.ts'
 
-export function sample(dir: string, fft: Fourier) {
+export function sample(dir: string, fft: Fourier, texture = false) {
   const input = recording(dir)
   const baseline = transcribe(input)
   if (!baseline.verified) throw new Error('训练对照未通过完整性检查')
   const { reference, sections } = truth(dir)
   const pitch = pairs(input, reference, baseline.notes, sections)
   if (!pitch.length) throw new Error('录音缺少逐键校准测量')
-  return {
-    pitch: Buffer.from(pitch.buffer),
-    renewal: Buffer.from(examples(input, reference, sections, fft).buffer),
-  }
+  const rows = examples(input, reference, sections, fft, texture)
+  const signal = texture ? split(rows) : { renewal: Buffer.from(rows.buffer), texture: undefined }
+  return { pitch: Buffer.from(pitch.buffer), ...signal }
 }
 
 export function learn(rows: ReturnType<typeof sample>[]): Model {

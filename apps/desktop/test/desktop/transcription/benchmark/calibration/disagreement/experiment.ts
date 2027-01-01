@@ -12,8 +12,8 @@ import { fit, truth } from '../training.ts'
 import * as change from '../transition/experiment.ts'
 import { examples } from './examples.ts'
 
-export function sample(dir: string, native: Float32Array, fft: Fourier) {
-  const base = change.sample(dir, native, fft)
+export function sample(dir: string, native: Float32Array, fft: Fourier, texture = false) {
+  const base = change.sample(dir, native, fft, texture)
   const { reference, sections } = truth(dir)
   const rows = examples(recording(dir), native, reference, sections)
   return { ...base, disagreement: Buffer.from(rows.buffer) }
