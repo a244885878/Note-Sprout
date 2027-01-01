@@ -6,7 +6,8 @@ const offsets = [-12, -4, 0, 4, 12]
 const sources = 4
 const perKey = sources * (offsets.length - 1)
 const shared = 7
-export const width = shared + 2 * perKey
+export const pairWidth = 2 * perKey
+export const width = shared + pairWidth
 
 export function validateNative(data: Float32Array, length: number) {
   if (!(data instanceof Float32Array) || data.length !== 4 * length)
@@ -24,11 +25,10 @@ function support(midi: number, strength: number, key: number) {
 }
 
 /** 同一时刻各路径共享前后窗。只按需测当前竞争键，可以乱序回放。 */
-export function context(f: Frames, native: Float32Array, length: number) {
+export function pairContext(f: Frames, native: Float32Array, length: number) {
   validateNative(native, length)
   const measured = new Float32Array(perKey * keys)
   const seen = new Int32Array(keys).fill(-1)
-  const row = new Float32Array(width)
   const sum = new Float64Array(sources)
   function capture(at: number, key: number) {
     const k = key - lowestKey
@@ -56,6 +56,19 @@ export function context(f: Frames, native: Float32Array, length: number) {
     return start
   }
 
+  return (at: number, from: number, to: number, row: Float32Array, offset: number) => {
+    const u = capture(at, from),
+      v = capture(at, to)
+    for (let j = 0; j < perKey; j++) {
+      row[offset + j] = measured[u + j]!
+      row[offset + perKey + j] = measured[v + j]!
+    }
+  }
+}
+
+export function context(f: Frames, native: Float32Array, length: number) {
+  const pair = pairContext(f, native, length)
+  const row = new Float32Array(width)
   // 本帧的起音选项共享旧音，模型只能看相对距离和对候选的支持，不含曲名和绝对时码。
   return (at: number, from: number, to: number, edge: Boundary) => {
     const i = 3 * Math.min(f.syllables.length / 3 - 1, Math.round(((at + 0.5) * tick) / 20))
@@ -66,12 +79,7 @@ export function context(f: Frames, native: Float32Array, length: number) {
     row[4] = f.syllables[i + 1]!
     row[5] = f.syllables[i + 2]!
     row[6] = Math.log1p(Math.abs(to - from))
-    const u = capture(at, from),
-      v = capture(at, to)
-    for (let j = 0; j < perKey; j++) {
-      row[shared + j] = measured[u + j]!
-      row[shared + perKey + j] = measured[v + j]!
-    }
+    pair(at, from, to, row, shared)
     return row
   }
 }

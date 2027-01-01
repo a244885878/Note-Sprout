@@ -1,3 +1,4 @@
+import { transcribeDisagreement } from '../../../../../../electron/renderer/transcription/engine/calibration/disagreement/transcribe.ts'
 import { transcribeRenewal } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/transcribe.ts'
 import { transcribeTransition } from '../../../../../../electron/renderer/transcription/engine/calibration/transition/transcribe.ts'
 import type { Fourier } from '../../../../../../electron/renderer/transcription/engine/calibration/renewal/phase.ts'
@@ -8,11 +9,22 @@ import { groups } from '../../sequence/groups.ts'
 import { truth } from '../training.ts'
 import { learn, sample } from '../renewal/experiment.ts'
 import * as change from '../transition/experiment.ts'
+import * as selection from '../disagreement/experiment.ts'
 import { folds } from './folds.ts'
 import { stability } from './compare.ts'
 
-function predictions(train: string[], fft: Fourier, transition: boolean) {
-  if (transition) {
+type Mode = 'renewal' | 'transition' | 'disagreement'
+function predictions(train: string[], fft: Fourier, mode: Mode) {
+  if (mode === 'disagreement') {
+    const measurements = train.map(change.measure)
+    const models = folds(
+      train.map((dir, i) => selection.sample(dir, measurements[i]!, fft)),
+      selection.learn,
+    )
+    return (input: Recording, i: number) =>
+      models[i]!.map((model) => transcribeDisagreement(input, model, measurements[i]!, fft))
+  }
+  if (mode === 'transition') {
     const measurements = train.map(change.measure)
     const models = folds(
       train.map((dir, i) => change.sample(dir, measurements[i]!, fft)),
@@ -30,12 +42,18 @@ function predictions(train: string[], fft: Fourier, transition: boolean) {
 }
 
 try {
-  const transition = process.argv[2] === '--transition'
-  const { train, holdout } = groups(process.argv.slice(transition ? 3 : 2))
+  const option = process.argv[2]
+  const mode: Mode =
+    option === '--disagreement'
+      ? 'disagreement'
+      : option === '--transition'
+        ? 'transition'
+        : 'renewal'
+  const { train, holdout } = groups(process.argv.slice(mode === 'renewal' ? 2 : 3))
   if (holdout || train.length < 3) throw new Error('请只传入参与交叉复测的完整录音组')
   const engine = 'demucs-web/fft'
   const { fft } = await import(/* @vite-ignore */ engine)
-  const predict = predictions(train, fft, transition)
+  const predict = predictions(train, fft, mode)
   const rows = train.map((dir, i) => {
     const input = recording(dir)
     const original = transcribe(input)

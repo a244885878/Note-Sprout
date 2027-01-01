@@ -7,7 +7,7 @@ import { context, width } from './context.ts'
 export type TransitionModel = Model & { transition: readonly number[] }
 
 /** 只校准相接两音间的换键选择，不增删候选，也不改变每帧各键的发声分。 */
-export function transcribeTransition(
+export function prepareTransition(
   input: Recording,
   model: TransitionModel,
   native: Float32Array,
@@ -26,5 +26,16 @@ export function transcribeTransition(
     if (!Number.isFinite(value)) throw new Error('换键校准超出数值范围')
     return value
   }
+  return { e, duration }
+}
+
+export function transcribeTransition(
+  input: Recording,
+  model: TransitionModel,
+  native: Float32Array,
+  fft: Fourier,
+  signal?: AbortSignal,
+) {
+  const { e, duration } = prepareTransition(input, model, native, fft, signal)
   return decide(input, e, duration, signal)
 }

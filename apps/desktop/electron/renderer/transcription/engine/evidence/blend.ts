@@ -35,6 +35,9 @@ export type Evidence = {
   proposals: number[][]
 }
 
+// 同一份音高支持在主评分与离线校准中使用同一量纲。
+export const pitchGain = 1.47
+
 function emissions(
   vocal: Lane,
   mix: Lane,
@@ -87,7 +90,7 @@ function emissions(
         if (k + lowestKey === sustained[i]) pitch = Math.max(pitch, 0.78)
         else pitch *= 0.45
       }
-      let strength = v.quiet ? -3.5 : silence + level * 1.47 * pitch
+      let strength = v.quiet ? -3.5 : silence + level * pitchGain * pitch
       // 连续颤音依据同一中心比较附近几个已有的键。保留原来的
       // 发声强度和起止证据，不能凭拟合结果越过停唱。
       if (curve && !v.quiet) {

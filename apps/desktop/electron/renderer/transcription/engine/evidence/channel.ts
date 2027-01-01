@@ -57,7 +57,7 @@ function hush(pcm: Int16Array, steps: number, reference: number) {
   return below
 }
 
-function spread(row: Float32Array, midi: number, gain: number) {
+export function spread(row: Float32Array, midi: number, gain: number) {
   if (!gain || !midi) return
   const k = midi - lowestKey
   for (let i = Math.max(0, Math.ceil(k - 2)); i <= Math.min(keys - 1, k + 2); i++) {
