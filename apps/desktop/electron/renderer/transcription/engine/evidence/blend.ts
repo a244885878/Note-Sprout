@@ -10,8 +10,11 @@ import { vowelChanges } from './attack/vowel/change.ts'
 import { openings } from './attack/closure.ts'
 import { pitchPreference, preference } from './pitch/chroma.ts'
 import { overlap } from './pitch/overlap.ts'
+import type { Boundary } from './boundary.ts'
 
 export type Evidence = {
+  /** 可选的同键重新发声对数优势。逐帧读取，不能依据已选音符修改。 */
+  renewal?: (frame: number, edge: Boundary) => number
   vocal: Lane
   bursts: (Burst | undefined)[]
   mix: Lane

@@ -113,7 +113,10 @@ export function begin(
     const last = path.last!
     const jump = Math.abs(key - last.key)
     // 起音证据只降低换键代价。同键重起没有音高收益，必须有新的发音。
-    const cost = jump === 0 ? 7 * (0.595 - edge.repeat) : changeCost(jump, edge)
+    // 学习器比较的是继续发声和同键重新发声。前音已结束时没有保持这个选项，
+    // 不能再用同一项证据改变空白长度。
+    const renewal = last.end === i ? (edge.renewal ?? 0) : 0
+    const cost = jump === 0 ? 7 * (0.595 - edge.repeat) - renewal : changeCost(jump, edge)
     // 只减免已复核的这一对键的转换代价。短音的时长、起音和
     // 每一帧是否在该键上发声仍与其余路径一起比较。
     const support = step && step.from === last.key && step.to === key ? step.confidence : 0

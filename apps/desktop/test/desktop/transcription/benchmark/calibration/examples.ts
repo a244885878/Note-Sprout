@@ -12,8 +12,7 @@ import {
 import { validate, type Note } from '../alignment.ts'
 import { observedSpans, type Excerpt } from '../window.ts'
 
-/** 只供训练使用。每个未遮蔽、双方发声的帧按参照键、基线键各取四个原始测量。 */
-export function examples(
+export function trainingRanges(
   input: Recording,
   reference: Note[],
   baseline: Note[],
@@ -41,6 +40,17 @@ export function examples(
     )
       throw new Error('校准音符越界或未对齐')
   }
+  return { duration, spans }
+}
+
+/** 只供训练使用。每个未遮蔽、双方发声的帧按参照键、基线键各取四个原始测量。 */
+export function examples(
+  input: Recording,
+  reference: Note[],
+  baseline: Note[],
+  sections: Excerpt[],
+) {
+  const { spans } = trainingRanges(input, reference, baseline, sections)
   const read = pitchFrame(input.vocal.frames)
   const rows: number[] = []
   let a = 0,

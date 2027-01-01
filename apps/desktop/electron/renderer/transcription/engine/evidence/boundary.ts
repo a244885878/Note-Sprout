@@ -8,6 +8,7 @@ export type Boundary = {
   onset: number
   repeat: number
   detached: boolean
+  renewal?: number
 }
 
 /** 在每个候选切点两侧取真实上下文。只返回转换证据，不直接拆音。 */
@@ -52,6 +53,12 @@ function activity(points: Point[], i: number, k: number) {
 }
 
 export function boundary(e: Evidence, i: number, key: number): Boundary {
+  const edge = measure(e, i, key)
+  if (e.renewal) edge.renewal = e.renewal(i, edge)
+  return edge
+}
+
+function measure(e: Evidence, i: number, key: number): Boundary {
   const k = key - lowestKey
   const v = activity(e.vocal.points, i, k)
   const m = activity(e.mix.points, i, k)

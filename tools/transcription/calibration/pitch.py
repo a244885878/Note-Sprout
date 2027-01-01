@@ -4,8 +4,8 @@ import json
 import sys
 
 import numpy as np
-from scipy.optimize import minimize
-from scipy.special import expit
+
+from .logistic import estimate
 
 
 def fit(pairs, pooled=False):
@@ -16,26 +16,9 @@ def fit(pairs, pooled=False):
     x = pairs.reshape(-1, 4).astype(np.float64)
     if pooled:
         x = x.mean(axis=1, keepdims=True)
-    p = x.shape[1]
-    sigma = x.std(axis=0)
-    sigma[sigma < 1e-6] = 1
-    x = np.column_stack(((x - x.mean(axis=0)) / sigma, np.ones(len(x))))
     labels = np.tile([1., -1.], len(pairs))
-    x *= labels[:, None]
-
-    def objective(theta):
-        score = x @ theta
-        cost = np.logaddexp(0, -score).sum() + p * (theta[:-1] @ theta[:-1]) / 2
-        grad = -x.T @ expit(-score)
-        grad[:-1] += p * theta[:-1]
-        return cost / len(x), grad / len(x)
-
-    result = minimize(objective, np.zeros(p + 1), jac=True, method="L-BFGS-B",
-                      options={"gtol": 1e-10, "ftol": 1e-14})
-    if not result.success or not np.isfinite(result.x).all():
-        raise ValueError("校准未收敛")
     # 截距和均值不改变键间差。平均对照先求均值，等价于四项共享系数。
-    weights = result.x[:-1] / sigma
+    weights = estimate(x, labels, x.shape[1])[1:]
     return np.repeat(weights / 4, 4) if pooled else weights
 
 
