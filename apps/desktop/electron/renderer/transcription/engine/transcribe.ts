@@ -100,6 +100,16 @@ function describe(note: Note, e: Evidence, duration: number) {
 export function transcribe(recording: Recording, signal?: AbortSignal) {
   const duration = checkRecording(recording, signal)
   const evidence = gather(recording, duration, signal)
+  return decide(recording, evidence, duration, signal)
+}
+
+/** 基线与实验使用完全相同的整句搜索、音量、来源追溯和完整性检查。 */
+export function decide(
+  recording: Recording,
+  evidence: Evidence,
+  duration: number,
+  signal?: AbortSignal,
+) {
   const path = decode(evidence, duration, signal)
   const notes: Phrasing = [],
     decisions: Decision[] = []

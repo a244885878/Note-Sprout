@@ -14,7 +14,7 @@ export type Sources = 'vocal' | 'paired'
 const offsets = [-12, -4, 0, 4, 12] as const
 const bands = offsets.length - 1
 const shared = 10
-const pitches = 4
+export const pitches = 4
 const width = shared + keys * pitches
 
 export function layout(source: Sources) {
@@ -55,6 +55,16 @@ function sample(f: Frames, i: number, row: Float32Array) {
     row[j + 1] = Math.max(0, 1 - Math.abs(key - world))
     row[j + 2] = f.polyphony[p + k]! / 255
     row[j + 3] = f.polyphony[offset + p + k]! / 255
+  }
+}
+
+/** 与时序模型共用对齐方式。下一次读取会覆盖返回的逐键测量。 */
+export function pitchFrame(f: Frames) {
+  const row = new Float32Array(width)
+  const pitch = row.subarray(shared)
+  return (i: number) => {
+    sample(f, i, row)
+    return pitch
   }
 }
 
