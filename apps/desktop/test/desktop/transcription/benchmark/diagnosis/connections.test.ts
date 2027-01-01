@@ -30,6 +30,25 @@ it('同一处转接只计一次，两个速度分组包含边界，保留同键�
   expect(after.tight).toMatchObject({ total: 1, intact: 1, repeated: 1, repeatedIntact: 1 })
 })
 
+it('总数相同也能识别换掉的相邻对，同时按同键与速度分组', () => {
+  const sections = [{ start: 0, end: 700, kind: 'fast' }]
+  const tracks = { a: reference.slice(0, 2), b: reference.slice(1) }
+  const { adjacent } = diagnose([{ reference, sections, tracks }], 'a', 'b').trusted
+  expect(adjacent.rapid).toEqual({ retained: 0, lost: 1, recovered: 1, failed: 0 })
+  expect(adjacent.tight).toEqual({ retained: 0, lost: 1, recovered: 0, failed: 0 })
+  expect(adjacent.repeated).toEqual(adjacent.tight)
+})
+
+it('同一时刻在不同录音中分别计数，被遮蔽的连接不参加得失统计', () => {
+  const sections = [{ start: 0, end: 700, kind: 'fast', ignore: [[180, 190] as [number, number]] }]
+  const a = { reference, sections, tracks: { a: reference, b: reference } }
+  const b = { reference, sections, tracks: { a: [], b: [] } }
+  const { trusted, all } = diagnose([a, b], 'a', 'b')
+  expect(trusted.adjacent.rapid).toEqual({ retained: 1, lost: 0, recovered: 0, failed: 1 })
+  expect(all.adjacent.rapid).toEqual({ retained: 2, lost: 0, recovered: 0, failed: 2 })
+  expect(trusted.adjacent.repeated).toEqual({ retained: 0, lost: 0, recovered: 0, failed: 0 })
+})
+
 it('两侧都命中也要检查中间多音和断连', () => {
   const { trusted } = run([
     [100, 170, 60],

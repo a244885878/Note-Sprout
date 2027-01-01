@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { pair } from '../../../engine/fixture'
 import { checkRecording } from '../../../../../../electron/renderer/transcription/engine/input'
 import { checkPair, exchange, restore, ratio } from './transfer'
-import { matrix } from './matrix'
+import { isolate, matrix } from './matrix'
 
 function inputs(k = 60) {
   const original = pair(1000, [{ at: 200, end: 800, key: k }])
@@ -87,4 +87,26 @@ it('五组对照共用完整输入，静音不能伪造有效结果', () => {
   for (const c of Object.values(result.checks))
     expect(c).toEqual({ verified: false, short: 0, outside: 0 })
   for (const notes of Object.values(result.tracks)) expect(notes).toEqual([])
+})
+
+it('单一测量对照只交换指定字段，两路保持同一实验条件', () => {
+  const { original, slow } = inputs()
+  const moved = exchange(original, slow, true)
+  const cases = isolate(original, moved)
+  const fields = {
+    swiftRate: ['swift'],
+    worldRate: ['world'],
+    polyRate: ['polyphony'],
+    wordRate: ['syllables', 'articulation', 'changes'],
+  }
+  for (const group of Object.keys(fields) as (keyof typeof fields)[]) {
+    expect(checkRecording(cases[group])).toBe(1000)
+    for (const lane of ['mix', 'vocal'] as const) {
+      const data = cases[group][lane].frames
+      for (const key of Object.keys(data) as (keyof typeof data)[]) {
+        const src = fields[group].includes(key) ? moved : original
+        expect(data[key]).toBe(src[lane].frames[key])
+      }
+    }
+  }
 })

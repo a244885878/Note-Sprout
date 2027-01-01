@@ -10,7 +10,7 @@ import { checkDistinct, recording } from '../measurement.ts'
 import { matrix } from './matrix.ts'
 import { pitchCheck } from './pitch.ts'
 
-function experiment(dir: string) {
+function experiment(dir: string, singleSources: boolean) {
   const original = join(dir, 'original')
   const slow = join(dir, 'slow')
   const script = fileURLToPath(
@@ -23,7 +23,7 @@ function experiment(dir: string) {
   const input = recording(original)
   const duration = checkRecording(input)
   const stretched = recording(slow)
-  const { tracks, checks } = matrix(input, stretched)
+  const { tracks, checks } = matrix(input, stretched, singleSources)
   const { reference, sections } = JSON.parse(readFileSync(join(dir, 'trial.json'), 'utf8')) as Trial
   if (
     !sections.some((s) => s.kind === 'fast') ||
@@ -42,10 +42,11 @@ function experiment(dir: string) {
 }
 
 try {
-  const inputs = process.argv.slice(2)
+  const singleSources = process.argv[2] === '--isolate'
+  const inputs = process.argv.slice(singleSources ? 3 : 2)
   if (!inputs.length) throw new Error('缺少对照目录')
   checkDistinct(inputs.map((dir) => join(dir, 'original')))
-  const tests = inputs.map(experiment)
+  const tests = inputs.map((dir) => experiment(dir, singleSources))
   const trials = tests.map((t) => t.trial)
   const rows = evaluate(trials)
   const dense = trials.map((t) => ({ ...t, sections: t.sections.filter((s) => s.kind === 'fast') }))

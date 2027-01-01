@@ -6,6 +6,7 @@ import { gather } from '../../../../../electron/renderer/transcription/engine/ev
 import { transcribe } from '../../../../../electron/renderer/transcription/engine/transcribe.ts'
 import { evaluate, type Trial } from '../experiment.ts'
 import { onsetOnly, pitchGivenIntervals, proposalAccess } from './parts.ts'
+import { pairAccess } from './pairAccess.ts'
 import { crossBoundaries } from './crossed.ts'
 import { paths } from './sources.ts'
 import { withoutSimilarity } from './isolated.ts'
@@ -57,6 +58,12 @@ function run(folder: string) {
       extra,
       crossed,
       opportunities: proposalAccess(reference, controls.paired, sections, proposals),
+      rapidOpportunities: pairAccess(
+        reference,
+        controls.paired,
+        sections.filter((s) => s.kind === 'fast'),
+        proposals,
+      ),
       similarFrames: matches.weight.reduce((count, v) => count + Number(v > 0), 0),
     },
   }
