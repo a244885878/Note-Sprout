@@ -2,6 +2,7 @@ import { summarize, type Note } from '../alignment.ts'
 import { countVoiced, voicedCounts } from './voiced.ts'
 import type { Trial } from '../experiment.ts'
 import { compareSections } from '../window.ts'
+import { connections, inspectConnections } from './connections.ts'
 
 type State = 'correct' | 'wrong' | 'missing'
 type Timing = 'correct' | 'adjacent' | 'other' | 'silent' | 'excluded'
@@ -41,6 +42,7 @@ function middle(take: readonly Note[], note: Note, end: number): Timing {
 function paired(trials: readonly Trial[], from: string, to: string, trusted: boolean) {
   const transitions = { correct: counts(), wrong: counts(), missing: counts() }
   const voicedMs = voicedCounts()
+  const adjacent = { before: connections(), after: connections() }
   const midpoint = { wrong: timings(), missing: timings() }
   let adjacentWrong = 0
   const scores = trials.map(({ reference, tracks, sections }) => {
@@ -48,11 +50,15 @@ function paired(trials: readonly Trial[], from: string, to: string, trusted: boo
       throw new Error('每份录音都需要两个版本和至少一个窗口。')
     const ranges = trusted ? sections : sections.map((s) => ({ ...s, ignore: [] }))
     const prior = new Map<number, State>()
-    const before = compareSections(reference, tracks[from]!, ranges, 50, (note, hit) => {
+    const observeBefore = inspectConnections(tracks[from]!, adjacent.before)
+    const before = compareSections(reference, tracks[from]!, ranges, 50, (note, hit, end) => {
+      observeBefore(note, hit, end)
       prior.set(note[0], outcome(note, hit))
     })
     const take = tracks[to]!
+    const observeAfter = inspectConnections(take, adjacent.after)
     const after = compareSections(reference, take, ranges, 50, (note, hit, end) => {
+      observeAfter(note, hit, end)
       const old = prior.get(note[0])!
       const state = outcome(note, hit)
       transitions[old][state]++
@@ -67,6 +73,7 @@ function paired(trials: readonly Trial[], from: string, to: string, trusted: boo
     before: summarize(scores.flatMap((s) => s.before)),
     after: summarize(scores.flatMap((s) => s.after)),
     transitions,
+    adjacent,
     midpoint,
     voicedMs,
     adjacentWrong,
